@@ -28,6 +28,7 @@ import {
 	selectById,
 	setCheckbox,
 	planetPosition,
+	waitForStablePlanetPosition,
 	canvasIsTopmostAt
 } from '../helpers/fleetScenario';
 
@@ -66,19 +67,6 @@ function planetMidpoint(page: Page, planetId: number): Promise<Point | null> {
 		const node = planetNodes().find((n) => n.getAttr('planetId') === id);
 		return node ? { x: node.x(), y: node.y() } : null;
 	}, planetId);
-}
-
-/** Waits until planet `planetId` stops moving on screen (the selection pan is ~800ms). */
-async function stablePosition(page: Page, planetId: number): Promise<Point> {
-	let pos = await planetPosition(page, planetId);
-	for (let stable = 0, i = 0; stable < 2 && i < 25; i++) {
-		await page.waitForTimeout(200);
-		const next = await planetPosition(page, planetId);
-		stable = next && pos && next.x === pos.x && next.y === pos.y ? stable + 1 : 0;
-		pos = next;
-	}
-	if (!pos) throw new Error(`planet ${planetId} is not on the canvas`);
-	return pos;
 }
 
 async function expectLineTo(page: Page, sourceId: number, destId: number, label: string) {
@@ -139,7 +127,9 @@ test.describe('Scenario H — prospective travel line follows the clicked destin
 		await expect(page.getByText('Change Destination')).toHaveCount(0);
 
 		const box = (await page.locator('canvas').first().boundingBox())!;
-		const sourcePos = await stablePosition(page, source!);
+		// Wait out the selection pan (~800ms) before reading the source planet's position.
+		const sourcePos = await waitForStablePlanetPosition(page, source!);
+		if (!sourcePos) throw new Error(`planet ${source} is not on the canvas`);
 		const ids = await page.evaluate(() =>
 			planetNodes().map((n) => n.getAttr('planetId') as number)
 		);

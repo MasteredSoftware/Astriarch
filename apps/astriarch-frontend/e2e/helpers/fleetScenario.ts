@@ -1,7 +1,7 @@
 /**
- * Fleet scenario helpers shared by scenario F (#80) and scenario G (#83): lobby option
- * setters, Fleet Command planet selection, destination clicks on the galaxy canvas, and
- * websocket frame parsing. Specs cannot import each other without registering each
+ * Fleet scenario helpers shared by scenario F (#80), scenario G (#83) and scenario H:
+ * lobby option setters, Fleet Command planet selection, planet position waits, destination
+ * clicks on the galaxy canvas, and websocket frame parsing. Specs cannot import each other without registering each
  * other's tests, so these live here. planetNodes() is the page-side global from
  * PAGE_HELPERS_SCRIPT (e2e/perf/perfScenario.ts).
  */
@@ -112,6 +112,24 @@ export function planetPosition(page: Page, planetId: number) {
 	}, planetId);
 }
 
+/**
+ * Waits until planet `planetId` stops moving: unchanged across three reads 200ms apart
+ * (at most 25 reads, ~5s). Returns its last position, or null if it is not drawn.
+ */
+export async function waitForStablePlanetPosition(
+	page: Page,
+	planetId: number
+): Promise<{ x: number; y: number } | null> {
+	let pos = await planetPosition(page, planetId);
+	for (let stable = 0, i = 0; stable < 2 && i < 25; i++) {
+		await page.waitForTimeout(200);
+		const next = await planetPosition(page, planetId);
+		stable = next && pos && next.x === pos.x && next.y === pos.y ? stable + 1 : 0;
+		pos = next;
+	}
+	return pos;
+}
+
 /** True if the topmost element at page point (x, y) is a canvas (not an overlay panel). */
 export function canvasIsTopmostAt(page: Page, x: number, y: number) {
 	return page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.tagName === 'CANVAS', [
@@ -161,14 +179,7 @@ export async function clickDestinationPlanet(page: Page, planetId: number): Prom
 	const centre = { x: box.width / 2, y: box.height / 2 };
 	let panned = false;
 	for (let attempt = 0; attempt < 3; attempt++) {
-		// Stable = unchanged across three reads 200ms apart.
-		let pos = await planetPosition(page, planetId);
-		for (let stable = 0, i = 0; stable < 2 && i < 25; i++) {
-			await page.waitForTimeout(200);
-			const next = await planetPosition(page, planetId);
-			stable = next && pos && next.x === pos.x && next.y === pos.y ? stable + 1 : 0;
-			pos = next;
-		}
+		const pos = await waitForStablePlanetPosition(page, planetId);
 		const onScreen = !!pos && pos.x >= 0 && pos.y >= 0 && pos.x <= box.width && pos.y <= box.height;
 		const clickable = onScreen && (await canvasIsTopmostAt(page, box.x + pos!.x, box.y + pos!.y));
 		if (!clickable && pos && !panned) {
