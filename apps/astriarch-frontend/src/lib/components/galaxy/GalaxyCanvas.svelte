@@ -716,6 +716,8 @@
 				toY: destY,
 				zIndex: 1000 // Ensure it renders on top
 			});
+			// The name lets e2e tests (scenario H) find the line on the canvas
+			prospectiveTravelLine.group.name('prospective-travel-line');
 			uiLayer.add(prospectiveTravelLine.group);
 
 			// Animate the line drawing in smoothly
@@ -736,13 +738,6 @@
 		const fleetState = $fleetCommandStore;
 		if (!fleetState.sourcePlanetId || !fleetState.destinationPlanetId) return;
 
-		// Find the source planet
-		const sourcePlanet = $clientGameModel?.mainPlayerOwnedPlanets
-			? $clientGameModel.mainPlayerOwnedPlanets[fleetState.sourcePlanetId]
-			: null;
-
-		if (!sourcePlanet) return;
-
 		// Find the destination planet - check both owned planets and all client planets
 		let destinationPlanet = null;
 
@@ -760,35 +755,7 @@
 
 		if (!destinationPlanet) return;
 
-		// Get planet positions from their hex coordinates
-		const sourceX = sourcePlanet.boundingHexMidPoint.x;
-		const sourceY = sourcePlanet.boundingHexMidPoint.y;
-		const destX = destinationPlanet.boundingHexMidPoint.x;
-		const destY = destinationPlanet.boundingHexMidPoint.y;
-
-		// Create prospective travel line if it doesn't exist
-		if (!prospectiveTravelLine) {
-			prospectiveTravelLine = new DrawnTravelLine({
-				type: TravelLineType.PROSPECTIVE,
-				fromX: sourceX,
-				fromY: sourceY,
-				toX: destX,
-				toY: destY,
-				zIndex: 1000 // Ensure it renders on top
-			});
-			uiLayer.add(prospectiveTravelLine.group);
-
-			// Animate the line drawing in smoothly
-			prospectiveTravelLine.animateIn(0.3);
-		} else {
-			// Update existing line endpoints
-			prospectiveTravelLine.updateEndpoints(sourceX, sourceY, destX, destY);
-
-			// Show the line if it was hidden
-			if (!prospectiveTravelLine.isVisible()) {
-				prospectiveTravelLine.animateIn(0.2);
-			}
-		}
+		updateProspectiveTravelLine(destinationPlanet);
 
 		// Reset hover state since this is showing confirmed destination
 		hoveredDestinationPlanetId = null;
