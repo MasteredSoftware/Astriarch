@@ -185,3 +185,72 @@ describe('DrawnTravelLine', () => {
 		expect(opacity(line)).toBe(0.4);
 	});
 });
+
+describe('DrawnTravelLine hide() and destroy() cancel running tweens', () => {
+	beforeEach(() => {
+		FakeTween.all = [];
+	});
+
+	it('hide() during a draw-in stops it and resets the points to the endpoints', () => {
+		const line = prospective();
+		line.updateEndpoints(0, 0, 50, 50);
+		line.animateIn(0.3);
+		const drawIn = lastTween();
+		line.hide();
+		expect(drawIn.destroyed).toBe(true);
+		expect(points(line)).toEqual([0, 0, 50, 50]);
+		expect(line.isVisible()).toBe(false);
+		drawIn.finish(); // destroyed, so a no-op
+		expect(points(line)).toEqual([0, 0, 50, 50]);
+	});
+
+	it('hide() during a fade stops it, restores opacity and resolves animateOut()', async () => {
+		const line = prospective();
+		line.show();
+		const out = line.animateOut(0.2);
+		const fade = lastTween();
+		line.hide();
+		expect(fade.destroyed).toBe(true);
+		expect(opacity(line)).toBe(0.9);
+		expect(line.isVisible()).toBe(false);
+		await out;
+		fade.finish(); // destroyed, so a no-op
+		expect(opacity(line)).toBe(0.9);
+		expect(line.isVisible()).toBe(false);
+	});
+
+	it('destroy() during a draw-in stops it so a late finish writes no points', () => {
+		const line = prospective();
+		line.updateEndpoints(0, 0, 50, 50);
+		line.animateIn(0.3);
+		const drawIn = lastTween();
+		const node = lineNode(line); // destroy() detaches it from the group
+		line.destroy();
+		expect(drawIn.destroyed).toBe(true);
+		drawIn.finish();
+		expect(node.attrs['points']).toEqual([0, 0, 0, 0]); // still the zero-length start
+	});
+
+	it('destroy() during a fade stops it and resolves animateOut()', async () => {
+		const line = prospective();
+		line.show();
+		const out = line.animateOut(0.2);
+		const fade = lastTween();
+		line.destroy();
+		expect(fade.destroyed).toBe(true);
+		await out;
+		expect((line.group as unknown as { isDestroyed: boolean }).isDestroyed).toBe(true);
+	});
+
+	it('animateIn() after hide() cancelled a fade draws the line again', () => {
+		const line = prospective();
+		line.show();
+		void line.animateOut(0.2);
+		line.hide();
+		line.animateIn(0.2);
+		lastTween().finish();
+		expect(line.isVisible()).toBe(true);
+		expect(opacity(line)).toBe(0.9);
+		expect(points(line)).toEqual([0, 0, 10, 0]);
+	});
+});
