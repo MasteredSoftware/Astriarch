@@ -7,3 +7,11 @@ packages:
 
 # Configure pnpm to inject workspace packages for deployment
 injectWorkspacePackages: true
+
+# Security overrides for transitive deps with no in-range fix (Dependabot).
+# minimatch 7.x-10.x have no patched release for GHSA-g3hv-75wg-m249; all
+# consumers (typescript-estree, glob) are dev tooling using the named export.
+overrides:
+  minimatch@>=7.0.0 <11.0.1: ^11.0.10
+  # @tailwindcss/typography pins 6.0.10 exactly in every 0.5.x release.
+  postcss-selector-parser@<6.1.5: ^6.1.5
