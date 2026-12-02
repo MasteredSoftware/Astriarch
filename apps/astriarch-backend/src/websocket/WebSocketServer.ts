@@ -1024,6 +1024,10 @@ export class WebSocketServer {
     const client = this.clients.get(clientId);
     if (!client) return;
 
+    // Read the commandId up front so the catch path can echo it back; the client
+    // uses it to roll back optimistic state and release a pending auto-queue.
+    const commandId = (message.payload as { command?: { commandId?: string } } | undefined)?.command?.commandId;
+
     try {
       const payload = message.payload as { command: any; gameId: string };
       const { command, gameId } = payload;
@@ -1064,6 +1068,7 @@ export class WebSocketServer {
         clientId,
         new Message(MESSAGE_TYPE.ERROR, {
           message: error instanceof Error ? error.message : "Unknown error occurred while processing command",
+          commandId,
         }),
       );
     }
