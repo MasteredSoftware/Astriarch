@@ -34,6 +34,18 @@
  *   given, otherwise 400. Responds with { ok, ...FleetAttackSetupResult }. Connected
  *   clients only see the change after SYNC_STATE. Only "__e2e__" game names are
  *   accepted. If the helper throws, responds 500 with { error, detail }.
+ *
+ * POST /api/test/set-build-state  { "gameName": "__e2e__...", "resources"?, "planets"? }
+ *   "Build next ship" (buildLastStarship) scenarios. `resources` ({ energy?, ore?, iridium?, food? },
+ *   each a finite number >= 0) sets the human's stored totals (on the home planet; zeroed on the
+ *   other owned planets). Each `planets` entry ({ planetId, buildLastStarship?, starshipTypeLastBuilt?,
+ *   addSpacePlatforms?, factories?, buildQueue?: [{ starshipType, remainingCycles? }] }) edits one
+ *   planet the human owns; buildQueue replaces the queue without refunds, and `remainingCycles`
+ *   leaves that many cycles of the planet's production to finish the item (the
+ *   planet also gets full production: one Builder, no protest, normal happiness). Edits the stored game directly (no events). Responds with
+ *   { ok, playerId, homePlanetId, ownedPlanetIds, currentCycle }. Connected clients only see the
+ *   change after SYNC_STATE. Only "__e2e__" game names are accepted; a malformed body gets a 400;
+ *   if the helper throws, responds 500 with { error, detail }.
  */
 
 import { Router, Request, Response } from "express";
@@ -45,6 +57,7 @@ import { logger } from "../utils/logger";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
 import { grantNearestPlanetWithScout, GrantPlanetResult } from "../utils/testScenarios";
 import { setupFleetAttack, FleetAttackCounts, FleetAttackSetupResult } from "../utils/testFleetAttackScenario";
+import { setBuildState, BuildStateOptions, BuildStateResult } from "../utils/testBuildScenario";
 
 const router: Router = Router();
 
@@ -196,6 +209,106 @@ router.post("/setup-fleet-attack", async (req: Request, res: Response) => {
     res
       .status(500)
       .json({ error: "Setup fleet attack failed", detail: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+const isNonNegativeNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isSmallInt = (v: unknown, max: number): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max;
+const isStarshipType = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 6;
+
+/** Returns an error message for a malformed set-build-state body, or null if it is valid. */
+export function validateBuildStateBody(body: Record<string, unknown>): string | null {
+  const resources = body.resources;
+  if (resources !== undefined) {
+    if (typeof resources !== "object" || resources === null) return "resources must be an object";
+    for (const [key, value] of Object.entries(resources)) {
+      if (!["energy", "ore", "iridium", "food"].includes(key)) return `unknown resource: ${key}`;
+      if (!isNonNegativeNumber(value)) return `resources.${key} must be a finite number >= 0`;
+    }
+  }
+  const planets = body.planets;
+  if (planets !== undefined) {
+    if (!Array.isArray(planets)) return "planets must be an array";
+    for (const p of planets as Record<string, unknown>[]) {
+      if (typeof p !== "object" || p === null || !Number.isInteger(p.planetId)) return "each planet needs a planetId";
+      if (p.buildLastStarship !== undefined && typeof p.buildLastStarship !== "boolean") {
+        return "buildLastStarship must be a boolean";
+      }
+      if (
+        p.starshipTypeLastBuilt !== undefined &&
+        p.starshipTypeLastBuilt !== null &&
+        !isStarshipType(p.starshipTypeLastBuilt)
+      ) {
+        return "starshipTypeLastBuilt must be a StarShipType (1-6) or null";
+      }
+      if (p.addSpacePlatforms !== undefined && !isSmallInt(p.addSpacePlatforms, 10)) {
+        return "addSpacePlatforms must be an integer from 0 to 10";
+      }
+      if (p.factories !== undefined && !isSmallInt(p.factories, 10)) {
+        return "factories must be an integer from 0 to 10";
+      }
+      if (p.buildQueue !== undefined) {
+        if (!Array.isArray(p.buildQueue) || p.buildQueue.length > 10)
+          return "buildQueue must be an array of at most 10";
+        for (const q of p.buildQueue as Record<string, unknown>[]) {
+          if (typeof q !== "object" || q === null || !isStarshipType(q.starshipType)) {
+            return "each buildQueue item needs a starshipType (1-6)";
+          }
+          if (
+            q.remainingCycles !== undefined &&
+            !(typeof q.remainingCycles === "number" && q.remainingCycles >= 0 && q.remainingCycles <= 100)
+          ) {
+            return "buildQueue remainingCycles must be a number from 0 to 100";
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+router.post("/set-build-state", async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const gameName = body.gameName;
+  if (typeof gameName !== "string" || !gameName.startsWith("__e2e__")) {
+    res.status(400).json({ error: "Invalid gameName: must start with '__e2e__'" });
+    return;
+  }
+  const invalid = validateBuildStateBody(body);
+  if (invalid) {
+    res.status(400).json({ error: invalid });
+    return;
+  }
+  const options: BuildStateOptions = {
+    resources: body.resources as BuildStateOptions["resources"],
+    planets: body.planets as BuildStateOptions["planets"],
+  };
+
+  try {
+    const game = await ServerGameModel.findOne({ name: gameName, status: "in_progress" });
+    if (!game) {
+      res.status(404).json({ error: `In-progress game not found: ${gameName}` });
+      return;
+    }
+
+    let result: BuildStateResult | null = null;
+    await saveGameWithConcurrencyProtection(ServerGameModel, String(game._id), async (doc) => {
+      result = setBuildState(doc.gameState as engine.ModelData, options);
+      return { gameState: doc.gameState };
+    });
+    if (!result) {
+      throw new Error("set-build-state transform did not run");
+    }
+    const state: BuildStateResult = result;
+
+    logger.info(`[test/set-build-state] Game "${gameName}": ${JSON.stringify(options)}`);
+    res.json({ ok: true, ...state });
+  } catch (error) {
+    logger.error("[test/set-build-state] Failed:", error);
+    res
+      .status(500)
+      .json({ error: "Set build state failed", detail: error instanceof Error ? error.message : String(error) });
   }
 });
 

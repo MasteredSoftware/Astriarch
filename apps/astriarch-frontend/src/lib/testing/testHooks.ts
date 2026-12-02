@@ -14,13 +14,14 @@
 
 import { get, type Readable } from 'svelte/store';
 import { tick } from 'svelte';
-import { StarShipType, type ClientModelData, type PlanetData } from 'astriarch-engine';
+import { Player, StarShipType, type ClientModelData, type PlanetData } from 'astriarch-engine';
 import { clientGameModel, selectedPlanetId } from '#lib/stores/gameStore.ts';
 import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 import { webSocketService } from '#lib/services/websocket.ts';
 import { flattenTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 import type {
 	AstriarchTestApi,
+	BuildLastShipState,
 	FleetInTransitSample,
 	FleetViewSample,
 	TaskNotificationSample
@@ -293,6 +294,79 @@ export function waitForTaskNotification(
 	);
 }
 
+/** The planet's build-next-ship state, or null if the main player does not own it. */
+export function buildLastShipStateOf(
+	cgm: ClientModelData | null,
+	planetId: number
+): BuildLastShipState | null {
+	const planet = cgm?.mainPlayerOwnedPlanets[planetId];
+	if (!cgm || !planet) return null;
+	const totals = Player.getTotalResourceAmount(cgm.mainPlayer, cgm.mainPlayerOwnedPlanets);
+	return {
+		buildLastStarship: planet.buildLastStarship,
+		starshipTypeLastBuilt: planet.starshipTypeLastBuilt,
+		queue: planet.buildQueue.map((item) => item.starshipData?.type ?? null),
+		eligible: Player.getEligibleBuildLastShipPlanetList(cgm).some((e) => e.planetId === planetId),
+		totalResources: {
+			energy: totals.energy,
+			ore: totals.ore,
+			iridium: totals.iridium,
+			food: totals.food
+		}
+	};
+}
+
+function starshipTypeCountOf(cgm: ClientModelData | null, planetId: number, type: number): number {
+	return (cgm?.mainPlayerOwnedPlanets[planetId]?.planetaryFleet.starships ?? []).filter(
+		(s) => s.type === type
+	).length;
+}
+
+/**
+ * Resolves on the first `model` emission (including the current value) where `planetId`
+ * has `count` ships of `type`; rejects after `timeoutMs`. Event-driven, like
+ * waitForMobileShipCount.
+ */
+export function waitForStarshipTypeCount(
+	model: Readable<ClientModelData | null>,
+	planetId: number,
+	type: number,
+	count: number,
+	timeoutMs: number
+): Promise<void> {
+	return waitForModel(
+		model,
+		(cgm) => starshipTypeCountOf(cgm, planetId, type) === count,
+		(cgm) => String(starshipTypeCountOf(cgm, planetId, type)),
+		(ms, last) =>
+			`count of ship type ${type} on planet ${planetId} did not reach ${count} within ${ms}ms (last ${last})`,
+		timeoutMs
+	);
+}
+
+/**
+ * Resolves on the first `model` emission (including the current value) where `planetId`'s
+ * build queue has `length` items; rejects after `timeoutMs`. Event-driven, like
+ * waitForMobileShipCount.
+ */
+export function waitForBuildQueueLength(
+	model: Readable<ClientModelData | null>,
+	planetId: number,
+	length: number,
+	timeoutMs: number
+): Promise<void> {
+	const queueLength = (cgm: ClientModelData | null) =>
+		cgm?.mainPlayerOwnedPlanets[planetId]?.buildQueue.length ?? -1;
+	return waitForModel(
+		model,
+		(cgm) => queueLength(cgm) === length,
+		(cgm) => String(queueLength(cgm)),
+		(ms, last) =>
+			`build queue on planet ${planetId} did not reach length ${length} within ${ms}ms (last ${last})`,
+		timeoutMs
+	);
+}
+
 export function installTestHooks(): void {
 	if (window.__astriarchTest) return;
 	const recorder = createFleetViewRecorder({
@@ -320,7 +394,23 @@ export function installTestHooks(): void {
 		waitForFleetsInTransitCount: (count, timeoutMs) =>
 			waitForFleetsInTransitCount(clientGameModel, count, timeoutMs),
 		waitForTaskNotification: (type, planetId, timeoutMs) =>
-			waitForTaskNotification(clientGameModel, type, planetId, timeoutMs)
+			waitForTaskNotification(clientGameModel, type, planetId, timeoutMs),
+		buildLastShipState: (planetId) => buildLastShipStateOf(get(clientGameModel), planetId),
+		starshipTypeCount: (planetId, type) =>
+			starshipTypeCountOf(get(clientGameModel), planetId, type),
+		setBuildLastStarship: (planetId, enabled) =>
+			webSocketService.updatePlanetOptions(planetId, { buildLastStarship: enabled }),
+		setLocalPlanetResources: (planetId, resources) => {
+			const cgm = get(clientGameModel);
+			const planet = cgm?.mainPlayerOwnedPlanets[planetId];
+			if (!cgm || !planet) throw new Error(`planet ${planetId} is not owned by the main player`);
+			Object.assign(planet.resources, resources);
+			clientGameModel.set(cgm);
+		},
+		waitForStarshipTypeCount: (planetId, type, count, timeoutMs) =>
+			waitForStarshipTypeCount(clientGameModel, planetId, type, count, timeoutMs),
+		waitForBuildQueueLength: (planetId, length, timeoutMs) =>
+			waitForBuildQueueLength(clientGameModel, planetId, length, timeoutMs)
 	};
 	window.__astriarchTest = api;
 	console.info('[test] window.__astriarchTest installed');
