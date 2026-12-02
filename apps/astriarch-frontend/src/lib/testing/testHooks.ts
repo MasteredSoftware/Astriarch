@@ -400,6 +400,9 @@ export function installTestHooks(): void {
 			starshipTypeCountOf(get(clientGameModel), planetId, type),
 		setBuildLastStarship: (planetId, enabled) =>
 			webSocketService.updatePlanetOptions(planetId, { buildLastStarship: enabled }),
+		removeBuildQueueItem: (planetId, index) => {
+			webSocketService.updatePlanetBuildQueue(planetId, 'remove', undefined, index);
+		},
 		setLocalPlanetResources: (planetId, resources) => {
 			const cgm = get(clientGameModel);
 			const planet = cgm?.mainPlayerOwnedPlanets[planetId];

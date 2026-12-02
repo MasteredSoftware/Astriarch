@@ -353,8 +353,11 @@ function gameTick(): boolean {
 		clientGameModel.set(result.clientGameModel);
 
 		// A new cycle: resources have accrued, so a planet whose last ship was unaffordable
-		// when it finished may now be able to build it (Build Next Ship).
+		// when it finished may now be able to build it (Build Next Ship). Only planets still
+		// armed (they missed a re-queue) are retried.
 		let shouldCheckAutoQueue = Math.trunc(result.clientGameModel.currentCycle) > cycleBefore;
+		// Planets that finished a build: Build Next Ship should re-queue on these.
+		const completedPlanetIds: number[] = [];
 
 		// Process notifications from the engine immediately
 		if (result.notifications.length > 0) {
@@ -368,13 +371,17 @@ function gameTick(): boolean {
 				// Check if this is a build completion notification
 				if (isBuildCompletionNotification(notification)) {
 					shouldCheckAutoQueue = true;
+					const planetId = (notification.data as { planetId?: number } | undefined)?.planetId;
+					if (typeof planetId === 'number') {
+						completedPlanetIds.push(planetId);
+					}
 				}
 			}
 		}
 
 		// Trigger auto-queue check if builds completed or a new cycle started
 		if (shouldCheckAutoQueue) {
-			webSocketService.requestAutoQueueCheck();
+			webSocketService.requestAutoQueueCheck(completedPlanetIds);
 		}
 
 		if (result.fleetsArrivingOnUnownedPlanets.length > 0) {

@@ -2,8 +2,8 @@
  * Scenario I — "Build next ship" (planet.buildLastStarship) auto-queue.
  *
  * When a planet with Build Next Ship on finishes a ship and its queue is empty, the client
- * (WebSocketService.processAutoQueue) sends QUEUE_PRODUCTION_ITEM for the same ship type with
- * metadata.autoQueued, one planet at a time. Each test pins one way that can fail:
+ * (BuildNextShipAutoQueue, driven by WebSocketService) sends QUEUE_PRODUCTION_ITEM for the same
+ * ship type with metadata.autoQueued, one planet at a time. Each test pins one way that can fail:
  *
  *   I1 baseline            — enough resources: the ship is queued again.            (guard)
  *   I2 two planets         — two planets finish in the same cycle: both re-queued.  (guard)
@@ -13,12 +13,18 @@
  *   I4 server rejection    — the client thinks it can afford the ship but the server
  *                            rejects the auto-queue; once resources really recover the
  *                            feature must still work (autoQueuePending must not stick).
- *   I5 local rejection     — one planet's last ship fails the client's own validation
- *                            (Destroyer without a Factory); other planets must still be
- *                            re-queued, on this completion and the next.
+ *   I5 not eligible        — a planet whose last ship is missing a prerequisite (Destroyer
+ *                            without a Factory) is not eligible and does not block other
+ *                            planets, on this completion and the next.
  *   I6 queue emptied by sync — the client receives an empty queue in a state sync
  *                            (resume / resync) without seeing the build finish itself.
  *   I7 option turned on    — Build Next Ship is switched on while the queue is empty.
+ *   I8 player empties queue — removing the auto-queued ship pauses Build Next Ship: the
+ *                            queue stays empty across a cycle boundary and a state sync.
+ *
+ * Only "armed" planets are retried each cycle: ones that finished a build, arrived in a sync
+ * with a newly empty queue, or had the option turned on. The local-validation, rejection,
+ * lost-answer and reconnect paths are unit-tested in src/lib/services/buildNextShipAutoQueue.spec.ts.
  *
  * Setup uses POST /api/test/set-build-state (setBuildState() in helpers/testBackend.ts), which
  * edits the stored game; a `remainingCycles: FINISH_IN_CYCLES` queue item is built at the next cycle boundary on
@@ -535,7 +541,7 @@ test.describe('Scenario I — Build Next Ship auto-queue', () => {
 		}
 	});
 
-	test('I5 a planet whose last ship fails client validation does not block other planets', async ({
+	test("I5 a planet missing its last ship's prerequisite is not eligible and does not block other planets", async ({
 		page,
 		context
 	}) => {
@@ -545,7 +551,9 @@ test.describe('Scenario I — Build Next Ship auto-queue', () => {
 			const { grantedPlanetId: broken } = await grantPlanet(g.gameName);
 			const scouts = await countOfType(g, g.home, SCOUT);
 			// `broken` last built a Destroyer but has no Factory (e.g. it was demolished), so
-			// CommandProcessor rejects the auto-queue locally, while resources say it is eligible.
+			// getEligibleBuildLastShipPlanetList filters it out through canBuild even though
+			// resources would allow it. (The local-validation branch, where eligibility and
+			// CommandProcessor disagree, is covered by buildNextShipAutoQueue.spec.ts.)
 			await applyAndSync(g, {
 				resources: PLENTY,
 				planets: [
@@ -635,6 +643,61 @@ test.describe('Scenario I — Build Next Ship auto-queue', () => {
 			await expectAutoQueued(g, g.home, SCOUT, 'Build Next Ship was turned on');
 		} finally {
 			await attachLog(g, 'I7');
+		}
+	});
+
+	test('I8 a queue the player empties stays empty across a cycle and a sync', async ({
+		page,
+		context
+	}) => {
+		let g: ScenarioGame | null = null;
+		try {
+			g = await startScenarioGame(page, context, 'playerEmptied');
+			const scouts = await countOfType(g, g.home, SCOUT);
+			await applyAndSync(g, {
+				resources: PLENTY,
+				planets: [
+					{
+						planetId: g.home,
+						buildLastStarship: true,
+						buildQueue: [{ starshipType: SCOUT, remainingCycles: FINISH_IN_CYCLES }]
+					}
+				]
+			});
+			await waitForShips(g, g.home, SCOUT, scouts + 1);
+			await expectAutoQueued(g, g.home, SCOUT, 'the Scout was built');
+			await g.log.seen(
+				(f) => !!f.autoQueuedEventPlanetIds?.includes(g!.home),
+				10_000,
+				'the server to confirm the auto-queued Scout (PRODUCTION_ITEM_QUEUED with autoQueued)'
+			);
+
+			// The player removes the auto-queued Scout: emptying the queue pauses Build Next Ship.
+			await page.evaluate((id) => window.__astriarchTest!.removeBuildQueueItem(id, 0), g.home);
+			await page.evaluate(
+				([id, ms]) => window.__astriarchTest!.waitForBuildQueueLength(id, 0, ms),
+				[g.home, 5_000] as const
+			);
+			const autoQueuedBefore = g.log.autoQueueCommands(g.home).length;
+
+			// Two host ADVANCE_GAME_TIME responses (sent every 10s) span at least one cycle boundary.
+			for (let i = 0; i < 2; i++) {
+				await g.log.waitFor(
+					(f) => f.dir === 'recv' && f.type === 'ADVANCE_GAME_TIME',
+					MS_PER_CYCLE + 5_000,
+					"the host's ADVANCE_GAME_TIME response"
+				);
+			}
+			// A full state sync must not refill it either.
+			await applyAndSync(g, {});
+
+			expect((await buildState(page, g.home))?.queue, 'queue the player emptied').toEqual([]);
+			expect(
+				g.log.autoQueueCommands(g.home).length,
+				`no auto-queue after the player emptied the queue. Frames: ${g.log.summary()}`
+			).toBe(autoQueuedBefore);
+		} finally {
+			await attachLog(g, 'I8');
 		}
 	});
 });

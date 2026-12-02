@@ -23,7 +23,6 @@ import {
 	type PlanetProductionItemData,
 	type PlanetaryConflictData,
 	TradeType,
-	Player,
 	CommandProcessor,
 	Utils,
 	calculateClientModelChecksum,
@@ -62,6 +61,7 @@ import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 
 // Import audio service for game music
 import { audioService } from '#lib/services/audioService.ts';
+import { BuildNextShipAutoQueue } from '#lib/services/buildNextShipAutoQueue.ts';
 
 // Import environment configuration
 import { getBackendWsUrl, getHealthCheckUrl, config } from '#lib/config/environment.ts';
@@ -84,15 +84,13 @@ class WebSocketService {
 	private readonly pingIntervalMs = 20000; // 20 seconds (less than backend's 30s timeout)
 	private gameSyncInterval: number | null = null;
 	private readonly gameSyncIntervalMs = 10000; // 10 seconds for game state synchronization
-	/** commandId of the auto-queue command awaiting the server's answer, or null. */
-	private autoQueueCommandId: string | null = null;
-	private autoQueueRequested = false; // True when auto-queue check is needed
-	/**
-	 * Whole game cycle in which the server last rejected an auto-queue command. Auto-queue is
-	 * paused until the next cycle so a lasting client/server disagreement cannot loop
-	 * (reject, resync, retry) as fast as the round trip allows.
-	 */
-	private autoQueueRejectedCycle: number | null = null;
+	/** Build Next Ship auto-queue state machine (see buildNextShipAutoQueue.ts). */
+	private readonly autoQueue = new BuildNextShipAutoQueue({
+		getModel: () => get(clientGameModel),
+		sendAutoQueue: (planetId, productionItem) =>
+			this.updatePlanetBuildQueue(planetId, 'add', productionItem, undefined, true),
+		isPending: (commandId) => this.pendingCommands.has(commandId)
+	});
 	private pendingCommands = new Map<
 		string,
 		{ timestamp: number; type: GameCommandType; events: ClientEvent[]; acked: boolean }
@@ -197,6 +195,9 @@ class WebSocketService {
 						this.gameStore.setConnected(false);
 						this.stopPingInterval();
 						this.stopGameSyncInterval();
+						// An auto-queue already sent on this socket may never be answered; one still
+						// in the outgoing queue is sent after reconnecting.
+						this.autoQueue.onSocketClosed((commandId) => this.isCommandUnsent(commandId));
 						this.attemptReconnect();
 					};
 
@@ -590,12 +591,10 @@ class WebSocketService {
 				const queuedEvent = event as ProductionItemQueuedEvent;
 				if (queuedEvent.data?.metadata?.autoQueued) {
 					// This was our auto-queue command - mark as complete and check again
-					if (!this.autoQueueCommandId || queuedEvent.sourceCommandId === this.autoQueueCommandId) {
-						this.autoQueueCommandId = null;
-					}
+					this.autoQueue.onConfirmed(queuedEvent.sourceCommandId, queuedEvent.data?.planetId);
 					console.log('Auto-queue command completed - checking for next eligible planet');
 					//NOTE: throttle auto-queue messages to give server time to process and avoid desync issues if quickly building defenders
-					setTimeout(() => this.processAutoQueue(), 100);
+					setTimeout(() => this.autoQueue.process(), 100);
 				}
 				return;
 			}
@@ -737,7 +736,8 @@ class WebSocketService {
 						const updatedClientGameModel = message.payload.clientGameModel as ClientModelData;
 
 						// Don't let the fleet id counter go backwards for sends the server hasn't processed yet
-						preserveNextFleetId(get(clientGameModel), updatedClientGameModel);
+						const previousClientGameModel = get(clientGameModel);
+						preserveNextFleetId(previousClientGameModel, updatedClientGameModel);
 
 						clientGameModel.set(updatedClientGameModel);
 
@@ -747,8 +747,10 @@ class WebSocketService {
 						// Full state sync replaces all client state — clear pending arrival tracking
 						gameActions.clearAllPendingArrivalFleets();
 
-						// The synced model can hold empty build queues the client never saw finish
-						// (resume, reconnect, desync recovery), so look for Build Next Ship work.
+						// The synced model is authoritative: release an in-flight auto-queue whose answer
+						// may be lost, and arm planets whose queue the client never saw empty (resume,
+						// reconnect, desync recovery) so Build Next Ship fills them.
+						this.autoQueue.onFullSync(previousClientGameModel, updatedClientGameModel);
 						this.requestAutoQueueCheck();
 					}
 				} else {
@@ -1394,13 +1396,9 @@ class WebSocketService {
 							`⚠️ Server rejected optimistic command [${errorCommandId}] type=${pending?.type}: ${errorMessage} - Requesting state sync`
 						);
 						this.pendingCommands.delete(errorCommandId);
-						if (errorCommandId === this.autoQueueCommandId) {
-							// The auto-queue was rejected: free the auto-queue for later checks, but
-							// pause it for the rest of this cycle (see autoQueueRejectedCycle).
-							this.autoQueueCommandId = null;
-							const cycle = get(clientGameModel)?.currentCycle;
-							this.autoQueueRejectedCycle = cycle !== undefined ? Math.trunc(cycle) : null;
-						}
+						// A rejected auto-queue frees the slot; its planet is skipped for the rest of
+						// this cycle so a lasting disagreement cannot loop or block other planets.
+						this.autoQueue.onRejected(errorCommandId);
 						this.requestStateSync();
 
 						this.gameStore.addNotification({
@@ -1733,7 +1731,13 @@ class WebSocketService {
 				throw new Error(`Invalid build queue action: ${action}`);
 			}
 
-			return this.sendCommand(command);
+			const commandId = this.sendCommand(command);
+			if (commandId && !autoQueued) {
+				// The player edited this queue: Build Next Ship waits for the next build to finish
+				// (or the option to be turned on) rather than refilling a queue emptied on purpose.
+				this.autoQueue.disarm(planetId);
+			}
+			return commandId;
 		} catch (error) {
 			console.error('Failed to update planet build queue:', error);
 			this.gameStore.addNotification({
@@ -1820,7 +1824,9 @@ class WebSocketService {
 			const sent = this.sendCommand(command);
 			if (sent && options.buildLastStarship) {
 				// Turning Build Next Ship on with an empty queue queues the last ship right away.
-				this.requestAutoQueueCheck();
+				this.requestAutoQueueCheck([planetId]);
+			} else if (sent && options.buildLastStarship === false) {
+				this.autoQueue.disarm(planetId);
 			}
 		} catch (error) {
 			console.error('Failed to update planet options:', error);
@@ -1833,93 +1839,24 @@ class WebSocketService {
 	}
 
 	/**
-	 * Request an auto-queue check. Sets a flag that will be processed when no auto-queue is pending.
-	 * Called when something can make a planet eligible for Build Next Ship: a build finishing, a
-	 * new game cycle (resources accrue), a full state sync, or the option being turned on.
+	 * Request an auto-queue check, arming `armPlanetIds` first. Called when something can make a
+	 * planet eligible for Build Next Ship: a build finishing (that planet is armed), a new game
+	 * cycle (resources accrue), a full state sync, or the option being turned on (armed). Only
+	 * armed planets are auto-queued; see BuildNextShipAutoQueue.
 	 */
-	public requestAutoQueueCheck() {
-		this.autoQueueRequested = true;
-		this.processAutoQueue();
+	public requestAutoQueueCheck(armPlanetIds: number[] = []) {
+		this.autoQueue.request(armPlanetIds);
+		this.autoQueue.process();
 	}
 
-	/**
-	 * Process the auto-queue by checking eligibility and sending ONE command at a time.
-	 * After each command response, this will be called again to check for the next eligible planet.
-	 * This prevents resource conflicts and ordering issues.
-	 *
-	 * Every path that sends a command either gets an answer (PRODUCTION_ITEM_QUEUED or an ERROR,
-	 * both of which clear autoQueueCommandId) or fails locally and clears it here, so a rejected
-	 * command can never leave the auto-queue blocked.
-	 */
-	private processAutoQueue() {
-		// A command whose answer was handled elsewhere (confirmed or rejected) no longer blocks.
-		if (this.autoQueueCommandId && !this.pendingCommands.has(this.autoQueueCommandId)) {
-			this.autoQueueCommandId = null;
-		}
-
-		// Don't process if we're already waiting for a response
-		if (this.autoQueueCommandId) {
-			console.log('Auto-queue already pending - waiting for response');
-			return;
-		}
-
-		// Don't process if no check was requested
-		if (!this.autoQueueRequested) {
-			return;
-		}
-
-		try {
-			const currentModel = get(clientGameModel);
-			if (!currentModel) {
-				this.autoQueueRequested = false;
-				return;
-			}
-
-			// After a server rejection, wait for the next cycle before trying again.
-			if (this.autoQueueRejectedCycle !== null) {
-				if (Math.trunc(currentModel.currentCycle) <= this.autoQueueRejectedCycle) {
-					this.autoQueueRequested = false;
-					return;
-				}
-				this.autoQueueRejectedCycle = null;
-			}
-
-			const eligiblePlanets = Player.getEligibleBuildLastShipPlanetList(currentModel);
-
-			const firstEligiblePlanet = eligiblePlanets[0];
-			if (firstEligiblePlanet) {
-				// Send command for ONLY the first eligible planet
-				const { planetId, productionItem } = firstEligiblePlanet;
-				console.log(
-					`Auto-queuing ship on planet ${planetId} (${eligiblePlanets.length} total eligible)`
-				);
-
-				// Send ONE command with auto-queue marker
-				const commandId = this.updatePlanetBuildQueue(
-					planetId,
-					'add',
-					productionItem,
-					undefined,
-					true
-				);
-				if (commandId) {
-					this.autoQueueCommandId = commandId;
-				} else {
-					// Rejected locally (eligibility and CommandProcessor disagree). Stop until the
-					// next trigger rather than retrying the same planet in a loop.
-					console.warn(`Auto-queue on planet ${planetId} failed local validation`);
-					this.autoQueueRequested = false;
-				}
-			} else {
-				// No more eligible planets - clear the request flag
-				console.log('No more planets eligible for auto-queue');
-				this.autoQueueRequested = false;
-			}
-		} catch (error) {
-			console.error('Error processing auto-queue:', error);
-			this.autoQueueCommandId = null;
-			this.autoQueueRequested = false;
-		}
+	/** Whether a GAME_COMMAND with this commandId is still waiting in the outgoing queue. */
+	private isCommandUnsent(commandId: string): boolean {
+		return this.messageQueue.some(
+			(m) =>
+				m.type === MESSAGE_TYPE.GAME_COMMAND &&
+				(m.payload as { command?: { commandId?: string } } | undefined)?.command?.commandId ===
+					commandId
+		);
 	}
 
 	/**
@@ -1989,6 +1926,11 @@ class WebSocketService {
 				const pending = this.pendingCommands.get(command.commandId);
 				if (pending && !pending.acked) {
 					console.warn(`⚠️ Command ${command.type} [${command.commandId}] not ACKed after 10s`);
+					// Backstop: an unanswered auto-queue must not block Build Next Ship for good.
+					if (this.autoQueue.inFlightCommandId === command.commandId) {
+						this.autoQueue.onUnanswered(command.commandId);
+						this.autoQueue.process();
+					}
 				}
 			}, 10000);
 			return command.commandId;
@@ -2382,9 +2324,7 @@ class WebSocketService {
 	disconnect() {
 		this.stopPingInterval();
 		this.stopGameSyncInterval();
-		this.autoQueueCommandId = null;
-		this.autoQueueRequested = false;
-		this.autoQueueRejectedCycle = null;
+		this.autoQueue.reset();
 		if (this.ws) {
 			this.ws.close();
 			this.ws = null;

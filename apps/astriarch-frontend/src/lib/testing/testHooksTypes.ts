@@ -96,6 +96,8 @@ export interface AstriarchTestApi {
 	starshipTypeCount(planetId: number, type: number): number;
 	/** Sends UPDATE_PLANET_OPTIONS { buildLastStarship } the same way the Planet Overview checkbox does. */
 	setBuildLastStarship(planetId: number, enabled: boolean): void;
+	/** Sends REMOVE_PRODUCTION_ITEM for the queue item at `index`, the same way the Planet Overview remove button does. */
+	removeBuildQueueItem(planetId: number, index: number): void;
 	/**
 	 * Sets the planet's stored resources in clientGameModel only (the server is not told).
 	 * Used to simulate client/server resource drift, or, paired with the set-build-state test

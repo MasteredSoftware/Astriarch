@@ -119,18 +119,21 @@ The test page hook also exposes `taskNotifications()`, which lists (type, planet
 
 ## Scenario I: Build Next Ship Auto-Queue
 
-`scenarios/scenario-i-build-next-ship.spec.ts` covers the client-side auto-queue that re-queues a planet's last ship (`planet.buildLastStarship`, `WebSocketService.processAutoQueue`). Each test starts its own game (seed 20261125, one Easy AI) and sets it up with `set-build-state`:
+`scenarios/scenario-i-build-next-ship.spec.ts` covers the client-side auto-queue that re-queues a planet's last ship (`planet.buildLastStarship`, `BuildNextShipAutoQueue` driven by `WebSocketService`). Each test starts its own game (seed 20261125, one Easy AI) and sets it up with `set-build-state`:
 
 - `I1` and `I2` are guards: one planet, then two planets in the same cycle, finish a Scout with plenty of resources, and each is queued again.
 - `I3`: a Battleship finishes while unaffordable, then resources recover without a sync or another build. It must be queued once affordable.
 - `I4`: the client thinks it can afford the Battleship (`setLocalPlanetResources`) but the server rejects the auto-queue. Once resources really recover, it must still be queued.
-- `I5`: another planet's last ship (a Destroyer with no Factory) fails the client's own validation. The home planet must still be re-queued on two consecutive builds.
+- `I5`: another planet's last ship is missing a prerequisite (a Destroyer with no Factory), so `getEligibleBuildLastShipPlanetList` does not list it. It must not block the home planet, which must still be re-queued on two consecutive builds. The local-validation branch (eligibility and `CommandProcessor` disagree) is unit-tested in `src/lib/services/buildNextShipAutoQueue.spec.ts`.
 - `I6`: an empty queue arrives in a state sync (resume or resync), with no client-side build. It must be filled.
 - `I7`: turning Build Next Ship on with an empty queue must queue the last ship.
+- `I8`: the player removes the auto-queued ship. The queue must stay empty across a cycle boundary and a state sync, with no new auto-queue command.
+
+Each cycle, and after each full state sync, the auto-queue only retries "armed" planets: ones that finished a build, arrived in a sync with a newly empty queue, or had the option turned on. Emptying a Build Next Ship planet's queue therefore still pauses it, and a rejected or locally failing planet is retried next cycle without blocking the others.
 
 Production accrues on every clock advance, and the server advances while it handles `SYNC_STATE`. So a near-complete item (`remainingCycles: 0.5`) is set up right after a host `ADVANCE_GAME_TIME` response, and the client builds it itself about half a cycle later. Failures read `BUILD NEXT SHIP did not queue on planet P within 20000ms after <trigger>`, followed by the planet state and whether `Player.getEligibleBuildLastShipPlanetList` lists the planet. Each test attaches `build-next-ship-<test>.json` with the tracked websocket frames.
 
-The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
+The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `removeBuildQueueItem(planetId, index)` (the same command the Planet Overview remove button sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
 
 ## data-testid Contract
 
