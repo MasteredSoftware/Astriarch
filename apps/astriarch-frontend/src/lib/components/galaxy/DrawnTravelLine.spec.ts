@@ -114,4 +114,74 @@ describe('DrawnTravelLine', () => {
 		expect(line.isVisible()).toBe(false);
 		expect(opacity(line)).toBe(0.9);
 	});
+
+	it('returns the pending promise when animateOut() is called again during a fade', async () => {
+		const line = prospective();
+		line.show();
+		const p1 = line.animateOut(0.2);
+		const p2 = line.animateOut(0.2);
+		expect(p2).toBe(p1);
+		expect(FakeTween.all.length).toBe(1);
+		let settled = false;
+		void p1.then(() => (settled = true));
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		lastTween().finish();
+		await p1;
+		expect(line.isVisible()).toBe(false);
+	});
+
+	it('starts a new fade after animateIn() cancelled the previous one', async () => {
+		const line = prospective();
+		line.show();
+		const first = line.animateOut(0.2);
+		line.animateIn(0.2);
+		await first;
+		const second = line.animateOut(0.2);
+		expect(second).not.toBe(first);
+		expect(FakeTween.all.length).toBe(3); // fade, draw-in, fade
+		lastTween().finish();
+		await second;
+		expect(line.isVisible()).toBe(false);
+	});
+
+	it('resolves animateOut() at once on a hidden line, without a tween', async () => {
+		const line = prospective();
+		line.hide();
+		await line.animateOut();
+		expect(FakeTween.all.length).toBe(0);
+	});
+
+	it('leaves the points untouched when hide() is called on a hidden, settled line', () => {
+		const line = prospective();
+		line.hide();
+		const before = points(line);
+		line.hide();
+		expect(points(line)).toBe(before); // updatePoints() always writes a new array
+	});
+
+	it('restores a custom alpha after a finished fade', async () => {
+		const line = new DrawnTravelLine({
+			type: TravelLineType.PROSPECTIVE,
+			fromX: 0,
+			fromY: 0,
+			toX: 10,
+			toY: 0,
+			alpha: 0.4
+		});
+		line.show();
+		const out = line.animateOut(0.2);
+		lastTween().finish();
+		await out;
+		expect(opacity(line)).toBe(0.4);
+	});
+
+	it('restores a custom alpha after animateIn() cancels a fade', () => {
+		const line = prospective();
+		line.updateStyleCustom(undefined, 0.4);
+		line.show();
+		void line.animateOut(0.2);
+		line.animateIn(0.2);
+		expect(opacity(line)).toBe(0.4);
+	});
 });

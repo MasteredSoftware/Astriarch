@@ -29,6 +29,10 @@ export class DrawnTravelLine {
 	private fadeOutTween: Konva.Tween | null = null;
 	/** Resolves the promise animateOut() returned; called when the fade finishes or is cancelled. */
 	private resolveFadeOut: (() => void) | null = null;
+	/** The promise animateOut() returned for the running fade, returned again by a repeat call. */
+	private fadeOutPromise: Promise<void> | null = null;
+	/** The alpha applyStyle() last applied; a finished or cancelled fade restores it. */
+	private restingAlpha = 0.9;
 
 	constructor(options: TravelLineOptions) {
 		this.group = new Konva.Group({ perfectDrawEnabled: false });
@@ -99,6 +103,7 @@ export class DrawnTravelLine {
 		this.line.strokeWidth(strokeWidth);
 		this.line.dash(dash);
 		this.line.opacity(alpha);
+		this.restingAlpha = alpha;
 
 		// Add glow effect for prospective lines to make them more prominent
 		if (this.type === TravelLineType.PROSPECTIVE) {
@@ -114,13 +119,9 @@ export class DrawnTravelLine {
 		this.line.points([this.fromPoint.x, this.fromPoint.y, this.toPoint.x, this.toPoint.y]);
 	}
 
-	/** The opacity this line's type draws at when fully shown. */
+	/** The opacity this line draws at when fully shown (the alpha applyStyle() applied). */
 	private restingOpacity(): number {
-		return this.type === TravelLineType.WAYPOINT
-			? 0.6
-			: this.type === TravelLineType.PROSPECTIVE
-				? 0.9
-				: 0.8;
+		return this.restingAlpha;
 	}
 
 	/** Stops a running draw-in tween, leaving the line's points wherever the tween left them. */
@@ -137,6 +138,7 @@ export class DrawnTravelLine {
 		this.line.opacity(this.restingOpacity());
 		this.resolveFadeOut?.();
 		this.resolveFadeOut = null;
+		this.fadeOutPromise = null;
 	}
 
 	/**
@@ -187,9 +189,13 @@ export class DrawnTravelLine {
 	 * Hide the travel line
 	 */
 	public hide() {
-		this.stopDrawIn();
+		// With no draw-in running, the drawn points already match the endpoints, and
+		// writing points (an array) always requests a redraw, so reset them only here.
+		if (this.drawInTween) {
+			this.stopDrawIn();
+			this.updatePoints();
+		}
 		this.cancelFadeOut();
-		this.updatePoints();
 		this.group.visible(false);
 	}
 
@@ -247,14 +253,16 @@ export class DrawnTravelLine {
 
 	/**
 	 * Animate the line disappearing. The returned promise resolves when the fade
-	 * finishes, or when animateIn() or hide() cancels it.
+	 * finishes, or when animateIn() or hide() cancels it. Calling it again during a
+	 * fade returns the same pending promise; the new duration is ignored.
 	 */
 	public animateOut(duration: number = 0.3): Promise<void> {
-		if (!this.isVisible()) return Promise.resolve();
+		if (this.fadeOutTween && this.fadeOutPromise) return this.fadeOutPromise;
+		if (!this.group.visible()) return Promise.resolve();
 		// Finish drawing at the current endpoints, then fade
 		this.stopDrawIn();
 		this.updatePoints();
-		return new Promise((resolve) => {
+		const promise = new Promise<void>((resolve) => {
 			this.resolveFadeOut = resolve;
 			const tween = new Konva.Tween({
 				node: this.line,
@@ -270,12 +278,15 @@ export class DrawnTravelLine {
 					// Restore opacity for future use
 					this.line.opacity(this.restingOpacity());
 					this.resolveFadeOut = null;
+					this.fadeOutPromise = null;
 					resolve();
 				}
 			});
 			this.fadeOutTween = tween;
 			tween.play();
 		});
+		this.fadeOutPromise = promise;
+		return promise;
 	}
 
 	/**
