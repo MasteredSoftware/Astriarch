@@ -41,8 +41,9 @@
  *   other owned planets). Each `planets` entry ({ planetId, buildLastStarship?, starshipTypeLastBuilt?,
  *   addSpacePlatforms?, factories?, buildQueue?: [{ starshipType, remainingCycles? }] }) edits one
  *   planet the human owns; buildQueue replaces the queue without refunds, and `remainingCycles`
- *   leaves that many cycles of the planet's production to finish the item (the
- *   planet also gets full production: one Builder, no protest, normal happiness). Edits the stored game directly (no events). Responds with
+ *   (first item only; a 400 on any later item) leaves that many cycles of the planet's production
+ *   to finish the item (the planet also gets full production: one Builder, no protest, normal
+ *   happiness). Edits the stored game directly (no events). Responds with
  *   { ok, playerId, homePlanetId, ownedPlanetIds, currentCycle }. Connected clients only see the
  *   change after SYNC_STATE. Only "__e2e__" game names are accepted; a malformed body gets a 400;
  *   if the helper throws, responds 500 with { error, detail }.
@@ -251,9 +252,13 @@ export function validateBuildStateBody(body: Record<string, unknown>): string | 
       if (p.buildQueue !== undefined) {
         if (!Array.isArray(p.buildQueue) || p.buildQueue.length > 10)
           return "buildQueue must be an array of at most 10";
-        for (const q of p.buildQueue as Record<string, unknown>[]) {
+        for (const [index, q] of (p.buildQueue as Record<string, unknown>[]).entries()) {
           if (typeof q !== "object" || q === null || !isStarshipType(q.starshipType)) {
             return "each buildQueue item needs a starshipType (1-6)";
+          }
+          // Production only advances the first item, so progress on a later one would never be reached.
+          if (index > 0 && q.remainingCycles !== undefined) {
+            return "remainingCycles is only valid on the first buildQueue item";
           }
           if (
             q.remainingCycles !== undefined &&

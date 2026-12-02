@@ -105,9 +105,10 @@ export interface BuildStatePlanet {
 	/** Factory count (prerequisite for Destroyers and Space Platforms). */
 	factories?: number;
 	/**
-	 * Replaces the queue (no refunds). `remainingCycles` leaves that many cycles of the planet's
-	 * production to finish the item (the route also gives the planet full production: a Builder,
-	 * no protest, normal happiness).
+	 * Replaces the queue (no refunds). `remainingCycles` (first item only; the route returns a
+	 * 400 for it on a later item) leaves that many cycles of the planet's production to finish
+	 * the item (the route also gives the planet full production: a Builder, no protest, normal
+	 * happiness).
 	 */
 	buildQueue?: { starshipType: number; remainingCycles?: number }[];
 }

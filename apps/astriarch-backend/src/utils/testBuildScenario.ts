@@ -19,8 +19,9 @@ export interface BuildStateQueueItem {
   starshipType: number;
   /**
    * Leaves only this many cycles of the planet's current production to finish the item (only
-   * valid for the first item; production accrues continuously, so 0.5 means "built about half a
-   * cycle from now"). Omitted: no progress. Throws if the planet has no production.
+   * valid for the first item, since production only advances the first; setBuildState throws
+   * otherwise. Production accrues continuously, so 0.5 means "built about half a cycle from
+   * now"). Omitted: no progress. Throws if the planet has no production.
    */
   remainingCycles?: number;
 }
@@ -117,6 +118,9 @@ export function setBuildState(modelData: engine.ModelData, options: BuildStateOp
       engine.Fleet.recalculateFleetCompositionHash(planet.planetaryFleet);
     }
     if (spec.buildQueue !== undefined) {
+      if (spec.buildQueue.slice(1).some((q) => q.remainingCycles !== undefined)) {
+        throw new Error("setBuildState: remainingCycles is only valid on the first buildQueue item");
+      }
       if (spec.buildQueue.some((q) => q.remainingCycles !== undefined)) {
         ensureProduction(planet);
       }

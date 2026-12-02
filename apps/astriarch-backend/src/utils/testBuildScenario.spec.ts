@@ -71,6 +71,24 @@ describe("setBuildState", () => {
     expect(home.nextShipId).toBe(nextShipId + 2);
   });
 
+  it("throws for remainingCycles on a queue item after the first", () => {
+    const modelData = startingModel();
+    const home = modelData.planets.find((p) => p.id === modelData.players[0]!.homePlanetId)!;
+    expect(() =>
+      setBuildState(modelData, {
+        planets: [
+          {
+            planetId: home.id,
+            buildQueue: [
+              { starshipType: engine.StarShipType.Scout },
+              { starshipType: engine.StarShipType.Scout, remainingCycles: 1 },
+            ],
+          },
+        ],
+      }),
+    ).toThrow("remainingCycles is only valid on the first buildQueue item");
+  });
+
   it("throws for a planet the human does not own", () => {
     const modelData = startingModel();
     const human = modelData.players[0]!;

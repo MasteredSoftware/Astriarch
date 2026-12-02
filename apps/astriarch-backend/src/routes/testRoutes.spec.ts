@@ -300,6 +300,7 @@ describe("testRoutes /set-build-state", () => {
     [{ planets: [{ planetId: 1, addSpacePlatforms: 11 }] }],
     [{ planets: [{ planetId: 1, buildLastStarship: "yes" }] }],
     [{ planets: [{ planetId: 1, buildQueue: [{ starshipType: 2, remainingCycles: -1 }] }] }],
+    [{ planets: [{ planetId: 1, buildQueue: [{ starshipType: 2 }, { starshipType: 2, remainingCycles: 1 }] }] }],
   ])("rejects malformed body %j with a 400", async (extra) => {
     const res = mockResponse();
     await getPostHandler("/set-build-state")({ body: { gameName: "__e2e__g", ...extra } } as Request, res);
