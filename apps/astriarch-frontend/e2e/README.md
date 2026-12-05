@@ -143,8 +143,12 @@ The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(plane
 - `no-added-latency`: the local round trip only.
 - `late-click`: no added delay. Send is clicked 150ms after a game tick, from the page (`waitForNextTick()`). The command carries the cycle of the tick before the click, so the server launches the fleet about 150ms after the client's cycle, and its `FLEET_LAUNCHED` arrives before the client's next tick.
 - `normal-speed-far`: 50ms each way, Normal speed, the third-nearest planet, Send clicked 120ms after a tick.
+- `client-clock-behind`: 20ms each way, with the page's clock 1.5s behind the server's (an init script overrides `Date`). The server launches the fleet 1.5s after the client's cycle. This variant checks the takeoff only: it stops 3s after the click, because the host's periodic time advance may resolve the arrival before the client's fleet gets there.
 
 Progress is measured along the route (0 at the home planet's centre, 1 at the destination's). Failures read:
+
+- `TAKEOFF DELAY`: the fleet was not drawn moving (past 0.02% of its route) within 300ms of the Send click. The fleet used to wait at the planet until the client's clock reached the server's launch cycle.
+- `TAKEOFF STALL`: in the first 3s after the click, the fleet was drawn at under 25% of its speed for more than 250ms.
 
 - `LAUNCH JUMP`: the fleet moved back more than 0.2% of its route between two draws. The server's `FLEET_LAUNCHED` used to reset the optimistic fleet to the start of its route.
 - `SPEED SPIKE`: the fleet moved forward more than twice its speed (plus 0.5% of the route) between two draws.
@@ -155,8 +159,9 @@ Progress is measured along the route (0 at the home planet's centre, 1 at the de
 
 How the client avoids these:
 
-- `FLEET_LAUNCHED` carries `launchCycle`, and the client places the fleet by the cycles since then (`EventApplicator`), instead of putting it back at the start. If the server launched after the client's cycle, the fleet is held short of the start until the client's clock catches up.
-- The server launches a fleet about one trip after the client does. Until that event arrives, `FleetMotion.setLaunchLead()` draws the fleet starting slower, by the measured launch lag (`launchLag` in `src/lib/services/serverRoundTrip.ts`). Any difference left over is eased out, and a fleet drawn ahead of its model slows down instead of moving back.
+- The fleet is drawn from the Send click: `GalaxyCanvas` draws the planets' outgoing fleets too, where a sent fleet waits for the next tick.
+- `FLEET_LAUNCHED` carries `launchCycle`, and the client places the fleet by the cycles since then (`EventApplicator`), instead of putting it back at the start. If the server launched after the client's cycle, the model is behind the start of the route until the client's clock catches up.
+- The server launches a fleet about one trip after the client does. Until that event arrives, `FleetMotion.setLaunchLead()` draws the fleet starting at half speed, by the measured launch lag (`launchLag` in `src/lib/services/serverRoundTrip.ts`). Any difference left over is eased out. A fleet drawn ahead of its model (including a model behind the start of the route) keeps moving at half speed until the model catches up, so it takes off at once and never moves back.
 - A fleet headed to a planet the player doesn't own stays drawn while it awaits resolution. `FleetMotion.setArrivalDelay()` slows it over the end of the flight so it reaches the planet about when the resolution is expected (`serverRoundTrip`, measured from command and arrival round trips). If the resolution is late, the fleet keeps creeping in. While an arrival is unresolved, the game tick asks the server again every second.
 
 Each test attaches `fleet-motion-timeline-<variant>.json`, which holds the draws (with progress), the model samples, the delayed frames with their delivery times and cycles (`clientCycle`, `currentCycle`, `launchCycle`), and the client console lines about launches and arrivals.

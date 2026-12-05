@@ -548,7 +548,13 @@
 		// player's counter, waypoint ids are below zero and are derived from the
 		// starship id. Derived keys and the one-time warning remain only as a
 		// fallback for corrupted or old saved state, so a repeat never hides a fleet.
-		const { keyed, duplicateIds } = keyFleets(gameModel.mainPlayer.fleetsInTransit);
+		// A fleet sent this tick waits in its planet's outgoing fleets until the next
+		// tick moves it into fleetsInTransit (same id, so the same DrawnFleet): draw it
+		// from the Send click.
+		const { keyed, duplicateIds } = keyFleets([
+			...gameModel.mainPlayer.fleetsInTransit,
+			...Object.values(gameModel.mainPlayerOwnedPlanets).flatMap((p) => p.outgoingFleets)
+		]);
 		for (const id of duplicateIds) {
 			if (warnedDuplicateFleetIds.has(id)) continue;
 			warnedDuplicateFleetIds.add(id);

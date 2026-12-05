@@ -30,8 +30,9 @@ export const CATCH_UP_SLOW_FACTOR = 0.5;
 /** A fleet drawn behind its model catches up with this time constant. */
 export const CATCH_UP_MS = 400;
 /**
- * A correction of more than this much flight time (a resync after a long stall) is
- * drawn at once instead of eased.
+ * A forward correction of more than this much flight time (a resync after a long
+ * stall) is drawn at once instead of eased. A backward one is always eased (the
+ * fleet slows down, see CATCH_UP_SLOW_FACTOR), so a fleet never jumps back.
  */
 export const MAX_SMOOTHED_CORRECTION_MS = 2000;
 /** Corrections smaller than this (parsecs) are done. */
@@ -80,15 +81,29 @@ export class FleetMotion {
 	private lead: { lagMs: number; start: number } | null = null;
 	/** Drawn minus model distance when a change moved the model, eased out over time. */
 	private correction: { parsecs: number; at: number } | null = null;
+	/** The route's length: the fleet is never drawn further than this from its destination. */
+	private routeParsecs: number | null = null;
 
 	/**
 	 * Records the model's distance to destination. It re-anchors only when the
 	 * distance changed (a tick or a server sync), so a repeat value keeps the
 	 * extrapolation running. The speed always comes from the caller.
+	 *
+	 * `routeParsecs` (the route's length) keeps the fleet drawn on its route. A model
+	 * further out than that (the server launched it later than the client did) is
+	 * drawn from the start of the route at CATCH_UP_SLOW_FACTOR of its speed until
+	 * the model catches up, so the fleet takes off at once and joins the server's
+	 * timeline instead of waiting at the planet.
 	 */
-	record(parsecs: number | null, parsecsPerMs: number, now: number): void {
+	record(
+		parsecs: number | null,
+		parsecsPerMs: number,
+		now: number,
+		routeParsecs: number | null = null
+	): void {
 		this.parsecsPerMs = parsecsPerMs;
 		this.lastRecordTime = now;
+		this.routeParsecs = routeParsecs !== null && routeParsecs > 0 ? routeParsecs : null;
 		if (parsecs === null) {
 			this.anchorParsecs = null;
 			this.arrivalTime = null;
@@ -113,8 +128,8 @@ export class FleetMotion {
 	 * Starts the fleet slower while the server hasn't confirmed its launch. The
 	 * server launches it about `lagMs` after the client did (the request's trip
 	 * there), and its confirmation moves the model back by that much. With a lead,
-	 * the fleet is drawn as if launched up to `lagMs` later: it starts at rest and
-	 * reaches full speed over about `lagMs`, so it is near the server's position
+	 * the fleet is drawn as if launched up to `lagMs` later: it starts at half speed
+	 * and reaches full speed over a few `lagMs`, so it is near the server's position
 	 * when the confirmation comes. 0 ends the lead (the launch was confirmed); the
 	 * drawn position is kept and any difference eased out.
 	 */
@@ -130,7 +145,8 @@ export class FleetMotion {
 	private leadAt(now: number): number {
 		if (!this.lead) return 0;
 		const t = Math.max(0, now - this.lead.start);
-		return this.parsecsPerMs * this.lead.lagMs * (1 - Math.exp(-t / this.lead.lagMs));
+		// Grows at half the fleet's speed at first, so the fleet starts at half speed
+		return this.parsecsPerMs * this.lead.lagMs * (1 - Math.exp(-t / (2 * this.lead.lagMs)));
 	}
 
 	/**
@@ -153,23 +169,24 @@ export class FleetMotion {
 	/**
 	 * Runs `change` (which moves the model or the lead) and keeps the fleet drawn
 	 * where it was: the jump becomes a correction that is eased out (correctionAt()).
-	 * A jump of more than MAX_SMOOTHED_CORRECTION_MS of flight is drawn at once.
+	 * A forward jump of more than MAX_SMOOTHED_CORRECTION_MS of flight is drawn at
+	 * once. With nothing drawn yet, a model behind the start of the route starts
+	 * from the start (see record()).
 	 */
 	private keepingDrawnPosition(now: number, change: () => void): void {
 		const before = this.drawnParsecsAt(now);
-		const current = this.correctionAt(now);
+		this.correction = null;
 		change();
-		const after = this.drawnParsecsAt(now);
-		if (before === null || after === null) {
-			this.correction = null;
-			return;
-		}
-		const next = current + (before - after);
-		const tooLarge = Math.abs(next) > this.parsecsPerMs * MAX_SMOOTHED_CORRECTION_MS;
+		// Without a correction and not held on the route: a model behind its start
+		// becomes a correction from the start
+		const after = this.positionAt(now);
+		if (after === null || this.parsecsPerMs <= 0) return;
+		const target =
+			before ?? (this.routeParsecs !== null ? Math.min(after, this.routeParsecs) : after);
+		const next = target - after;
+		const tooLarge = next > this.parsecsPerMs * MAX_SMOOTHED_CORRECTION_MS;
 		this.correction =
-			Math.abs(next) < CORRECTION_EPSILON || tooLarge || this.parsecsPerMs <= 0
-				? null
-				: { parsecs: next, at: now };
+			Math.abs(next) < CORRECTION_EPSILON || tooLarge ? null : { parsecs: next, at: now };
 	}
 
 	/**
@@ -206,9 +223,16 @@ export class FleetMotion {
 	 * moving the model is eased out, not drawn as a jump), and eased in the arrival
 	 * window (see setArrivalDelay()). Never ahead of the model there, so a paused
 	 * game still stops it; while the fleet awaits resolution the model is at 0 and
-	 * the eased position keeps it creeping in.
+	 * the eased position keeps it creeping in. Never further out than the start of
+	 * the route (see record()).
 	 */
 	drawnParsecsAt(now: number): number | null {
+		const at = this.positionAt(now);
+		return at === null || this.routeParsecs === null ? at : Math.min(this.routeParsecs, at);
+	}
+
+	/** drawnParsecsAt() before holding the fleet on its route. */
+	private positionAt(now: number): number | null {
 		const modelAt = this.parsecsAt(now);
 		if (modelAt === null) return null;
 		const model = Math.max(0, modelAt + this.leadAt(now) + this.correctionAt(now));

@@ -12,6 +12,7 @@ import {
 } from 'astriarch-engine';
 import {
 	ARRIVAL_TAIL,
+	CATCH_UP_SLOW_FACTOR,
 	FleetMotion,
 	MAX_EXTRAPOLATION_MS,
 	MIN_ARRIVAL_WINDOW_MS,
@@ -276,6 +277,72 @@ describe('FleetMotion arrival easing', () => {
 		const motion = ticked(ARRIVAL + 200);
 		const drawn = motion.drawnParsecsAt(ARRIVAL + 200)!;
 		expect(motion.parsecsBeforeNextTick(drawn)).toBeGreaterThan(0);
+	});
+});
+
+describe('FleetMotion takeoff', () => {
+	// A 5 parsec route at SPEED: 5000ms of flight
+	const ROUTE = 5;
+
+	/** Records ticks of a model at `parsecsAt(t)` every MS_PER_TICK from `from` to `until`. */
+	function tick(
+		motion: FleetMotion,
+		parsecsAt: (t: number) => number,
+		from: number,
+		until: number
+	) {
+		for (let t = from; t <= until; t += MS_PER_TICK) motion.record(parsecsAt(t), SPEED, t, ROUTE);
+	}
+
+	it('starts the launch lead at half speed, not at rest', () => {
+		const motion = new FleetMotion();
+		motion.record(ROUTE, SPEED, 0, ROUTE);
+		motion.setLaunchLead(200, 0);
+		const moved = ROUTE - motion.drawnParsecsAt(20)!;
+		expect(moved / (SPEED * 20)).toBeGreaterThan(0.45);
+		expect(moved / (SPEED * 20)).toBeLessThan(0.55);
+	});
+
+	it('never draws a fleet behind the start of its route', () => {
+		const motion = new FleetMotion();
+		motion.record(ROUTE + 0.5, SPEED, 0, ROUTE);
+		expect(motion.drawnParsecsAt(0)).toBe(ROUTE);
+	});
+
+	it('takes off at once, slower, when first recorded behind the start (the server launches later)', () => {
+		// The server's clock is 1500ms ahead: its fleet leaves 1500ms after the client's would
+		const motion = new FleetMotion();
+		const model = (t: number) => ROUTE + 1.5 - SPEED * t;
+		motion.record(model(0), SPEED, 0, ROUTE);
+		expect(motion.drawnParsecsAt(0)).toBe(ROUTE);
+		// At CATCH_UP_SLOW_FACTOR of its speed until the model catches up, 1500 / (1 - 0.5) ms later
+		const slow = (t: number) => ROUTE - CATCH_UP_SLOW_FACTOR * SPEED * t;
+		expect(motion.drawnParsecsAt(100)).toBeCloseTo(slow(100));
+		tick(motion, model, 200, 1000);
+		expect(motion.drawnParsecsAt(1000)).toBeCloseTo(slow(1000));
+		tick(motion, model, 1200, 2000);
+		expect(motion.drawnParsecsAt(2000)).toBeCloseTo(slow(2000));
+		tick(motion, model, 2200, 3200);
+		expect(motion.drawnParsecsAt(3200)).toBeCloseTo(model(3200));
+	});
+
+	it('keeps moving, slower, when a server sync moves the model far behind it (never jumps back)', () => {
+		const motion = new FleetMotion();
+		tick(motion, (t) => ROUTE - SPEED * t, 0, 400);
+		const drawn = motion.drawnParsecsAt(400)!;
+		// 3000ms of flight back, past the start of the route
+		const model = (t: number) => ROUTE - SPEED * 400 + 3 - SPEED * (t - 400);
+		motion.record(model(400), SPEED, 400, ROUTE);
+		expect(motion.drawnParsecsAt(400)).toBeCloseTo(drawn);
+		tick(motion, model, 600, 1000);
+		expect(motion.drawnParsecsAt(1000)).toBeCloseTo(drawn - CATCH_UP_SLOW_FACTOR * SPEED * 600);
+	});
+
+	it('draws a large forward correction at once (a resync after a stall)', () => {
+		const motion = new FleetMotion();
+		tick(motion, (t) => ROUTE - SPEED * t, 0, 200);
+		motion.record(ROUTE - SPEED * 200 - 3, SPEED, 200, ROUTE);
+		expect(motion.drawnParsecsAt(200)).toBeCloseTo(ROUTE - SPEED * 200 - 3);
 	});
 });
 

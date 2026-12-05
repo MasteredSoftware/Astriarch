@@ -1933,6 +1933,13 @@ class WebSocketService {
 				return null;
 			}
 
+			if (command.type === GameCommandType.SEND_SHIPS) {
+				// DrawnFleet starts the fleet slower until the server confirms the launch
+				// (marked before the publish below, which draws the new fleet)
+				const sendShips = command as SendShipsCommand;
+				markLaunchPending(sendShips.fleetId, sendShips.clientCycle ?? cgm.currentCycle);
+			}
+
 			// CommandProcessor already mutated cgm for the optimistic update
 			// Update the store immediately for instant UI feedback
 			console.log(`✅ Command successful, model already mutated by CommandProcessor`);
@@ -1945,12 +1952,6 @@ class WebSocketService {
 				events: result.events,
 				acked: false
 			});
-			if (command.type === GameCommandType.SEND_SHIPS) {
-				// DrawnFleet starts the fleet slower until the server confirms the launch
-				const sendShips = command as SendShipsCommand;
-				markLaunchPending(sendShips.fleetId, sendShips.clientCycle ?? cgm.currentCycle);
-			}
-
 			// Send command to server for authoritative processing
 			const payload = {
 				gameId,

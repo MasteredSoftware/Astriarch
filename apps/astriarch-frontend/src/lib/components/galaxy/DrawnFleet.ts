@@ -217,7 +217,8 @@ export class DrawnFleet {
 		this.motion.record(
 			fleetData.parsecsToDestination,
 			fleetParsecsPerMs(clientGameModel.mainPlayer, clientGameModel.gameOptions.gameSpeed),
-			now
+			now,
+			fleetData.totalTravelDistance
 		);
 		// Start slower until the server confirms an optimistic launch (it launches later)
 		this.motion.setLaunchLead(isLaunchPending(fleetData.id) ? launchLag.ms : 0, now);
@@ -229,20 +230,8 @@ export class DrawnFleet {
 		// extrapolated position when this update didn't move the fleet.
 		this.drawnParsecs = this.motion.drawnParsecsAt(now);
 
-		// Find the owner of this fleet by looking through fleetsInTransit
-		this.owner = null;
-
-		// Check main player first
-		for (const fleet of clientGameModel.mainPlayer.fleetsInTransit) {
-			if (fleet === this.fleetData) {
-				this.owner = clientGameModel.mainPlayer;
-				break;
-			}
-		}
-
-		// Then check other client players (future enhancement)
-		// Note: ClientPlayer structure might not include fleetsInTransit
-		// Most fleets will likely belong to the main player for now
+		// Only the main player's fleets (in transit or just launched) are drawn
+		this.owner = clientGameModel.mainPlayer;
 
 		this.updateFleetIcon();
 		this.updateTravelLine();
@@ -309,9 +298,8 @@ export class DrawnFleet {
 			this.group.add(this.travelLine.group);
 		}
 
-		// Calculate travel progress (from the extrapolated position, see animate())
-		// Clamped to the route: a fleet the server launched after the client's cycle is
-		// held at the start (more than the route left) until the client catches up
+		// Calculate travel progress (from the extrapolated position, see animate()),
+		// which FleetMotion keeps on the route
 		const parsecsToDestination = Math.min(
 			this.fleetData.totalTravelDistance,
 			Math.max(0, this.drawnParsecs ?? this.fleetData.parsecsToDestination)
@@ -458,7 +446,12 @@ export class DrawnFleet {
 		// TODO: Get actual fleet speed from game engine
 		// For now, assume base speed of 1 parsec per turn
 		const fleetSpeed = 1;
-		return turnsToDestination(this.fleetData.parsecsToDestination, fleetSpeed);
+		// A fleet the server launches later than the client is briefly further out than its route
+		const parsecs = Math.min(
+			this.fleetData.parsecsToDestination,
+			this.fleetData.totalTravelDistance ?? Infinity
+		);
+		return turnsToDestination(parsecs, fleetSpeed);
 	}
 
 	private updateVisualElements() {
