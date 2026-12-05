@@ -238,8 +238,9 @@ export class EventApplicator {
   /**
    * Moves a fleet that was just set at the start of its route to where the server's timing puts
    * it: as far along as the client's cycle is past `launchCycle`, the cycle the server launched it
-   * at. The server launches at the client's cycle when the client is slightly ahead, so an
-   * optimistic fleet usually stays exactly where it was. When the server launched after the
+   * at. The server launches at the command's client cycle when that is within its tolerance
+   * (CLIENT_CYCLE_TOLERANCE_MS in the backend), so an optimistic fleet usually stays exactly
+   * where it was. When the server launched after the
    * client's cycle (the command carries the cycle of the client's last tick, and the event can
    * arrive before the next one), the fleet is set that much short of the start, so the client's
    * next ticks bring it to the start exactly at `launchCycle`. Otherwise the client would be
@@ -252,11 +253,8 @@ export class EventApplicator {
     launchCycle: number | undefined,
   ): void {
     if (!fleet || launchCycle === undefined || !Number.isFinite(launchCycle)) return;
-    const cyclesSinceLaunch = clientModel.currentCycle - launchCycle;
-    if (!Number.isFinite(cyclesSinceLaunch) || fleet.parsecsToDestination === null) return;
-    // Only the distance changes (not locationHexMidPoint), as the client's next tick would.
     // Negative: the server launched after the client's cycle, so the fleet starts further out
-    fleet.parsecsToDestination -= Fleet.getSpeed(clientModel.mainPlayer) * cyclesSinceLaunch;
+    Fleet.advanceSinceLaunch(fleet, clientModel.mainPlayer, clientModel.currentCycle - launchCycle);
   }
 
   private static applyPlanetWorkerAssignmentsUpdated(

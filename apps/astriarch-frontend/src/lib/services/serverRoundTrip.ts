@@ -69,13 +69,19 @@ export function recordArrivalResolution(sinceRequestMs: number): void {
 	arrivalResolution.record(sinceRequestMs);
 }
 
-/** Before anything was measured: about one trip to the server plus processing. */
-export const DEFAULT_LAUNCH_LAG_MS = 150;
+/**
+ * Before anything was measured: none. The client's game clock runs on the server's
+ * clock (serverClock.ts), and the server launches a fleet at the command's client
+ * cycle when that is within its tolerance (500ms), so the launch cycles agree.
+ */
+export const DEFAULT_LAUNCH_LAG_MS = 0;
 
 /**
  * How long after the client launches a fleet optimistically the server launches it:
  * measured from each FLEET_LAUNCHED event as (launchCycle - the command's
- * clientCycle). 0 when the server launches at the client's cycle (client ahead).
+ * clientCycle). 0 when the server launches at the client's cycle; a lag is only
+ * measured beyond the server's tolerance (a slow connection, a clock not yet
+ * measured or still slewing). It sets the launch lead (FleetMotion.setLaunchLead()).
  */
 export const launchLag = new RoundTripEstimate(DEFAULT_LAUNCH_LAG_MS);
 

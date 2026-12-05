@@ -77,6 +77,13 @@ describe('expectedArrivalResolutionMs', () => {
 describe('pending launches and the launch lag', () => {
 	const MS_PER_CYCLE = 10_000;
 
+	it('starts the launch lag at 0: the server launches at the client cycle within its tolerance', async () => {
+		const m = await freshModule();
+		expect(m.DEFAULT_LAUNCH_LAG_MS).toBe(0);
+		expect(m.launchLag.ms).toBe(0);
+		expect(m.launchLag.samples).toBe(0);
+	});
+
 	it('tracks a pending launch until it is confirmed', async () => {
 		const m = await freshModule();
 		expect(m.isLaunchPending(1)).toBe(false);

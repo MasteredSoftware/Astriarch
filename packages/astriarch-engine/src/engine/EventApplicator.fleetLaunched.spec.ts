@@ -99,6 +99,44 @@ describe('EventApplicator FLEET_LAUNCHED timing', () => {
     expect((result.events[0] as FleetLaunchedEvent).data.launchCycle).toBe(7.25);
   });
 
+  describe("back-dated launch (server model, the command's client cycle accepted)", () => {
+    function serverLaunch(options?: { launchCycle?: number }) {
+      serverModel.currentCycle = 7.25;
+      const result = CommandProcessor.processCommand(serverModel, grid, sendCommand(1), options);
+      expect(result.success).toBe(true);
+      const fleet = homePlanet.outgoingFleets.find((f) => f.id === 1)!;
+      return {
+        launchCycle: (result.events[0] as FleetLaunchedEvent).data.launchCycle,
+        moved: fleet.totalTravelDistance! - fleet.parsecsToDestination!,
+        serverSpeed: Fleet.getSpeed(serverPlayer),
+      };
+    }
+
+    it('launches at the given cycle and moves the fleet along by the cycles since', () => {
+      const { launchCycle, moved, serverSpeed } = serverLaunch({ launchCycle: 7.23 });
+      expect(launchCycle).toBe(7.23);
+      expect(moved).toBeCloseTo(serverSpeed * 0.02);
+    });
+
+    it('never launches later than the current cycle', () => {
+      const { launchCycle, moved } = serverLaunch({ launchCycle: 7.5 });
+      expect(launchCycle).toBe(7.25);
+      expect(moved).toBe(0);
+    });
+
+    it.each([NaN, Infinity, -Infinity])('launches at the current cycle for a launch cycle of %s', (value) => {
+      const { launchCycle, moved } = serverLaunch({ launchCycle: value });
+      expect(launchCycle).toBe(7.25);
+      expect(moved).toBe(0);
+    });
+
+    it('launches at the current cycle, at the start of the route, without the option', () => {
+      const { launchCycle, moved } = serverLaunch();
+      expect(launchCycle).toBe(7.25);
+      expect(moved).toBe(0);
+    });
+  });
+
   it('keeps an optimistic fleet where it is when the server launched it at the same cycle', () => {
     const { fleetId, total, launchCycle } = launchOptimistically(0.06);
     const before = fleetById(client, fleetId)!.parsecsToDestination!;

@@ -611,6 +611,17 @@ export class Fleet {
   }
 
   /**
+   * Moves a fleet that was just set at the start of its route as far along as `cycles` of
+   * flight at its owner's speed, for a launch `cycles` before the model's current cycle
+   * (negative: launched after it, so the fleet starts further out). Only the distance
+   * changes, as a game tick would change it.
+   */
+  public static advanceSinceLaunch(fleet: FleetData, owner: PlayerData, cycles: number) {
+    if (!Number.isFinite(cycles) || fleet.parsecsToDestination === null) return;
+    fleet.parsecsToDestination -= this.getSpeed(owner) * cycles;
+  }
+
+  /**
    * Moves a fleet
    */
   public static moveFleet(fleet: FleetData, owner: PlayerData, cyclesElapsed: number) {

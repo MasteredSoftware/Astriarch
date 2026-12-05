@@ -1042,7 +1042,7 @@ export class WebSocketServer {
 
       // Process the command using the new architecture
       // This now handles time advancement, command processing, and checksum calculation atomically
-      const result = await GameController.handleGameCommand(client.sessionId, gameId, command);
+      const result = await GameController.handleGameCommand(client.sessionId, gameId, command, receivedAt);
 
       if (!result.success) {
         this.sendToClient(
