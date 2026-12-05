@@ -8,13 +8,12 @@ export const MAX_ROUND_TRIP_SAMPLE_MS = 3000;
 export const ROUND_TRIP_SMOOTHING = 0.25;
 
 /**
- * A running average of how long the server takes to answer: from sending a
- * request (a command, or the time advance that resolves a fleet's arrival) to
- * applying its answer. Used to ease a fleet's arrival so it reaches a planet the
- * player doesn't own about when the server's resolution comes back.
+ * A running average of how long something takes, e.g. how long the server takes
+ * to answer a request.
  */
 export class RoundTripEstimate {
 	private estimateMs: number;
+	private sampleCount = 0;
 
 	constructor(initialMs = DEFAULT_ROUND_TRIP_MS) {
 		this.estimateMs = initialMs;
@@ -24,30 +23,47 @@ export class RoundTripEstimate {
 		if (!Number.isFinite(sampleMs) || sampleMs < 0) return;
 		const sample = Math.min(sampleMs, MAX_ROUND_TRIP_SAMPLE_MS);
 		this.estimateMs += (sample - this.estimateMs) * ROUND_TRIP_SMOOTHING;
+		this.sampleCount++;
 	}
 
 	get ms(): number {
 		return this.estimateMs;
 	}
+
+	/** How many samples were recorded. */
+	get samples(): number {
+		return this.sampleCount;
+	}
 }
 
+/** Command round trips: from sending a command to applying the server's events for it. */
 export const serverRoundTrip = new RoundTripEstimate();
 
 /**
+ * Arrival resolutions: from sending the time advance that resolved one of our
+ * fleets' arrivals to applying that resolution.
+ */
+export const arrivalResolution = new RoundTripEstimate();
+
+/**
  * How long after a fleet arrives the server's resolution of that arrival is
- * expected. The client notices an arrival on its next tick (on average half a
- * tick late), then asks the server to advance time and waits for the answer.
+ * expected, used to ease a fleet's arrival so it reaches a planet the player
+ * doesn't own about when the resolution comes back. The client notices an
+ * arrival on its next tick (on average half a tick late), then asks the server
+ * to advance time and waits for the answer: the measured arrival resolutions,
+ * or the command round trip until one was measured.
  */
 export function expectedArrivalResolutionMs(): number {
-	return serverRoundTrip.ms + MS_PER_TICK / 2;
+	const roundTrip = arrivalResolution.samples > 0 ? arrivalResolution.ms : serverRoundTrip.ms;
+	return roundTrip + MS_PER_TICK / 2;
 }
 
 /**
- * Records a measured arrival resolution: `sinceDetectedMs` from the tick that
- * noticed the arrival to the resolution being applied.
+ * Records a measured arrival resolution: `sinceRequestMs` from sending the time
+ * advance request that resolved it to the resolution being applied.
  */
-export function recordArrivalResolution(sinceDetectedMs: number): void {
-	serverRoundTrip.record(sinceDetectedMs);
+export function recordArrivalResolution(sinceRequestMs: number): void {
+	arrivalResolution.record(sinceRequestMs);
 }
 
 /** Before anything was measured: about one trip to the server plus processing. */

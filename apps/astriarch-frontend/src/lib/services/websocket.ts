@@ -42,7 +42,8 @@ import {
 	markLaunchPending,
 	confirmLaunch,
 	cancelLaunch,
-	clearPendingLaunches
+	clearPendingLaunches,
+	recordArrivalResolution
 } from '#lib/services/serverRoundTrip.ts';
 import { TimeAdvanceRequests } from '#lib/services/timeAdvanceRequests.ts';
 import type {
@@ -1342,8 +1343,10 @@ class WebSocketService {
 				// player-scoped, so defender events never name one of our fleets.
 				for (const event of payload.events) {
 					const ownFleetId = resolvedOwnFleetId(event);
-					if (ownFleetId !== undefined) {
-						gameActions.clearPendingArrivalFleet(ownFleetId);
+					if (ownFleetId !== undefined && gameActions.clearPendingArrivalFleet(ownFleetId)) {
+						// Measured from the time advance that resolved it (its answer follows this event)
+						const sentAt = this.timeAdvance.sentAt;
+						if (sentAt !== null) recordArrivalResolution(Date.now() - sentAt);
 					}
 				}
 
