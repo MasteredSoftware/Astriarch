@@ -1,0 +1,238 @@
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { MESSAGE_TYPE, Message } from 'astriarch-engine';
+import {
+	CLOCK_SAMPLE_MAX_AGE_MS,
+	CLOCK_SAMPLE_WINDOW,
+	CLOCK_SLEW_RATE,
+	CLOCK_STEP_THRESHOLD_MS,
+	MAX_CLOCK_SAMPLE_RTT_MS,
+	ClockOffsetEstimator,
+	ServerClock,
+	clockSampleFrom,
+	stampClientSentAt,
+	type ClockSample
+} from './serverClock';
+
+/**
+ * A sample for a server clock `offset` ms ahead of the client's, sent at `t0`, with
+ * `toServer` and `fromServer` one-way trips and `processing` ms spent on the server.
+ */
+function sample(
+	t0: number,
+	offset: number,
+	{ toServer = 50, fromServer = 50, processing = 100 } = {}
+): ClockSample {
+	const serverReceivedAt = t0 + toServer + offset;
+	const serverSentAt = serverReceivedAt + processing;
+	return {
+		clientSentAt: t0,
+		serverReceivedAt,
+		serverSentAt,
+		clientReceivedAt: serverSentAt - offset + fromServer
+	};
+}
+
+describe('ClockOffsetEstimator', () => {
+	it('measures the round trip without server processing, and the offset', () => {
+		const estimator = new ClockOffsetEstimator();
+		expect(
+			estimator.add({
+				clientSentAt: 1000,
+				serverReceivedAt: 6050,
+				serverSentAt: 6150,
+				clientReceivedAt: 1200
+			})
+		).toBe(true);
+		expect(estimator.estimate(1200)).toEqual({ offsetMs: 5000, rttMs: 100 });
+	});
+
+	it('returns null before any sample', () => {
+		expect(new ClockOffsetEstimator().estimate(0)).toBeNull();
+	});
+
+	it('uses the sample with the lowest round trip', () => {
+		const estimator = new ClockOffsetEstimator();
+		estimator.add(sample(1000, 5000));
+		// Slow and asymmetric: 900ms there, 100ms back, which looks like a 400ms offset error
+		estimator.add(sample(3000, 5000, { toServer: 900, fromServer: 100 }));
+		expect(estimator.estimate(5000)!.offsetMs).toBeCloseTo(5000);
+	});
+
+	it(`keeps only the last ${CLOCK_SAMPLE_WINDOW} samples`, () => {
+		const estimator = new ClockOffsetEstimator();
+		estimator.add(sample(0, 5000, { toServer: 5, fromServer: 5 }));
+		for (let i = 1; i < CLOCK_SAMPLE_WINDOW; i++) {
+			estimator.add(sample(i * 1000, 5200));
+		}
+		expect(estimator.estimate(CLOCK_SAMPLE_WINDOW * 1000)!.offsetMs).toBeCloseTo(5000);
+		estimator.add(sample(CLOCK_SAMPLE_WINDOW * 1000, 5200));
+		expect(estimator.estimate(CLOCK_SAMPLE_WINDOW * 1000 + 500)!.offsetMs).toBeCloseTo(5200);
+	});
+
+	it(`drops samples older than ${CLOCK_SAMPLE_MAX_AGE_MS}ms`, () => {
+		const estimator = new ClockOffsetEstimator();
+		estimator.add(sample(0, 5000, { toServer: 5, fromServer: 5 }));
+		estimator.add(sample(60_000, 5200));
+		expect(estimator.estimate(100_000)!.offsetMs).toBeCloseTo(5000);
+		expect(estimator.estimate(CLOCK_SAMPLE_MAX_AGE_MS + 1000)!.offsetMs).toBeCloseTo(5200);
+		expect(estimator.estimate(60_000 + CLOCK_SAMPLE_MAX_AGE_MS + 1000)).toBeNull();
+	});
+
+	it('rejects invalid samples', () => {
+		const estimator = new ClockOffsetEstimator();
+		const good = sample(1000, 5000);
+		const invalid: ClockSample[] = [
+			{ ...good, serverSentAt: NaN },
+			{ ...good, clientReceivedAt: Infinity },
+			// Negative round trip: the answer came back before it was sent
+			{ ...good, clientReceivedAt: good.clientSentAt - 1 },
+			// Round trip above MAX_CLOCK_SAMPLE_RTT_MS
+			sample(1000, 5000, { toServer: MAX_CLOCK_SAMPLE_RTT_MS, fromServer: 1 }),
+			// Sent before it was received
+			{ ...good, serverSentAt: good.serverReceivedAt - 1 }
+		];
+		for (const s of invalid) expect(estimator.add(s)).toBe(false);
+		expect(estimator.estimate(2000)).toBeNull();
+	});
+});
+
+describe('ServerClock', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function clockAt(start: number) {
+		let local = start;
+		const clock = new ServerClock(() => local);
+		return {
+			clock,
+			advance(ms: number) {
+				local += ms;
+			},
+			get local() {
+				return local;
+			}
+		};
+	}
+
+	it('runs on the local clock before any sample', () => {
+		const t = clockAt(1000);
+		expect(t.clock.now()).toBe(1000);
+		t.advance(250);
+		expect(t.clock.now()).toBe(1250);
+		expect(t.clock.offsetMs).toBeNull();
+	});
+
+	it('steps to the first sample', () => {
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		expect(t.clock.offsetMs).toBeCloseTo(5000);
+		expect(t.clock.now()).toBeCloseTo(6200);
+	});
+
+	it('slews a small correction at CLOCK_SLEW_RATE without overshooting', () => {
+		expect(CLOCK_SLEW_RATE).toBe(0.05);
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		t.advance(1000);
+		// A faster round trip measures the server 200ms further ahead
+		t.clock.addSample(sample(t.local - 20, 5200, { toServer: 5, fromServer: 5 }));
+		const start = t.clock.now();
+		t.advance(1000);
+		expect(t.clock.now() - start).toBeCloseTo(1050);
+		expect(t.clock.offsetMs).toBeCloseTo(5050);
+		t.advance(3000);
+		expect(t.clock.offsetMs).toBeCloseTo(5200);
+		t.advance(5000);
+		expect(t.clock.offsetMs).toBeCloseTo(5200);
+	});
+
+	it('runs slower, but still forwards, through a small backward correction', () => {
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		t.advance(1000);
+		t.clock.addSample(sample(t.local - 20, 4800, { toServer: 5, fromServer: 5 }));
+		const start = t.clock.now();
+		t.advance(1000);
+		expect(t.clock.now() - start).toBeCloseTo(1000 * (1 - CLOCK_SLEW_RATE));
+	});
+
+	it(`steps a correction above CLOCK_STEP_THRESHOLD_MS`, () => {
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		t.advance(1000);
+		t.clock.addSample(
+			sample(t.local - 20, 5000 + CLOCK_STEP_THRESHOLD_MS + 500, { toServer: 5, fromServer: 5 })
+		);
+		expect(t.clock.offsetMs).toBeCloseTo(5000 + CLOCK_STEP_THRESHOLD_MS + 500);
+	});
+
+	it('never runs backwards: a backward step holds it still until the local clock catches up', () => {
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		t.advance(1000);
+		const before = t.clock.now();
+		t.clock.addSample(sample(t.local - 20, 3000, { toServer: 5, fromServer: 5 }));
+		expect(t.clock.now()).toBe(before);
+		t.advance(1000);
+		expect(t.clock.now()).toBe(before);
+		t.advance(1500);
+		expect(t.clock.now()).toBeCloseTo(t.local + 3000);
+		expect(t.clock.now()).toBeGreaterThan(before);
+	});
+
+	it('reads Date.now() at call time by default', () => {
+		const clock = new ServerClock();
+		vi.spyOn(Date, 'now').mockReturnValue(4_000_000_000_000);
+		expect(clock.now()).toBe(4_000_000_000_000);
+	});
+});
+
+describe('clockSampleFrom', () => {
+	const fields = { clientSentAt: 1000, serverReceivedAt: 6050, serverSentAt: 6150 };
+
+	it('reads a sample from PONG, ADVANCE_GAME_TIME and COMMAND_ACK answers', () => {
+		for (const type of [
+			MESSAGE_TYPE.PONG,
+			MESSAGE_TYPE.ADVANCE_GAME_TIME,
+			MESSAGE_TYPE.COMMAND_ACK
+		]) {
+			expect(clockSampleFrom(new Message(type, { ...fields, success: true }), 1200)).toEqual({
+				...fields,
+				clientReceivedAt: 1200
+			});
+		}
+	});
+
+	it('is null for other messages or without all three times', () => {
+		expect(clockSampleFrom(new Message(MESSAGE_TYPE.CLIENT_EVENT, fields), 1200)).toBeNull();
+		expect(
+			clockSampleFrom(new Message(MESSAGE_TYPE.PONG, { ...fields, clientSentAt: undefined }), 1200)
+		).toBeNull();
+		expect(clockSampleFrom(new Message(MESSAGE_TYPE.PONG, { timestamp: 'x' }), 1200)).toBeNull();
+		expect(clockSampleFrom(new Message(MESSAGE_TYPE.PONG, null), 1200)).toBeNull();
+	});
+});
+
+describe('stampClientSentAt', () => {
+	it('stamps PING, ADVANCE_GAME_TIME and GAME_COMMAND requests', () => {
+		for (const type of [
+			MESSAGE_TYPE.PING,
+			MESSAGE_TYPE.ADVANCE_GAME_TIME,
+			MESSAGE_TYPE.GAME_COMMAND
+		]) {
+			const message = new Message(type, { gameId: 'g' });
+			stampClientSentAt(message, 1234);
+			expect(message.payload).toEqual({ gameId: 'g', clientSentAt: 1234 });
+		}
+	});
+
+	it('leaves other messages, and non-object payloads, alone', () => {
+		const other = new Message(MESSAGE_TYPE.SYNC_STATE, { gameId: 'g' });
+		stampClientSentAt(other, 1234);
+		expect(other.payload).toEqual({ gameId: 'g' });
+		const empty = new Message(MESSAGE_TYPE.PING, null);
+		stampClientSentAt(empty, 1234);
+		expect(empty.payload).toBeNull();
+	});
+});

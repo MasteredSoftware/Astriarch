@@ -8,6 +8,7 @@
 export interface FleetInTransitSample {
 	id: number;
 	parsecsToDestination: number | null;
+	totalTravelDistance: number | null;
 	/**
 	 * The client planet whose boundingHexMidPoint matches the fleet's
 	 * destinationHexMidPoint, or null if the fleet has no destination or no planet matches.
@@ -66,6 +67,8 @@ export interface AstriarchTestApi {
 	/** Every starship id on the main player's planets (all types) and in its fleets in transit. */
 	allStarshipIds(): string[];
 	requestStateSync(): void;
+	/** The measured server clock offset (server minus page clock, ms), or null before any sample. */
+	serverClockOffsetMs(): number | null;
 	/** Subscribes to clientGameModel and records a FleetViewSample per emission. */
 	startRecording(): void;
 	/** Unsubscribes, waits for pending DOM reads, and returns the samples. */
@@ -90,6 +93,11 @@ export interface AstriarchTestApi {
 	 * Event-driven (resolved from a store subscription, no polling); rejects after `timeoutMs`.
 	 */
 	waitForTaskNotification(type: number, planetId: number, timeoutMs: number): Promise<void>;
+	/**
+	 * Resolves on the next game tick (the first clientGameModel publish with a new
+	 * currentCycle). Event-driven; rejects after `timeoutMs`.
+	 */
+	waitForNextTick(timeoutMs: number): Promise<void>;
 	/** The planet's build-next-ship state, or null if the main player does not own it. */
 	buildLastShipState(planetId: number): BuildLastShipState | null;
 	/** Number of ships of StarShipType `type` on the planet in clientGameModel. */

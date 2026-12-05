@@ -229,9 +229,14 @@ export const advanceGameModelTimeTo = (gameModel: GameModelData, snapshotData: S
   };
 };
 
+/**
+ * Advances the client game model to `now` (default: Date.now()). The frontend passes
+ * the server's time, so its cycle matches the server's (see GameController.startModelSnapshot()).
+ */
 export const advanceClientGameModelTime = (
   clientGameModel: ClientModelData,
   grid: Grid,
+  now?: number,
 ): {
   clientGameModel: ClientModelData;
   fleetsArrivingOnUnownedPlanets: FleetData[];
@@ -239,7 +244,7 @@ export const advanceClientGameModelTime = (
   clientModelChecksum: string;
   checksumComponents: { planets: string; fleets: string };
 } => {
-  const result = GameController.advanceClientGameClock(clientGameModel, grid);
+  const result = GameController.advanceClientGameClock(clientGameModel, grid, now);
 
   // NOTE: Checksums are NOT calculated in the game loop (neither client nor server)
   // for performance reasons. Instead:

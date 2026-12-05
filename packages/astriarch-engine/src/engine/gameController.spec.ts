@@ -9,6 +9,7 @@ import { GameModel, GameModelData } from './gameModel';
 import { StarShipType } from '../model/fleet';
 import { PlanetaryConflictData } from '../model/battle';
 import { PlanetType, PlanetData } from '../model/planet';
+import { GameSpeed } from '../model/model';
 import { Utils } from '../utils/utils';
 import { GridHex } from './grid';
 import { HexagonData } from '../shapes/shapes';
@@ -63,6 +64,50 @@ describe('GameController', () => {
 
     it('should give less points for an easier game', () => {
       assertPointsBasedOnGameOptions(413, 100, 100, 2, 4, 8, 2, true, PlayerType.Human);
+    });
+  });
+
+  describe('game clock time source', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const msPerCycle = GameController.GAME_SPEED_MS_PER_CYCLE[GameSpeed.NORMAL];
+
+    it('startModelSnapshot() uses the given time', () => {
+      const { modelData } = startNewTestGame().gameModel;
+      const now = modelData.lastSnapshotTime + 4500;
+      const snapshot = GameController.startModelSnapshot(modelData, now);
+      expect(snapshot.newSnapshotTime).toBe(now);
+      expect(snapshot.cyclesElapsed).toBeCloseTo(4500 / msPerCycle);
+      expect(snapshot.currentCycle).toBeCloseTo(modelData.currentCycle + 4500 / msPerCycle);
+    });
+
+    it('startModelSnapshot() uses Date.now() without a time', () => {
+      const { modelData } = startNewTestGame().gameModel;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(modelData.lastSnapshotTime + 3000);
+      const snapshot = GameController.startModelSnapshot(modelData);
+      expect(snapshot.newSnapshotTime).toBe(modelData.lastSnapshotTime + 3000);
+      expect(snapshot.currentCycle).toBeCloseTo(modelData.currentCycle + 3000 / msPerCycle);
+    });
+
+    it('advanceClientGameClock() advances the client model to the given time', () => {
+      const { gameModel } = startNewTestGame();
+      const clientModel = ClientGameModel.constructClientGameModel(gameModel.modelData, 'me');
+      const startCycle = clientModel.currentCycle;
+      const now = clientModel.lastSnapshotTime + 6000;
+      GameController.advanceClientGameClock(clientModel, gameModel.grid, now);
+      expect(clientModel.lastSnapshotTime).toBe(now);
+      expect(clientModel.currentCycle).toBeCloseTo(startCycle + 6000 / msPerCycle);
+    });
+
+    it("passes a time before lastSnapshotTime through unchanged (monotonicity is the caller's job)", () => {
+      const { modelData } = startNewTestGame().gameModel;
+      const now = modelData.lastSnapshotTime - 1000;
+      const snapshot = GameController.startModelSnapshot(modelData, now);
+      expect(snapshot.newSnapshotTime).toBe(now);
+      expect(snapshot.cyclesElapsed).toBeCloseTo(-1000 / msPerCycle);
     });
   });
 

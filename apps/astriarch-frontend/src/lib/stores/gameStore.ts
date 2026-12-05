@@ -15,6 +15,7 @@ import {
 	type ResearchProgressByType
 } from 'astriarch-engine';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { serverClock } from '#lib/services/serverClock.ts';
 import { instrumentStore, perfCount, perfStart, perfEnd } from '#lib/perf/perfMonitor.ts';
 import {
 	convertClientNotificationToUINotification,
@@ -22,6 +23,7 @@ import {
 } from '#lib/utils/notificationUtils.ts';
 import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { createFixedTickLoop } from '#lib/stores/fixedTickLoop.ts';
+import { ArrivalRetrySchedule } from '#lib/stores/arrivalRetry.ts';
 
 // Game state stores
 export const clientGameModel = instrumentStore(
@@ -222,27 +224,14 @@ export const gameActions = {
 		notifications.set([]);
 	},
 
-	// Check if we're waiting for server time advancement response
-	isAwaitingServerTimeAdvancement(): boolean {
-		return awaitingServerTimeAdvancement;
-	},
-
-	// Set the server time advancement waiting flag
-	setServerTimeAdvancementFlag(value: boolean) {
-		awaitingServerTimeAdvancement = value;
-	},
-
-	// Clear the server time advancement waiting flag (called when server responds)
-	clearServerTimeAdvancementFlag() {
-		awaitingServerTimeAdvancement = false;
-	},
-
-	// Clear a specific fleet from the pending arrival tracking (called when server confirms conflict resolution)
-	clearPendingArrivalFleet(fleetId: number) {
-		if (pendingArrivalFleets.has(fleetId)) {
-			console.log(`Clearing pending arrival fleet ${fleetId} - server confirmed resolution`);
-			pendingArrivalFleets.delete(fleetId);
-		}
+	// Clear a specific fleet from the pending arrival tracking (called when server confirms conflict
+	// resolution). Returns true if the fleet was pending.
+	clearPendingArrivalFleet(fleetId: number): boolean {
+		if (!pendingArrivalFleets.has(fleetId)) return false;
+		console.log(`Clearing pending arrival fleet ${fleetId} - server confirmed resolution`);
+		pendingArrivalFleets.delete(fleetId);
+		if (pendingArrivalFleets.size === 0) arrivalRetry.reset();
+		return true;
 	},
 
 	// Clear all pending arrival fleets (called on full state sync)
@@ -251,6 +240,7 @@ export const gameActions = {
 			console.log(`Clearing all ${pendingArrivalFleets.size} pending arrival fleets`);
 			pendingArrivalFleets.clear();
 		}
+		arrivalRetry.reset();
 	},
 
 	// Planet selection actions
@@ -324,7 +314,6 @@ function get<T>(store: { subscribe: (fn: (value: T) => void) => () => void }): T
 // Game clock: advances the client model at a fixed tick (MS_PER_TICK), not every
 // frame. Each tick publishes one clientGameModel update; the canvas and UI react
 // to that. Smooth fleet motion between ticks is the canvas's job (see GalaxyCanvas).
-let awaitingServerTimeAdvancement = false;
 
 // Track fleets that have arrived at unowned planets and are awaiting server conflict resolution.
 // Maps fleet ID → timestamp when arrival was first detected.
@@ -332,6 +321,13 @@ const pendingArrivalFleets = new Map<number, number>();
 
 // How long to wait for server confirmation before requesting a full state sync (ms)
 const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
+
+// While an arrival is unresolved, ask the server again with backoff (see arrivalRetry.ts). The
+// game clock runs on the server's clock, so the request sent on the arrival tick normally
+// resolves it; the server resolves an arrival only once its own fleet has arrived, so a clock
+// correction that is still slewing (or a lost answer) can need another one. This asks again
+// instead of waiting for the host's next 10s advance or the 15s state sync.
+const arrivalRetry = new ArrivalRetrySchedule();
 
 /** One game clock tick. Returns false to stop the loop. */
 function gameTick(): boolean {
@@ -348,7 +344,8 @@ function gameTick(): boolean {
 		// Advance the client game model time continuously
 		const cycleBefore = Math.trunc(cgm.currentCycle);
 		const advanceStart = perfStart();
-		const result = advanceClientGameModelTime(cgm, grid);
+		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts)
+		const result = advanceClientGameModelTime(cgm, grid, serverClock.now());
 		perfEnd('engine.advanceClientGameModelTime', advanceStart);
 		clientGameModel.set(result.clientGameModel);
 
@@ -396,6 +393,7 @@ function gameTick(): boolean {
 			}
 			if (hasNewArrivals) {
 				console.log('Fleets arriving on unowned planets, requesting state synchronization');
+				arrivalRetry.start(now);
 				webSocketService.requestGameTimeAdvancement();
 			}
 		}
@@ -414,8 +412,12 @@ function gameTick(): boolean {
 					hasTimedOut = true;
 				}
 			}
+			if (pendingArrivalFleets.size === 0) arrivalRetry.reset();
 			if (hasTimedOut) {
 				webSocketService.requestStateSync();
+			} else if (pendingArrivalFleets.size > 0 && arrivalRetry.shouldRetry(now)) {
+				console.log('Fleet arrival not resolved yet - requesting game time advancement again');
+				webSocketService.requestGameTimeAdvancement();
 			}
 		}
 	}
