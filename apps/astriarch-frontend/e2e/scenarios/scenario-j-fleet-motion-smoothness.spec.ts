@@ -396,20 +396,20 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 
 	await page.evaluate(() => window.__astriarchTest!.startRecording());
 	await installDrawRecorder(page);
-	let sendClickMs = Date.now();
-	if (v.sendAfterTickMs === null) {
-		await page.locator('[data-testid="send-ships-btn"]').click();
-	} else {
-		sendClickMs = await page.evaluate(async (delayMs) => {
+	// Wait for the button first, then click and take the time in the page, so neither
+	// Playwright's actionability checks nor the Node round trip are inside the timed window
+	await expect(page.locator('[data-testid="send-ships-btn"]')).toBeEnabled();
+	const clickedAt = await page.evaluate(async (delayMs) => {
+		if (delayMs !== null) {
 			await window.__astriarchTest!.waitForNextTick(5_000);
 			await new Promise((resolve) => setTimeout(resolve, delayMs));
-			const btn = document.querySelector<HTMLButtonElement>('[data-testid="send-ships-btn"]')!;
-			const at = Date.now();
-			btn.click();
-			return at;
-		}, v.sendAfterTickMs);
-		sendClickMs = real(sendClickMs);
-	}
+		}
+		const btn = document.querySelector<HTMLButtonElement>('[data-testid="send-ships-btn"]')!;
+		const at = Date.now();
+		btn.click();
+		return at;
+	}, v.sendAfterTickMs);
+	const sendClickMs = real(clickedAt);
 	await page.evaluate((ms) => window.__astriarchTest!.waitForFleetsInTransitCount(1, ms), 15_000);
 	await expectFleetHeadedTo(page, dest!, `[variant ${v.name}] `);
 	const fleet = (await page.evaluate(() => window.__astriarchTest!.fleetsInTransit()))[0]!;
