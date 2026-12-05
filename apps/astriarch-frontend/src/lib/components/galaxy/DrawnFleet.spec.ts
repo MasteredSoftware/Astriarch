@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { ClientModelData, FleetData } from 'astriarch-engine';
 import { GameSpeed, MS_PER_TICK, Player, PlayerType, playerColors } from 'astriarch-engine';
-import { MAX_EXTRAPOLATION_MS } from './fleetMotion';
+import { FleetMotion, MAX_EXTRAPOLATION_MS } from './fleetMotion';
 
 // Konva's Node build needs the native `canvas` package; the fake node tree is
 // enough to construct a DrawnFleet.
@@ -167,5 +167,64 @@ describe('DrawnFleet.canMoveVisibly', () => {
 			awaitingConflictResolution: true
 		});
 		expect(d.canMoveVisibly(now, minLayerPx(4))).toBe(false);
+	});
+});
+
+describe('DrawnFleet destination planet lookup', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function setup(clientPlanets: { id: number; boundingHexMidPoint: { x: number; y: number } }[]) {
+		const f = fleet();
+		const mainPlayer = Player.constructPlayer('p1', PlayerType.Human, 'P1', playerColors[0]!);
+		mainPlayer.fleetsInTransit = [f];
+		const owned: Record<number, unknown> = {};
+		const model = {
+			mainPlayer,
+			gameOptions: { gameSpeed: GameSpeed.FASTEST },
+			clientPlanets,
+			mainPlayerOwnedPlanets: owned
+		} as unknown as ClientModelData;
+		const find = vi.spyOn(model.clientPlanets, 'find');
+		const setArrivalDelay = vi.spyOn(FleetMotion.prototype, 'setArrivalDelay');
+		const d = new DrawnFleet(f, model);
+		const lastDelay = () => setArrivalDelay.mock.calls.at(-1)![0];
+		return { d, f, model, owned, find, lastDelay };
+	}
+
+	it('scans the planets once, not on every update', () => {
+		const { d, f, model, find } = setup([
+			{ id: 3, boundingHexMidPoint: { x: 100, y: 0 } },
+			{ id: 7, boundingHexMidPoint: { x: 300, y: 0 } }
+		]);
+		for (let i = 0; i < 20; i++) d.update(model, f);
+		expect(find).toHaveBeenCalledTimes(1);
+	});
+
+	it('sees a destination captured mid-flight without a new scan', () => {
+		const { d, f, model, owned, find, lastDelay } = setup([
+			{ id: 7, boundingHexMidPoint: { x: 300, y: 0 } }
+		]);
+		// Not owned: the arrival is eased
+		expect(lastDelay()).toBeGreaterThan(0);
+		owned[7] = {};
+		d.update(model, f);
+		// Owned: the client lands it itself
+		expect(lastDelay()).toBe(0);
+		expect(find).toHaveBeenCalledTimes(1);
+	});
+
+	it('looks an unknown destination up again on the next update', () => {
+		const planets: { id: number; boundingHexMidPoint: { x: number; y: number } }[] = [];
+		const { d, f, model, find, lastDelay } = setup(planets);
+		expect(lastDelay()).toBe(0);
+		d.update(model, f);
+		expect(find).toHaveBeenCalledTimes(2);
+		planets.push({ id: 7, boundingHexMidPoint: { x: 300, y: 0 } });
+		d.update(model, f);
+		expect(lastDelay()).toBeGreaterThan(0);
+		d.update(model, f);
+		expect(find).toHaveBeenCalledTimes(3);
 	});
 });

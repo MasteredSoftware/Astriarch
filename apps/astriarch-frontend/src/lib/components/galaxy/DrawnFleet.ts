@@ -60,11 +60,10 @@ export function isFleetDrawn(f: FleetData): boolean {
 }
 
 /**
- * True if the fleet is headed to a planet the main player owns (the client lands
- * it itself), false if to one it doesn't (the server resolves the arrival), and
- * null if the destination planet isn't known.
+ * The id of the planet the fleet is headed to, or null if the destination planet
+ * isn't known. Scans the known planets, so DrawnFleet caches it.
  */
-export function isDestinationOwned(fleet: FleetData, model: ClientModelData): boolean | null {
+export function destinationPlanetId(fleet: FleetData, model: ClientModelData): number | null {
 	const dest = fleet.destinationHexMidPoint;
 	if (!dest || !model.clientPlanets) return null;
 	const planet = model.clientPlanets.find(
@@ -73,8 +72,21 @@ export function isDestinationOwned(fleet: FleetData, model: ClientModelData): bo
 			Math.abs(p.boundingHexMidPoint.x - dest.x) < 0.5 &&
 			Math.abs(p.boundingHexMidPoint.y - dest.y) < 0.5
 	);
-	if (!planet) return null;
-	return planet.id in (model.mainPlayerOwnedPlanets ?? {});
+	return planet ? planet.id : null;
+}
+
+/** True if planet `planetId` is the main player's; null if the planet isn't known. */
+function isPlanetOwned(planetId: number | null, model: ClientModelData): boolean | null {
+	return planetId === null ? null : planetId in (model.mainPlayerOwnedPlanets ?? {});
+}
+
+/**
+ * True if the fleet is headed to a planet the main player owns (the client lands
+ * it itself), false if to one it doesn't (the server resolves the arrival), and
+ * null if the destination planet isn't known.
+ */
+export function isDestinationOwned(fleet: FleetData, model: ClientModelData): boolean | null {
+	return isPlanetOwned(destinationPlanetId(fleet, model), model);
 }
 
 /** Whole turns ("years") left; at least 1 while the fleet is in transit. */
@@ -103,6 +115,12 @@ export class DrawnFleet {
 	// engine's speed for its owner, so it lands where the next tick puts it.
 	private motion = new FleetMotion();
 	private drawnParsecs: number | null = null;
+	/**
+	 * The destination planet's id (see destinationPlanetId()), keyed by the destination
+	 * midpoint, so update() (every tick) doesn't scan the planets. Looked up again when
+	 * the destination changes or wasn't found.
+	 */
+	private destination: { key: string; id: number | null } | null = null;
 
 	constructor(fleetData: FleetData, gameModel: ClientModelData) {
 		this.group = new Konva.Group();
@@ -224,7 +242,7 @@ export class DrawnFleet {
 		this.motion.setLaunchLead(isLaunchPending(fleetData.id) ? launchLag.ms : 0, now);
 		// A planet the player doesn't own: the server resolves the arrival, so ease in to
 		// reach the planet about when that resolution is expected.
-		const owned = isDestinationOwned(fleetData, clientGameModel);
+		const owned = isPlanetOwned(this.destinationPlanetId(clientGameModel), clientGameModel);
 		this.motion.setArrivalDelay(owned === false ? expectedArrivalResolutionMs() : 0, now);
 		// The model position after a tick or sync (eased near the end); the current
 		// extrapolated position when this update didn't move the fleet.
@@ -236,6 +254,17 @@ export class DrawnFleet {
 		this.updateFleetIcon();
 		this.updateTravelLine();
 		this.updateVisualElements();
+	}
+
+	/** The destination planet's id, looked up once per destination (see `destination`). */
+	private destinationPlanetId(clientGameModel: ClientModelData): number | null {
+		const dest = this.fleetData.destinationHexMidPoint;
+		if (!dest) return null;
+		const key = `${dest.x},${dest.y}`;
+		if (!this.destination || this.destination.key !== key || this.destination.id === null) {
+			this.destination = { key, id: destinationPlanetId(this.fleetData, clientGameModel) };
+		}
+		return this.destination.id;
 	}
 
 	/**
