@@ -29,6 +29,10 @@
  *                   fate is known.
  *   EARLY VANISH  — when it is removed, the fleet was drawn close to the destination
  *                   (progress >= MIN_FINAL_PROGRESS), not partway along its route.
+ *   CLOCK SYNC    — with a skewed page clock, the measured server clock offset matches the
+ *                   skew (within CLOCK_SYNC_TOLERANCE_MS) before the click.
+ *   LAUNCH LAG    — the server launches the fleet at the command's client cycle (within
+ *                   LAUNCH_LAG_MAX_MS).
  * The timeline is attached as `fleet-motion-timeline-<variant>.json`.
  */
 
@@ -97,6 +101,16 @@ const TAKEOFF_MIN_PROGRESS = 0.0002;
 const TAKEOFF_WINDOW_MS = 3000;
 const STALL_MIN_MS = 250;
 const STALL_MIN_RATE = 0.25;
+/**
+ * CLOCK SYNC: with a skewed page clock, the client's measured server clock offset must be
+ * within this of the skew (server minus page clock = -clientClockSkewMs) before the click.
+ */
+const CLOCK_SYNC_TOLERANCE_MS = 100;
+/**
+ * LAUNCH LAG: the server's launchCycle may be at most this much (ms of game time) after the
+ * SEND_SHIPS command's clientCycle. With synced clocks the server launches at the client's cycle.
+ */
+const LAUNCH_LAG_MAX_MS = 5;
 const NOTABLE_CONSOLE =
 	/advancement|pending arrival|Syncing optimistically|FLEET_LAUNCHED|resolution|drift/i;
 
@@ -115,14 +129,12 @@ interface Variant {
 	sendAfterTickMs: number | null;
 	/**
 	 * The page's clock runs this far off the server's (negative: behind), by overriding Date in
-	 * an init script. A client behind the server gets launch cycles after its own cycle.
+	 * an init script, as on a machine whose clock is off. The client measures the offset and
+	 * runs its game clock on the server's clock, so its cycles still match the server's
+	 * (CLOCK SYNC, LAUNCH LAG).
 	 */
 	clientClockSkewMs: number;
-	/**
-	 * Fly to the planet and check the landing. False stops TAKEOFF_WINDOW_MS after the click:
-	 * with a skewed clock the host's periodic advance may resolve the arrival before the
-	 * client's fleet gets there, which is the server's authority, not a motion bug.
-	 */
+	/** Fly to the planet and check the landing. False stops TAKEOFF_WINDOW_MS after the click. */
 	checkLanding: boolean;
 }
 
@@ -145,8 +157,9 @@ const VARIANTS: Variant[] = [
 		clientClockSkewMs: 0,
 		checkLanding: true
 	},
-	// The server's FLEET_LAUNCHED arrives before the client's next tick, with a launch cycle
-	// ~150ms after the client's cycle
+	// The command carries the cycle of the tick ~150ms before the click; the server launches
+	// at that cycle (within its tolerance), and its FLEET_LAUNCHED arrives before the client's
+	// next tick
 	{
 		name: 'late-click',
 		oneWayMs: 0,
@@ -165,7 +178,8 @@ const VARIANTS: Variant[] = [
 		clientClockSkewMs: 0,
 		checkLanding: true
 	},
-	// The server launches 1.5s after the client's cycle: the fleet must still take off at once
+	// The page's clock is 1.5s behind the server's: after clock sync the server still launches
+	// at the client's cycle, and the first time advance resolves the arrival
 	{
 		name: 'client-clock-behind',
 		oneWayMs: 20,
@@ -173,7 +187,18 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: null,
 		clientClockSkewMs: -1500,
-		checkLanding: false
+		checkLanding: true
+	},
+	// The page's clock is 1.5s ahead of the server's: the client must not reach the planet
+	// before the server can resolve it
+	{
+		name: 'client-clock-ahead',
+		oneWayMs: 20,
+		speed: VERY_FAST,
+		destinationRank: 0,
+		sendAfterTickMs: null,
+		clientClockSkewMs: 1500,
+		checkLanding: true
 	}
 ];
 
@@ -189,6 +214,8 @@ interface FrameLog {
 	dir: 'to-page' | 'to-server';
 	type: string;
 	events?: string[];
+	/** The command type of a GAME_COMMAND frame. */
+	command?: string;
 	/** Cycles the frame carries: clientCycle (requests), currentCycle and launchCycle (events). */
 	cycles?: Record<string, number>;
 }
@@ -209,7 +236,7 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 			| {
 					clientCycle?: number;
 					currentCycle?: number;
-					command?: { clientCycle?: number };
+					command?: { type?: string; clientCycle?: number };
 					events?: { data?: { launchCycle?: number } }[];
 			  }
 			| undefined;
@@ -220,7 +247,8 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 		const launchCycle = p?.events?.find((e) => e.data?.launchCycle !== undefined)?.data
 			?.launchCycle;
 		if (typeof launchCycle === 'number') cycles.launchCycle = launchCycle;
-		log.push({ wallMs: Date.now(), dir, type: msg.type, events, cycles });
+		const command = typeof p?.command?.type === 'string' ? p.command.type : undefined;
+		log.push({ wallMs: Date.now(), dir, type: msg.type, events, command, cycles });
 	};
 	const later = (fn: () => void) => (oneWayMs > 0 ? setTimeout(fn, oneWayMs) : fn());
 	await page.routeWebSocket(
@@ -394,6 +422,9 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 	const [from, to] = await Promise.all([planetMidpoint(page, home), planetMidpoint(page, dest!)]);
 	expect(from && to, 'home and destination midpoints').toBeTruthy();
 
+	// The client's measured server clock offset (CLOCK SYNC), before the click
+	const clockOffsetMs = await page.evaluate(() => window.__astriarchTest!.serverClockOffsetMs());
+
 	await page.evaluate(() => window.__astriarchTest!.startRecording());
 	await installDrawRecorder(page);
 	// Wait for the button first, then click and take the time in the page, so neither
@@ -473,6 +504,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				fleet,
 				travelMs,
 				sendClickMs,
+				clockOffsetMs,
 				launchedMs,
 				resolvedMs,
 				arrivedMs,
@@ -557,8 +589,40 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 		);
 	}
 
+	// CLOCK SYNC: the client measured the page clock's skew from the server's.
+	if (v.clientClockSkewMs !== 0) {
+		const expectedOffsetMs = -v.clientClockSkewMs;
+		if (
+			clockOffsetMs === null ||
+			Math.abs(clockOffsetMs - expectedOffsetMs) > CLOCK_SYNC_TOLERANCE_MS
+		) {
+			failures.push(
+				`CLOCK SYNC: the client measured a server clock offset of ` +
+					(clockOffsetMs === null ? 'nothing' : `${Math.round(clockOffsetMs)}ms`) +
+					` before the click (${expectedOffsetMs}ms ± ${CLOCK_SYNC_TOLERANCE_MS}ms expected)`
+			);
+		}
+	}
+
 	// SERVER TIMELINE: the model after FLEET_LAUNCHED, against the server's launch cycle.
 	const launchCycle = frames.find((f) => f.cycles?.launchCycle !== undefined)?.cycles?.launchCycle;
+
+	// LAUNCH LAG: the server launched the fleet at the SEND_SHIPS command's client cycle.
+	const sendCommandCycle = frames.find(
+		(f) => f.dir === 'to-server' && f.type === 'GAME_COMMAND' && f.command === 'SEND_SHIPS'
+	)?.cycles?.clientCycle;
+	if (sendCommandCycle === undefined) {
+		failures.push('LAUNCH LAG: no SEND_SHIPS command with a clientCycle reached the server');
+	} else if (launchCycle !== undefined) {
+		const lagMs = (launchCycle - sendCommandCycle) * v.speed.msPerCycle;
+		if (lagMs > LAUNCH_LAG_MAX_MS) {
+			failures.push(
+				`LAUNCH LAG: the server launched the fleet ${lagMs.toFixed(1)}ms after the command's ` +
+					`client cycle (at most ${LAUNCH_LAG_MAX_MS}ms expected; clientCycle ${sendCommandCycle}, ` +
+					`launchCycle ${launchCycle})`
+			);
+		}
+	}
 	if (launchCycle === undefined) {
 		failures.push('FLEET_LAUNCHED carried no launchCycle');
 	} else if (launchedMs !== null) {
