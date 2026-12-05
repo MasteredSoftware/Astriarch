@@ -11,8 +11,11 @@ import {
 	playerColors
 } from 'astriarch-engine';
 import {
+	ARRIVAL_TAIL,
 	FleetMotion,
 	MAX_EXTRAPOLATION_MS,
+	MIN_ARRIVAL_WINDOW_MS,
+	arrivalRemaining,
 	fleetParsecsPerMs,
 	shouldRunFleetAnimation
 } from './fleetMotion';
@@ -148,6 +151,131 @@ describe('FleetMotion.parsecsBeforeNextTick', () => {
 		motion.record(5, SPEED, 0);
 		motion.record(null, SPEED, 50);
 		expect(motion.parsecsBeforeNextTick(5)).toBe(0);
+	});
+});
+
+describe('arrivalRemaining', () => {
+	it('starts at 1 and falls at a constant rate until the tail', () => {
+		expect(arrivalRemaining(-1)).toBe(1);
+		expect(arrivalRemaining(0)).toBe(1);
+		expect(arrivalRemaining(0.5)).toBeCloseTo(0.5);
+		expect(arrivalRemaining(1 - ARRIVAL_TAIL)).toBeCloseTo(ARRIVAL_TAIL);
+	});
+
+	it('joins the tail without a jump or a change of speed', () => {
+		const join = 1 - ARRIVAL_TAIL;
+		const h = 1e-6;
+		expect(arrivalRemaining(join + h)).toBeCloseTo(arrivalRemaining(join), 5);
+		const slopeBefore = (arrivalRemaining(join) - arrivalRemaining(join - h)) / h;
+		const slopeAfter = (arrivalRemaining(join + h) - arrivalRemaining(join)) / h;
+		expect(slopeAfter).toBeCloseTo(slopeBefore, 3);
+	});
+
+	it('keeps decreasing and never reaches 0', () => {
+		let prev = arrivalRemaining(0);
+		for (let p = 0.05; p < 5; p += 0.05) {
+			const r = arrivalRemaining(p);
+			expect(r).toBeLessThan(prev);
+			expect(r).toBeGreaterThan(0);
+			prev = r;
+		}
+		// Close at the expected resolution, within a tenth of the window
+		expect(arrivalRemaining(1)).toBeLessThan(0.1);
+	});
+});
+
+describe('FleetMotion arrival easing', () => {
+	// 5 parsecs at SPEED: the model arrives at 5000ms
+	const ARRIVAL = 5000;
+	const DELAY = 400;
+	const WINDOW = Math.max(MIN_ARRIVAL_WINDOW_MS, 4 * DELAY);
+
+	/** Records the model the way the game loop does: a tick every MS_PER_TICK until `until`. */
+	function ticked(until: number, delay = DELAY): FleetMotion {
+		const motion = new FleetMotion();
+		motion.setArrivalDelay(delay, 0);
+		for (let t = 0; t <= until; t += MS_PER_TICK) {
+			// The engine stops a fleet awaiting resolution at (or just past) 0
+			motion.record(Math.max(0, 5 - SPEED * t), SPEED, t);
+		}
+		return motion;
+	}
+
+	it('draws the model position without a delay, and before the arrival window', () => {
+		const none = ticked(4800, 0);
+		expect(none.drawnParsecsAt(4900)).toBe(none.parsecsAt(4900));
+		const eased = ticked(2000);
+		expect(eased.drawnParsecsAt(2100)).toBe(eased.parsecsAt(2100));
+	});
+
+	it('slows down in the arrival window, starting from the model position', () => {
+		const start = ARRIVAL - WINDOW;
+		const motion = ticked(start);
+		expect(motion.drawnParsecsAt(start)).toBeCloseTo(motion.parsecsAt(start)!);
+		const later = ticked(start + 1000);
+		const drawn = later.drawnParsecsAt(start + 1000)!;
+		expect(drawn).toBeGreaterThan(later.parsecsAt(start + 1000)!);
+		// Constant speed W / (W + delay) of the model's
+		expect((motion.drawnParsecsAt(start)! - drawn) / (SPEED * 1000)).toBeCloseTo(
+			WINDOW / (WINDOW + DELAY)
+		);
+	});
+
+	it('is still short of the destination, and moving, when the model arrives', () => {
+		const motion = ticked(ARRIVAL + 400);
+		const atArrival = motion.drawnParsecsAt(ARRIVAL)!;
+		expect(atArrival).toBeGreaterThan(0);
+		expect(motion.isMoving(ARRIVAL + 400)).toBe(true);
+		expect(motion.drawnParsecsAt(ARRIVAL + 400)!).toBeLessThan(atArrival);
+	});
+
+	it('is within a tenth of the window distance at the expected resolution', () => {
+		const motion = ticked(ARRIVAL + DELAY);
+		expect(motion.drawnParsecsAt(ARRIVAL + DELAY)!).toBeLessThan(0.1 * WINDOW * SPEED);
+	});
+
+	it('never moves backwards', () => {
+		const motion = ticked(ARRIVAL + 3000);
+		let prev = Infinity;
+		for (let t = ARRIVAL - WINDOW - 500; t <= ARRIVAL + 3000; t += 16) {
+			const fresh = ticked(Math.floor(t / MS_PER_TICK) * MS_PER_TICK);
+			const d = fresh.drawnParsecsAt(t)!;
+			expect(d).toBeLessThanOrEqual(prev + 1e-9);
+			prev = d;
+		}
+		expect(motion.drawnParsecsAt(ARRIVAL + 3000)!).toBeGreaterThan(0);
+	});
+
+	it('stops easing in when ticks stop (game paused)', () => {
+		const motion = ticked(ARRIVAL + 400);
+		expect(motion.isMoving(ARRIVAL + 400 + MAX_EXTRAPOLATION_MS)).toBe(false);
+	});
+
+	it('keeps the delay once the window has started', () => {
+		const motion = ticked(ARRIVAL - 200);
+		const before = motion.drawnParsecsAt(ARRIVAL - 100);
+		motion.setArrivalDelay(DELAY * 3, ARRIVAL - 100);
+		expect(motion.drawnParsecsAt(ARRIVAL - 100)).toBe(before);
+	});
+
+	it('takes a new delay before the window starts', () => {
+		const motion = ticked(1000);
+		motion.setArrivalDelay(DELAY * 2, 1000);
+		for (let t = 1000 + MS_PER_TICK; t <= ARRIVAL; t += MS_PER_TICK) {
+			motion.record(Math.max(0, 5 - SPEED * t), SPEED, t);
+		}
+		expect(motion.drawnParsecsAt(ARRIVAL)).toBeCloseTo(
+			ticked(ARRIVAL, DELAY * 2).drawnParsecsAt(ARRIVAL)!
+		);
+		expect(motion.drawnParsecsAt(ARRIVAL)!).toBeGreaterThan(
+			ticked(ARRIVAL).drawnParsecsAt(ARRIVAL)!
+		);
+	});
+
+	it('lets parsecsBeforeNextTick see the creep while awaiting resolution', () => {
+		const motion = ticked(ARRIVAL + 200);
+		const drawn = motion.drawnParsecsAt(ARRIVAL + 200)!;
+		expect(motion.parsecsBeforeNextTick(drawn)).toBeGreaterThan(0);
 	});
 });
 

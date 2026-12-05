@@ -568,6 +568,7 @@ export class CommandProcessor {
         fleetId: command.fleetId,
         fromPlanetId: command.fromPlanetId,
         toPlanetId: command.toPlanetId,
+        launchCycle: model.currentCycle,
         shipIds: command.shipIds,
       },
     };

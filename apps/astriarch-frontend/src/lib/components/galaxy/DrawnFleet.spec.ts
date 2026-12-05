@@ -6,7 +6,9 @@ import { MAX_EXTRAPOLATION_MS } from './fleetMotion';
 // Konva's Node build needs the native `canvas` package; the fake node tree is
 // enough to construct a DrawnFleet.
 vi.mock('konva', async () => ({ default: (await import('./testing/fakeKonva')).FakeKonva }));
-const { DrawnFleet, isFleetInTransit, turnsToDestination } = await import('./DrawnFleet');
+const { DrawnFleet, isFleetDrawn, isFleetInTransit, turnsToDestination } = await import(
+	'./DrawnFleet'
+);
 
 function fleet(overrides: Partial<FleetData> = {}): FleetData {
 	return {
@@ -40,6 +42,25 @@ describe('isFleetInTransit', () => {
 		expect(isFleetInTransit(fleet({ totalTravelDistance: 0 }))).toBe(false);
 		expect(isFleetInTransit(fleet({ destinationHexMidPoint: null }))).toBe(false);
 		expect(isFleetInTransit(fleet({ parsecsToDestination: null }))).toBe(false);
+	});
+});
+
+describe('isFleetDrawn', () => {
+	it('is true in transit and while awaiting conflict resolution', () => {
+		expect(isFleetDrawn(fleet())).toBe(true);
+		expect(
+			isFleetDrawn(fleet({ parsecsToDestination: -0.01, awaitingConflictResolution: true }))
+		).toBe(true);
+	});
+
+	it('is false once arrived without awaiting resolution, or without a route', () => {
+		expect(isFleetDrawn(fleet({ parsecsToDestination: 0 }))).toBe(false);
+		expect(isFleetDrawn(fleet({ awaitingConflictResolution: true, totalTravelDistance: 0 }))).toBe(
+			false
+		);
+		expect(
+			isFleetDrawn(fleet({ awaitingConflictResolution: true, destinationHexMidPoint: null }))
+		).toBe(false);
 	});
 });
 
@@ -114,7 +135,33 @@ describe('DrawnFleet.canMoveVisibly', () => {
 		expect(d.canMoveVisibly(now + 130, minLayerPx(scale))).toBe(false);
 	});
 
-	it('is false while awaiting conflict resolution, even zoomed in at Fastest', () => {
+	it('keeps moving (easing in) while awaiting resolution on a planet the player does not own', () => {
+		const t0 = performance.now();
+		const f = fleet({ parsecsToDestination: 0.02 });
+		const mainPlayer = Player.constructPlayer('p1', PlayerType.Human, 'P1', playerColors[0]!);
+		mainPlayer.fleetsInTransit = [f];
+		const model = {
+			mainPlayer,
+			gameOptions: { gameSpeed: GameSpeed.FASTEST },
+			clientPlanets: [{ id: 7, boundingHexMidPoint: { x: 300, y: 0 } }],
+			mainPlayerOwnedPlanets: {}
+		} as unknown as ClientModelData;
+		const d = new DrawnFleet(f, model);
+		// The model arrives and awaits resolution
+		f.parsecsToDestination = -0.01;
+		f.awaitingConflictResolution = true;
+		d.update(model, f);
+		expect(d.canMove(t0 + 10)).toBe(true);
+		expect(d.canMoveVisibly(t0 + 10, minLayerPx(4))).toBe(true);
+		expect(d.animate(t0 + 150, minLayerPx(4))).toBe(true);
+
+		// Headed to a planet it owns: the client lands it, no easing
+		const owned = { ...model, mainPlayerOwnedPlanets: { 7: {} } } as unknown as ClientModelData;
+		const o = new DrawnFleet(fleet({ parsecsToDestination: 0.02 }), owned);
+		expect(o.canMoveVisibly(performance.now(), minLayerPx(4))).toBe(true);
+	});
+
+	it('is false while awaiting conflict resolution without a known destination planet', () => {
 		const { fleet: d, now } = drawn(GameSpeed.FASTEST, {
 			parsecsToDestination: -0.01,
 			awaitingConflictResolution: true

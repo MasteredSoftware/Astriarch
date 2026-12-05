@@ -312,6 +312,12 @@ export interface FleetLaunchedEvent extends ClientEvent {
     fleetId: number; // Player-scoped fleet ID
     fromPlanetId: number;
     toPlanetId: number;
+    /**
+     * The game cycle the fleet was launched at. A client places its fleet on the route by
+     * the cycles since then, so confirming an optimistic launch keeps the fleet where it is
+     * instead of sending it back to the start. Absent from events of older servers.
+     */
+    launchCycle?: number;
     shipIds: {
       // Ship IDs that were moved to the outgoing fleet (planet-scoped strings)
       scouts: string[];

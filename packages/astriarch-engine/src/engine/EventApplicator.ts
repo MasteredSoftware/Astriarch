@@ -180,7 +180,7 @@ export class EventApplicator {
   }
 
   private static applyFleetLaunched(clientModel: ClientModelData, event: FleetLaunchedEvent, grid: Grid): void {
-    const { fleetId, fromPlanetId, toPlanetId, shipIds } = event.data;
+    const { fleetId, fromPlanetId, toPlanetId, shipIds, launchCycle } = event.data;
 
     const planet = clientModel.mainPlayerOwnedPlanets[fromPlanetId];
     if (!planet) {
@@ -194,15 +194,19 @@ export class EventApplicator {
       return;
     }
 
-    // Check if this fleet was already launched optimistically by matching fleet ID
-    const existingFleet = clientModel.mainPlayer.fleetsInTransit.find((fleet) => fleet.id === fleetId);
+    // Check if this fleet was already launched optimistically by matching fleet ID. Until the
+    // client's next tick it is still in the source planet's outgoing fleets.
+    const existingFleet =
+      clientModel.mainPlayer.fleetsInTransit.find((fleet) => fleet.id === fleetId) ??
+      planet.outgoingFleets.find((fleet) => fleet.id === fleetId);
 
     if (existingFleet) {
-      // Fleet exists from optimistic update - reset to server timing
+      // Fleet exists from optimistic update - move it to the server's timing
       console.log(
-        `Resetting optimistically-launched fleet ${fleetId} to server timing (from planet ${fromPlanetId} to ${toPlanetId})`,
+        `Syncing optimistically-launched fleet ${fleetId} to server timing (from planet ${fromPlanetId} to ${toPlanetId})`,
       );
       Fleet.setDestination(existingFleet, grid, planet.boundingHexMidPoint, destPlanet.boundingHexMidPoint);
+      this.advanceFleetSinceLaunch(clientModel, existingFleet, launchCycle);
     } else {
       // Fleet not in transit — either it was never optimistically launched (non-host player),
       // or it was optimistically launched and already arrived at its destination.
@@ -222,12 +226,32 @@ export class EventApplicator {
       }
 
       // Ships are still on the source planet — normal application (e.g., non-host receiving another player's fleet event)
-      Fleet.launchFleetToPlanet(planet, destPlanet, grid, shipIds, clientModel.mainPlayer, fleetId);
+      const launched = Fleet.launchFleetToPlanet(planet, destPlanet, grid, shipIds, clientModel.mainPlayer, fleetId);
+      this.advanceFleetSinceLaunch(clientModel, launched, launchCycle);
       console.log(
         `Fleet ${fleetId} launched from planet ${fromPlanetId} to ${toPlanetId} with ${allShipIds.length} ships`,
         shipIds,
       );
     }
+  }
+
+  /**
+   * Moves a fleet that was just set at the start of its route to where the server's timing puts
+   * it: as far along as the client's cycle is past `launchCycle`, the cycle the server launched it
+   * at. The server launches at the client's cycle when the client is slightly ahead, so an
+   * optimistic fleet usually stays exactly where it was drawn. Without `launchCycle` (an older
+   * server), or when the server launched after the client's cycle, the fleet stays at the start.
+   */
+  private static advanceFleetSinceLaunch(
+    clientModel: ClientModelData,
+    fleet: FleetData | undefined,
+    launchCycle: number | undefined,
+  ): void {
+    if (!fleet || launchCycle === undefined || !Number.isFinite(launchCycle)) return;
+    const cyclesSinceLaunch = clientModel.currentCycle - launchCycle;
+    if (!(cyclesSinceLaunch > 0) || fleet.parsecsToDestination === null) return;
+    // Only the distance changes (not locationHexMidPoint), as the client's next tick would
+    fleet.parsecsToDestination -= Fleet.getSpeed(clientModel.mainPlayer) * cyclesSinceLaunch;
   }
 
   private static applyPlanetWorkerAssignmentsUpdated(

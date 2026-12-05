@@ -135,6 +135,28 @@ Production accrues on every clock advance, and the server advances while it hand
 
 The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `removeBuildQueueItem(planetId, index)` (the same command the Planet Overview remove button sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
 
+## Scenario J: Fleet Motion Across Server Round Trips
+
+`scenarios/scenario-j-fleet-motion-smoothness.spec.ts` sends the home planet's quick-start Scout (seed 20261125) to the nearest planet the player doesn't own and records every fleet-layer draw: a Konva `draw` listener on the `fleet` layer reads the icon named `fleet-icon` with the fleet's `fleetId` attribute. It also records every `clientGameModel` publish (`startRecording()`). Each variant delays every backend websocket frame by `oneWayMs` in each direction with `page.routeWebSocket`, so round trips are as long as on a real network:
+
+- `latency-250ms`: 250ms each way.
+- `no-added-latency`: the local round trip only.
+
+Progress is measured along the route (0 at the home planet's centre, 1 at the destination's). Failures read:
+
+- `LAUNCH JUMP`: the fleet moved back more than 0.2% of its route between two draws. The server's `FLEET_LAUNCHED` used to reset the optimistic fleet to the start of its route.
+- `SPEED SPIKE`: the fleet moved forward more than twice its speed (plus 0.5% of the route) between two draws.
+- `LANDING GAP`: the fleet stopped being drawn before the server's conflict resolution removed it from the model. A fleet awaiting resolution used to disappear on arrival, a round trip before the planet changed hands.
+- `EARLY VANISH`: the fleet was last drawn short of 95% of its route when the resolution came.
+
+How the client avoids these:
+
+- `FLEET_LAUNCHED` carries `launchCycle`, and the client places the fleet by the cycles since then (`EventApplicator`), instead of putting it back at the start.
+- The server launches a fleet about one trip after the client does. Until that event arrives, `FleetMotion.setLaunchLead()` draws the fleet starting slower, by the measured launch lag (`launchLag` in `src/lib/services/serverRoundTrip.ts`). Any difference left over is eased out, and a fleet drawn ahead of its model slows down instead of moving back.
+- A fleet headed to a planet the player doesn't own stays drawn while it awaits resolution. `FleetMotion.setArrivalDelay()` slows it over the end of the flight so it reaches the planet about when the resolution is expected (`serverRoundTrip`, measured from command and arrival round trips). If the resolution is late, the fleet keeps creeping in.
+
+Each test attaches `fleet-motion-timeline-<variant>.json`, which holds the draws (with progress), the model samples, and the delayed frames with their delivery times.
+
 ## data-testid Contract
 
 The scenarios rely on these stable selectors:
@@ -158,6 +180,7 @@ The scenarios rely on these stable selectors:
 - `notification-error`
 - `view-fleet-command` (with `data-selected-planet-id`, the planet Fleet Command is showing)
 - `ship-card` (with `data-ship-id`, one per rendered ship in Fleet Command)
+- Konva node name `fleet-icon` (with the `fleetId` attribute) on the galaxy canvas `fleet` layer, one per drawn fleet
 - `task-item` (with `data-task-type` and `data-planet-id`, one per rendered task notification)
 
 When changing UI components, preserve these ids or update helpers/scenarios in the same change.

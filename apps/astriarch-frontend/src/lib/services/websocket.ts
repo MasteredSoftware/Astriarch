@@ -24,6 +24,7 @@ import {
 	type PlanetaryConflictData,
 	TradeType,
 	CommandProcessor,
+	GameController,
 	Utils,
 	calculateClientModelChecksum,
 	calculateClientModelChecksumComponents,
@@ -36,6 +37,13 @@ import { PlayerStorage } from '#lib/utils/playerStorage.ts';
 import { preserveNextFleetId } from '#lib/utils/fleetIdCounter.ts';
 import { buildSendShipsCommand } from '#lib/utils/sendShipsCommand.ts';
 import { resolvedOwnFleetId } from '#lib/utils/conflictFleetCleanup.ts';
+import {
+	serverRoundTrip,
+	markLaunchPending,
+	confirmLaunch,
+	cancelLaunch,
+	clearPendingLaunches
+} from '#lib/services/serverRoundTrip.ts';
 import type {
 	AdjustResearchPercentCommand,
 	CancelResearchItemCommand,
@@ -45,11 +53,13 @@ import type {
 	DemolishImprovementCommand,
 	FleetAttackFailedEvent,
 	FleetDefenseSuccessEvent,
+	FleetLaunchedEvent,
 	PlanetCapturedEvent,
 	PlanetLostEvent,
 	ProductionItemQueuedEvent,
 	QueueProductionItemCommand,
 	RemoveProductionItemCommand,
+	SendShipsCommand,
 	SetWaypointCommand,
 	SubmitResearchItemCommand,
 	SubmitTradeCommand,
@@ -84,6 +94,12 @@ class WebSocketService {
 	private readonly pingIntervalMs = 20000; // 20 seconds (less than backend's 30s timeout)
 	private gameSyncInterval: number | null = null;
 	private readonly gameSyncIntervalMs = 10000; // 10 seconds for game state synchronization
+	/**
+	 * A time advance was requested (e.g. a fleet arrived on an unowned planet) while another
+	 * was in flight. The in-flight one may have been sent before the arrival, so its answer
+	 * might not resolve it: this one is sent as soon as that answer comes back.
+	 */
+	private timeAdvanceDeferred = false;
 	/** Build Next Ship auto-queue state machine (see buildNextShipAutoQueue.ts). */
 	private readonly autoQueue = new BuildNextShipAutoQueue({
 		getModel: () => get(clientGameModel),
@@ -741,8 +757,12 @@ class WebSocketService {
 
 						clientGameModel.set(updatedClientGameModel);
 
-						// Clear the flag to allow future time advancement requests
+						// Clear the flag to allow future time advancement requests. The synced state is
+						// authoritative, so a deferred request is moot (an arrival is detected again).
 						gameActions.clearServerTimeAdvancementFlag();
+						this.timeAdvanceDeferred = false;
+
+						clearPendingLaunches();
 
 						// Full state sync replaces all client state — clear pending arrival tracking
 						gameActions.clearAllPendingArrivalFleets();
@@ -1221,6 +1241,14 @@ class WebSocketService {
 							`🚀 FLEET_LAUNCHED event - always re-applying to sync position with server`
 						);
 						eventsToApply.push(event);
+						// Ends the launch lead of the optimistic fleet (DrawnFleet) and measures the lag
+						const launched = (event as FleetLaunchedEvent).data;
+						confirmLaunch(
+							launched.fleetId,
+							launched.launchCycle,
+							GameController.GAME_SPEED_MS_PER_CYCLE[currentModel.gameOptions.gameSpeed] ||
+								GameController.MS_PER_CYCLE_DEFAULT
+						);
 
 						// Still mark command as confirmed for cleanup
 						for (const [commandId, pendingCommand] of this.pendingCommands.entries()) {
@@ -1261,6 +1289,7 @@ class WebSocketService {
 				// Remove matched commands from pending (server confirmed them)
 				for (const commandId of matchedCommandIds) {
 					const pending = this.pendingCommands.get(commandId);
+					if (pending) serverRoundTrip.record(Date.now() - pending.timestamp);
 					console.log(
 						`✅ Server confirmed optimistic command [${commandId}] of type ${pending?.type}`
 					);
@@ -1351,7 +1380,7 @@ class WebSocketService {
 				gameActions.resumeGame();
 
 				// Clear the flag to allow future time advancement requests
-				gameActions.clearServerTimeAdvancementFlag();
+				this.onTimeAdvanceAnswered();
 
 				break;
 			}
@@ -1396,6 +1425,11 @@ class WebSocketService {
 							`⚠️ Server rejected optimistic command [${errorCommandId}] type=${pending?.type}: ${errorMessage} - Requesting state sync`
 						);
 						this.pendingCommands.delete(errorCommandId);
+						for (const e of pending?.events ?? []) {
+							if (e.type === ClientEventType.FLEET_LAUNCHED) {
+								cancelLaunch((e as FleetLaunchedEvent).data.fleetId);
+							}
+						}
 						// A rejected auto-queue frees the slot; its planet is skipped for the rest of
 						// this cycle so a lasting disagreement cannot loop or block other planets.
 						this.autoQueue.onRejected(errorCommandId);
@@ -1442,7 +1476,7 @@ class WebSocketService {
 				// Handle server time advancement response (events already received via CLIENT_EVENT)
 				console.log('Game time advanced successfully');
 				// Clear the flag to allow future time advancement requests
-				gameActions.clearServerTimeAdvancementFlag();
+				this.onTimeAdvanceAnswered();
 				break;
 
 			case MESSAGE_TYPE.SYNC_STATE:
@@ -1911,6 +1945,11 @@ class WebSocketService {
 				events: result.events,
 				acked: false
 			});
+			if (command.type === GameCommandType.SEND_SHIPS) {
+				// DrawnFleet starts the fleet slower until the server confirms the launch
+				const sendShips = command as SendShipsCommand;
+				markLaunchPending(sendShips.fleetId, sendShips.clientCycle ?? cgm.currentCycle);
+			}
 
 			// Send command to server for authoritative processing
 			const payload = {
@@ -2034,7 +2073,8 @@ class WebSocketService {
 		try {
 			// Debounce: Only send request if we're not already waiting for a response
 			if (gameActions.isAwaitingServerTimeAdvancement()) {
-				console.log('Already waiting for server time advancement response - ignoring request');
+				console.log('Already waiting for server time advancement response - sending after it');
+				this.timeAdvanceDeferred = true;
 				return;
 			}
 
@@ -2060,6 +2100,15 @@ class WebSocketService {
 				message: 'Cannot advance game time - no active game session',
 				timestamp: Date.now()
 			});
+		}
+	}
+
+	/** Clears the time-advance flag and sends a request deferred while it was set. */
+	private onTimeAdvanceAnswered() {
+		gameActions.clearServerTimeAdvancementFlag();
+		if (this.timeAdvanceDeferred) {
+			this.timeAdvanceDeferred = false;
+			this.requestGameTimeAdvancement();
 		}
 	}
 

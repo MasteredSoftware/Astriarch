@@ -8,6 +8,49 @@ import { Fleet, GameController, MS_PER_TICK } from 'astriarch-engine';
 export const MAX_EXTRAPOLATION_MS = MS_PER_TICK * 1.5;
 
 /**
+ * Arrival easing (see FleetMotion.setArrivalDelay()): a fleet slows down over at
+ * least this much of the end of its flight, and over ARRIVAL_WINDOW_DELAYS times
+ * the delay when that is longer, so it slows by at most 1 / (1 + 1/4) = 80%.
+ */
+export const MIN_ARRIVAL_WINDOW_MS = 1500;
+export const ARRIVAL_WINDOW_DELAYS = 4;
+/**
+ * The last ARRIVAL_TAIL of the slowed-down distance is covered at an exponentially
+ * decreasing speed, so a fleet whose resolution comes later than expected keeps
+ * creeping in instead of stopping on the planet.
+ */
+export const ARRIVAL_TAIL = 0.25;
+
+/**
+ * A fleet drawn ahead of its model (a server correction moved the model back) is
+ * slowed to this share of its speed until the model catches up, so it never moves
+ * backwards.
+ */
+export const CATCH_UP_SLOW_FACTOR = 0.5;
+/** A fleet drawn behind its model catches up with this time constant. */
+export const CATCH_UP_MS = 400;
+/**
+ * A correction of more than this much flight time (a resync after a long stall) is
+ * drawn at once instead of eased.
+ */
+export const MAX_SMOOTHED_CORRECTION_MS = 2000;
+/** Corrections smaller than this (parsecs) are done. */
+const CORRECTION_EPSILON = 1e-7;
+
+/**
+ * The share of the arrival window's distance still to go after a fraction `p` of
+ * the slowed-down approach (p = 1 is the expected resolution). Linear (constant
+ * speed) until ARRIVAL_TAIL is left, then an exponential tail with the same speed
+ * where they meet, so it never reaches 0 and never jumps or changes speed abruptly.
+ */
+export function arrivalRemaining(p: number): number {
+	if (p <= 0) return 1;
+	const tailStart = 1 - ARRIVAL_TAIL;
+	if (p <= tailStart) return 1 - p;
+	return ARRIVAL_TAIL * Math.exp(-(p - tailStart) / ARRIVAL_TAIL);
+}
+
+/**
  * The speed the engine moves the owner's fleets at, in parsecs per wall-clock
  * ms. The engine moves a fleet by `Fleet.getSpeed(owner) * cyclesElapsed`, where
  * cyclesElapsed is wall time divided by the game speed's ms per cycle.
@@ -27,6 +70,16 @@ export class FleetMotion {
 	private anchorParsecs: number | null = null;
 	private anchorTime = 0;
 	private parsecsPerMs = 0;
+	/** When the last record() came, re-anchoring or not. */
+	private lastRecordTime = 0;
+	/** When the model fleet reaches (or reached) its destination; null if unknown. */
+	private arrivalTime: number | null = null;
+	/** Delay the arrival is eased over (setArrivalDelay()); 0 = no easing. */
+	private arrivalDelayMs = 0;
+	/** Launch lead while the server hasn't confirmed the launch (setLaunchLead()). */
+	private lead: { lagMs: number; start: number } | null = null;
+	/** Drawn minus model distance when a change moved the model, eased out over time. */
+	private correction: { parsecs: number; at: number } | null = null;
 
 	/**
 	 * Records the model's distance to destination. It re-anchors only when the
@@ -35,13 +88,148 @@ export class FleetMotion {
 	 */
 	record(parsecs: number | null, parsecsPerMs: number, now: number): void {
 		this.parsecsPerMs = parsecsPerMs;
+		this.lastRecordTime = now;
 		if (parsecs === null) {
 			this.anchorParsecs = null;
+			this.arrivalTime = null;
+			this.lead = null;
+			this.correction = null;
 			return;
 		}
 		if (parsecs === this.anchorParsecs) return;
-		this.anchorParsecs = parsecs;
-		this.anchorTime = now;
+		this.keepingDrawnPosition(now, () => {
+			this.anchorParsecs = parsecs;
+			this.anchorTime = now;
+			if (parsecs > 0) {
+				this.arrivalTime = parsecsPerMs > 0 ? now + parsecs / parsecsPerMs : null;
+			} else if (this.arrivalTime === null || this.arrivalTime > now) {
+				// Arrived: keep the predicted time (it arrived between ticks) unless there is none
+				this.arrivalTime = now;
+			}
+		});
+	}
+
+	/**
+	 * Starts the fleet slower while the server hasn't confirmed its launch. The
+	 * server launches it about `lagMs` after the client did (the request's trip
+	 * there), and its confirmation moves the model back by that much. With a lead,
+	 * the fleet is drawn as if launched up to `lagMs` later: it starts at rest and
+	 * reaches full speed over about `lagMs`, so it is near the server's position
+	 * when the confirmation comes. 0 ends the lead (the launch was confirmed); the
+	 * drawn position is kept and any difference eased out.
+	 */
+	setLaunchLead(lagMs: number, now: number): void {
+		if (lagMs > 0 && this.lead) return;
+		if (lagMs <= 0 && !this.lead) return;
+		this.keepingDrawnPosition(now, () => {
+			this.lead = lagMs > 0 ? { lagMs, start: now } : null;
+		});
+	}
+
+	/** How far (parsecs) the launch lead draws the fleet behind its model at `now`. */
+	private leadAt(now: number): number {
+		if (!this.lead) return 0;
+		const t = Math.max(0, now - this.lead.start);
+		return this.parsecsPerMs * this.lead.lagMs * (1 - Math.exp(-t / this.lead.lagMs));
+	}
+
+	/**
+	 * What is left at `now` of the last correction (drawn minus model distance).
+	 * Behind the model (> 0) it shrinks with time constant CATCH_UP_MS; ahead of
+	 * it (< 0) the fleet moves at CATCH_UP_SLOW_FACTOR of its speed until the
+	 * model catches up, so it never moves backwards.
+	 */
+	private correctionAt(now: number): number {
+		const c = this.correction;
+		if (!c) return 0;
+		const t = Math.max(0, now - c.at);
+		const left =
+			c.parsecs > 0
+				? c.parsecs * Math.exp(-t / CATCH_UP_MS)
+				: Math.min(0, c.parsecs + this.parsecsPerMs * (1 - CATCH_UP_SLOW_FACTOR) * t);
+		return Math.abs(left) < CORRECTION_EPSILON ? 0 : left;
+	}
+
+	/**
+	 * Runs `change` (which moves the model or the lead) and keeps the fleet drawn
+	 * where it was: the jump becomes a correction that is eased out (correctionAt()).
+	 * A jump of more than MAX_SMOOTHED_CORRECTION_MS of flight is drawn at once.
+	 */
+	private keepingDrawnPosition(now: number, change: () => void): void {
+		const before = this.drawnParsecsAt(now);
+		const current = this.correctionAt(now);
+		change();
+		const after = this.drawnParsecsAt(now);
+		if (before === null || after === null) {
+			this.correction = null;
+			return;
+		}
+		const next = current + (before - after);
+		const tooLarge = Math.abs(next) > this.parsecsPerMs * MAX_SMOOTHED_CORRECTION_MS;
+		this.correction =
+			Math.abs(next) < CORRECTION_EPSILON || tooLarge || this.parsecsPerMs <= 0
+				? null
+				: { parsecs: next, at: now };
+	}
+
+	/**
+	 * Eases the fleet's arrival so it reaches its destination about `delayMs` after
+	 * the model does: the time the server needs to resolve an arrival on a planet
+	 * the player doesn't own. Over the end of the flight (the arrival window) it is
+	 * drawn slower than the model, then creeps in (see arrivalRemaining()) until
+	 * the fleet is removed. 0 turns easing off (the client lands the fleet itself).
+	 * Once the window has started the delay is kept, so a new estimate can't make
+	 * the fleet jump.
+	 */
+	setArrivalDelay(delayMs: number, now: number): void {
+		const delay = Math.max(0, delayMs);
+		if (delay === this.arrivalDelayMs) return;
+		const start = this.arrivalWindowStart();
+		if (this.arrivalDelayMs > 0 && start !== null && now >= start) return;
+		this.arrivalDelayMs = delay;
+	}
+
+	/** The arrival window's length for the current delay. */
+	private arrivalWindowMs(): number {
+		return Math.max(MIN_ARRIVAL_WINDOW_MS, ARRIVAL_WINDOW_DELAYS * this.arrivalDelayMs);
+	}
+
+	/** When the arrival window starts, or null without easing or a known arrival. */
+	private arrivalWindowStart(): number | null {
+		if (this.arrivalDelayMs <= 0 || this.arrivalTime === null) return null;
+		return this.arrivalTime - this.arrivalWindowMs();
+	}
+
+	/**
+	 * Where to draw the fleet at `now`: parsecsAt(), plus the launch lead
+	 * (setLaunchLead()) and what is left of the last correction (a server sync
+	 * moving the model is eased out, not drawn as a jump), and eased in the arrival
+	 * window (see setArrivalDelay()). Never ahead of the model there, so a paused
+	 * game still stops it; while the fleet awaits resolution the model is at 0 and
+	 * the eased position keeps it creeping in.
+	 */
+	drawnParsecsAt(now: number): number | null {
+		const modelAt = this.parsecsAt(now);
+		if (modelAt === null) return null;
+		const model = Math.max(0, modelAt + this.leadAt(now) + this.correctionAt(now));
+		const start = this.arrivalWindowStart();
+		if (start === null || now <= start) return model;
+		const windowMs = this.arrivalWindowMs();
+		const p = (now - start) / (windowMs + this.arrivalDelayMs);
+		const eased = arrivalRemaining(p) * windowMs * this.parsecsPerMs;
+		return Math.max(model, eased);
+	}
+
+	/** True while the fleet awaits resolution and is still easing in. */
+	private isEasingIn(now: number): boolean {
+		return (
+			this.anchorParsecs !== null &&
+			this.anchorParsecs <= 0 &&
+			this.arrivalWindowStart() !== null &&
+			this.parsecsPerMs > 0 &&
+			// Ticks still come (a paused game stops it)
+			now - this.lastRecordTime < MAX_EXTRAPOLATION_MS
+		);
 	}
 
 	/** The extrapolated distance to destination at `now`, or null if unknown. */
@@ -58,24 +246,30 @@ export class FleetMotion {
 	 */
 	isMoving(now: number): boolean {
 		return (
-			this.anchorParsecs !== null &&
-			this.anchorParsecs > 0 &&
-			this.parsecsPerMs > 0 &&
-			now - this.anchorTime < MAX_EXTRAPOLATION_MS
+			(this.anchorParsecs !== null &&
+				this.anchorParsecs > 0 &&
+				this.parsecsPerMs > 0 &&
+				now - this.anchorTime < MAX_EXTRAPOLATION_MS) ||
+			this.isEasingIn(now) ||
+			(this.anchorParsecs !== null && this.correctionAt(now) !== 0)
 		);
 	}
 
 	/**
 	 * How far the fleet can still move from `fromParsecs` (where it is drawn)
 	 * before the next model tick is due, MS_PER_TICK after the last re-anchor.
-	 * Each tick re-anchors the motion and resets the drawn position to the model
-	 * one, so this is the most a frame can move it from its drawn position before
-	 * that happens. Capped by the distance left; 0 when the position is unknown
+	 * Each tick re-anchors the motion (and redraws the fleet), so this is the most
+	 * a frame can move it from its drawn position before that happens. It covers
+	 * the launch lead, corrections and arrival easing (see drawnParsecsAt()); while
+	 * the fleet eases in awaiting resolution, the next tick is due after the last
+	 * record. Capped by the distance left; 0 when the position is unknown
 	 * or the drawn position already reached the next-tick position.
 	 */
 	parsecsBeforeNextTick(fromParsecs: number): number {
 		if (this.anchorParsecs === null) return 0;
-		const atNextTick = Math.max(0, this.anchorParsecs - this.parsecsPerMs * MS_PER_TICK);
+		// While easing in, the model doesn't move: the next tick is due after the last record
+		const nextTick = (this.anchorParsecs > 0 ? this.anchorTime : this.lastRecordTime) + MS_PER_TICK;
+		const atNextTick = this.drawnParsecsAt(nextTick) ?? 0;
 		return Math.max(0, fromParsecs - atNextTick);
 	}
 }

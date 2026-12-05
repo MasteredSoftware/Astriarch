@@ -22,6 +22,7 @@ import {
 } from '#lib/utils/notificationUtils.ts';
 import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { createFixedTickLoop } from '#lib/stores/fixedTickLoop.ts';
+import { recordArrivalResolution } from '#lib/services/serverRoundTrip.ts';
 
 // Game state stores
 export const clientGameModel = instrumentStore(
@@ -239,8 +240,10 @@ export const gameActions = {
 
 	// Clear a specific fleet from the pending arrival tracking (called when server confirms conflict resolution)
 	clearPendingArrivalFleet(fleetId: number) {
-		if (pendingArrivalFleets.has(fleetId)) {
+		const detectedAt = pendingArrivalFleets.get(fleetId);
+		if (detectedAt !== undefined) {
 			console.log(`Clearing pending arrival fleet ${fleetId} - server confirmed resolution`);
+			recordArrivalResolution(Date.now() - detectedAt);
 			pendingArrivalFleets.delete(fleetId);
 		}
 	},
