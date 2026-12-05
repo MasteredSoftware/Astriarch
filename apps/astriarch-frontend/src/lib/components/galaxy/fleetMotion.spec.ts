@@ -346,6 +346,113 @@ describe('FleetMotion takeoff', () => {
 	});
 });
 
+describe('FleetMotion when ticks stop or the arrival delay changes', () => {
+	// A 5 parsec route at SPEED: 5000ms of flight
+	const ROUTE = 5;
+	const ARRIVAL = 5000;
+	const flown = (t: number) => ROUTE - SPEED * t;
+
+	function tick(
+		motion: FleetMotion,
+		parsecsAt: (t: number) => number,
+		from: number,
+		until: number
+	) {
+		for (let t = from; t <= until; t += MS_PER_TICK) {
+			motion.record(Math.max(0, parsecsAt(t)), SPEED, t, ROUTE);
+		}
+	}
+
+	/**
+	 * Draws the fleet every 8ms from `from` to `until`, recording the model on each
+	 * tick of `parsecsAt` (none if null), and checks it never moves back.
+	 */
+	function expectNeverBack(
+		motion: FleetMotion,
+		from: number,
+		until: number,
+		parsecsAt: ((t: number) => number) | null = null
+	) {
+		let prev = motion.drawnParsecsAt(from)!;
+		for (let t = from; t <= until; t += 8) {
+			if (parsecsAt && t > from && t % MS_PER_TICK === 0) {
+				motion.record(Math.max(0, parsecsAt(t)), SPEED, t, ROUTE);
+			}
+			const d = motion.drawnParsecsAt(t)!;
+			expect(d).toBeLessThanOrEqual(prev + 1e-9);
+			prev = d;
+		}
+	}
+
+	it('holds a launch lead still when ticks stop', () => {
+		const motion = new FleetMotion();
+		motion.record(ROUTE, SPEED, 0, ROUTE);
+		motion.setLaunchLead(200, 0);
+		tick(motion, flown, MS_PER_TICK, 400);
+		expectNeverBack(motion, 400, 5000);
+		expect(motion.isMoving(400 + MAX_EXTRAPOLATION_MS + 1)).toBe(false);
+	});
+
+	it('holds a backward correction still when ticks stop', () => {
+		const motion = new FleetMotion();
+		tick(motion, flown, 0, 400);
+		// A server sync moves the model 3000ms of flight back
+		const model = (t: number) => flown(t) + 3;
+		tick(motion, model, 400, 1000);
+		expectNeverBack(motion, 1000, 5000);
+		expect(motion.isMoving(1000 + MAX_EXTRAPOLATION_MS + 1)).toBe(false);
+	});
+
+	it('continues where it stopped when ticks resume, with no jump back', () => {
+		const motion = new FleetMotion();
+		motion.record(ROUTE, SPEED, 0, ROUTE);
+		motion.setLaunchLead(200, 0);
+		tick(motion, flown, MS_PER_TICK, 400);
+		const stalled = motion.drawnParsecsAt(5000)!;
+		// The model resumes where extrapolation stopped
+		const resumed = (t: number) => flown(400 + MAX_EXTRAPOLATION_MS + (t - 5000));
+		motion.record(resumed(5000), SPEED, 5000, ROUTE);
+		expect(motion.drawnParsecsAt(5000)!).toBeLessThanOrEqual(stalled + 1e-9);
+		expectNeverBack(motion, 5000, 5400, resumed);
+		// The lead goes on growing from where it stopped: close to full speed, not slowed
+		expect(stalled - motion.drawnParsecsAt(5100)!).toBeGreaterThan(0.85 * SPEED * 100);
+	});
+
+	describe('setArrivalDelay', () => {
+		/** Ticks every MS_PER_TICK from 0 to `until`, with a first delay of `delay`. */
+		function ticked(until: number, delay: number): FleetMotion {
+			const motion = new FleetMotion();
+			motion.setArrivalDelay(delay, 0);
+			tick(motion, flown, 0, until);
+			return motion;
+		}
+
+		it('rejects a larger delay whose window would already have started', () => {
+			// 400ms: the window starts at 3400. 500ms: it would have started at 3000.
+			const motion = ticked(ARRIVAL - 1800, 400);
+			const before = motion.drawnParsecsAt(ARRIVAL - 1700)!;
+			motion.setArrivalDelay(500, ARRIVAL - 1700);
+			expect(motion.drawnParsecsAt(ARRIVAL - 1700)!).toBeLessThanOrEqual(before + 1e-9);
+			expectNeverBack(motion, ARRIVAL - 1700, ARRIVAL + 1000, flown);
+		});
+
+		it('rejects a delay after none once its window would have started (destination lost mid-flight)', () => {
+			const motion = ticked(ARRIVAL - 600, 0);
+			const before = motion.drawnParsecsAt(ARRIVAL - 500)!;
+			motion.setArrivalDelay(400, ARRIVAL - 500);
+			expect(motion.drawnParsecsAt(ARRIVAL - 500)!).toBeLessThanOrEqual(before + 1e-9);
+			expectNeverBack(motion, ARRIVAL - 500, ARRIVAL + 1000, flown);
+		});
+
+		it('takes the first delay even inside its window, so a short flight still eases in', () => {
+			const motion = new FleetMotion();
+			motion.record(0.5, SPEED, 0, ROUTE);
+			motion.setArrivalDelay(400, 0);
+			expect(motion.drawnParsecsAt(100)!).toBeGreaterThan(motion.parsecsAt(100)!);
+		});
+	});
+});
+
 describe('shouldRunFleetAnimation', () => {
 	const fleet = (visible: boolean) => ({
 		calls: [] as [number, number][],
