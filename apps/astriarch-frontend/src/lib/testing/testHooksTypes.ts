@@ -67,6 +67,8 @@ export interface AstriarchTestApi {
 	/** Every starship id on the main player's planets (all types) and in its fleets in transit. */
 	allStarshipIds(): string[];
 	requestStateSync(): void;
+	/** The measured server clock offset (server minus page clock, ms), or null before any sample. */
+	serverClockOffsetMs(): number | null;
 	/** Subscribes to clientGameModel and records a FleetViewSample per emission. */
 	startRecording(): void;
 	/** Unsubscribes, waits for pending DOM reads, and returns the samples. */

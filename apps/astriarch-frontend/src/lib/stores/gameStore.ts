@@ -15,6 +15,7 @@ import {
 	type ResearchProgressByType
 } from 'astriarch-engine';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { serverClock } from '#lib/services/serverClock.ts';
 import { instrumentStore, perfCount, perfStart, perfEnd } from '#lib/perf/perfMonitor.ts';
 import {
 	convertClientNotificationToUINotification,
@@ -322,8 +323,10 @@ const pendingArrivalFleets = new Map<number, number>();
 const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
 
 // While an arrival is unresolved, ask the server again with backoff (see arrivalRetry.ts). The
-// server resolves an arrival only once its own fleet has arrived; if it hadn't yet, this asks
-// again instead of waiting for the host's next 10s advance or the 15s state sync.
+// game clock runs on the server's clock, so the request sent on the arrival tick normally
+// resolves it; the server resolves an arrival only once its own fleet has arrived, so a clock
+// correction that is still slewing (or a lost answer) can need another one. This asks again
+// instead of waiting for the host's next 10s advance or the 15s state sync.
 const arrivalRetry = new ArrivalRetrySchedule();
 
 /** One game clock tick. Returns false to stop the loop. */
@@ -341,7 +344,8 @@ function gameTick(): boolean {
 		// Advance the client game model time continuously
 		const cycleBefore = Math.trunc(cgm.currentCycle);
 		const advanceStart = perfStart();
-		const result = advanceClientGameModelTime(cgm, grid);
+		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts)
+		const result = advanceClientGameModelTime(cgm, grid, serverClock.now());
 		perfEnd('engine.advanceClientGameModelTime', advanceStart);
 		clientGameModel.set(result.clientGameModel);
 

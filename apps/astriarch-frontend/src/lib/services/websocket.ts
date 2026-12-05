@@ -46,6 +46,7 @@ import {
 	recordArrivalResolution
 } from '#lib/services/serverRoundTrip.ts';
 import { TimeAdvanceRequests } from '#lib/services/timeAdvanceRequests.ts';
+import { clockSampleFrom, serverClock, stampClientSentAt } from '#lib/services/serverClock.ts';
 import type {
 	AdjustResearchPercentCommand,
 	CancelResearchItemCommand,
@@ -208,12 +209,19 @@ class WebSocketService {
 							this.processNextOutgoingMessage();
 						}
 
+						// One ping now, so the server clock's offset is measured before a game starts
+						this.send(new Message(MESSAGE_TYPE.PING, {}));
+
 						resolve();
 					};
 
 					this.ws.onmessage = (event) => {
+						// Before queueing: clock sync measures the round trip to here
+						const receivedAt = Date.now();
 						try {
 							const message: IMessage<unknown> = JSON.parse(event.data);
+							const clockSample = clockSampleFrom(message, receivedAt);
+							if (clockSample) serverClock.addSample(clockSample);
 							// Queue incoming message for sequential processing
 							this.enqueueIncomingMessage(message);
 						} catch (error) {
@@ -1488,8 +1496,8 @@ class WebSocketService {
 				break;
 
 			case MESSAGE_TYPE.PONG:
-				// Server responded to our ping - session is alive
-				console.log('Received pong from server', message.payload);
+				// Server responded to our ping - session is alive (its clock sample was taken on receipt)
+				console.debug('Received pong from server', message.payload);
 				break;
 
 			case MESSAGE_TYPE.ADVANCE_GAME_TIME:
@@ -1576,6 +1584,8 @@ class WebSocketService {
 		this.isSendingMessage = true;
 
 		try {
+			// As late as possible: clock sync measures the round trip from here
+			stampClientSentAt(message, Date.now());
 			this.ws.send(JSON.stringify(message));
 		} catch (error) {
 			console.error('Error sending message:', error);

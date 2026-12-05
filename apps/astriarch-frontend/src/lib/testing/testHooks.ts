@@ -18,6 +18,7 @@ import { Player, StarShipType, type ClientModelData, type PlanetData } from 'ast
 import { clientGameModel, selectedPlanetId } from '#lib/stores/gameStore.ts';
 import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { serverClock } from '#lib/services/serverClock.ts';
 import { flattenTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 import type {
 	AstriarchTestApi,
@@ -405,6 +406,7 @@ export function installTestHooks(): void {
 		taskNotifications: () => taskNotificationsOf(get(clientGameModel)),
 		allStarshipIds: () => allStarshipIdsOf(get(clientGameModel)),
 		requestStateSync: () => webSocketService.requestStateSync(),
+		serverClockOffsetMs: () => serverClock.offsetMs,
 		startRecording: () => recorder.start(),
 		stopRecording: () => recorder.stop(),
 		waitForMobileShipCount: (planetId, count, timeoutMs) =>
