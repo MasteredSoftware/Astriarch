@@ -336,6 +336,13 @@ const pendingArrivalFleets = new Map<number, number>();
 // How long to wait for server confirmation before requesting a full state sync (ms)
 const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
 
+// While an arrival is unresolved, ask the server again this often (ms). The server resolves an
+// arrival only once its own fleet has arrived; if it hadn't yet (e.g. the client's clock is more
+// than the allowed drift ahead), this asks again instead of waiting for the host's next 10s
+// advance or the 15s state sync.
+const PENDING_ARRIVAL_RETRY_MS = 1000;
+let lastArrivalRequestMs = 0;
+
 /** One game clock tick. Returns false to stop the loop. */
 function gameTick(): boolean {
 	perfCount('gameLoop.tick');
@@ -399,6 +406,7 @@ function gameTick(): boolean {
 			}
 			if (hasNewArrivals) {
 				console.log('Fleets arriving on unowned planets, requesting state synchronization');
+				lastArrivalRequestMs = now;
 				webSocketService.requestGameTimeAdvancement();
 			}
 		}
@@ -419,6 +427,13 @@ function gameTick(): boolean {
 			}
 			if (hasTimedOut) {
 				webSocketService.requestStateSync();
+			} else if (
+				pendingArrivalFleets.size > 0 &&
+				now - lastArrivalRequestMs >= PENDING_ARRIVAL_RETRY_MS
+			) {
+				console.log('Fleet arrival not resolved yet - requesting game time advancement again');
+				lastArrivalRequestMs = now;
+				webSocketService.requestGameTimeAdvancement();
 			}
 		}
 	}

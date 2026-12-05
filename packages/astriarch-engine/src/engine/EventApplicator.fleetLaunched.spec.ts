@@ -117,12 +117,28 @@ describe('EventApplicator FLEET_LAUNCHED timing', () => {
     expect(fleetById(client, fleetId)!.parsecsToDestination).toBeCloseTo(total - speed * 0.04);
   });
 
-  it('puts the fleet at the start when the server launched after the client cycle', () => {
+  it('holds the fleet short of the start when the server launched after the client cycle', () => {
     const { fleetId, total } = launchOptimistically(0.06);
 
     EventApplicator.applyEvent(client, launchedEvent(fleetId, client.currentCycle + 0.5), grid);
 
-    expect(fleetById(client, fleetId)!.parsecsToDestination).toBe(total);
+    expect(fleetById(client, fleetId)!.parsecsToDestination).toBeCloseTo(total + speed * 0.5);
+  });
+
+  it('follows the server timeline when the event arrives before the next client tick', () => {
+    // The command carries the last tick's cycle; the server launches 0.016 cycles later and
+    // its event arrives before the client's next tick
+    const fleetId = Fleet.allocateFleetId(client.mainPlayer, client.mainPlayerOwnedPlanets);
+    const sentAt = client.currentCycle;
+    expect(CommandProcessor.processCommand(client, grid, sendCommand(fleetId)).success).toBe(true);
+    const total = fleetById(client, fleetId)!.totalTravelDistance!;
+    const launchCycle = sentAt + 0.016;
+
+    EventApplicator.applyEvent(client, launchedEvent(fleetId, launchCycle), grid);
+    tick(client, 0.039);
+
+    const expected = total - speed * (client.currentCycle - launchCycle);
+    expect(fleetById(client, fleetId)!.parsecsToDestination).toBeCloseTo(expected, 10);
   });
 
   it('puts the fleet at the start without a launch cycle (older server)', () => {

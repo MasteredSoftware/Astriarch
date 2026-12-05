@@ -55,8 +55,9 @@ import type { FleetViewSample } from '../../src/lib/testing/testHooksTypes';
 
 const SEED = 20261125;
 const BACKEND_PORT = process.env.TEST_BACKEND_PORT ?? '8002';
-/** Very Fast: 10s per cycle; a fleet without propulsion research flies 1 parsec per cycle. */
-const MS_PER_PARSEC = 10_000;
+/** Game speed option values (GameSpeed) and their ms per cycle. */
+const VERY_FAST = { option: '5', msPerCycle: 10_000 };
+const NORMAL = { option: '3', msPerCycle: 30_000 };
 /** Largest backward step allowed between two draws, as a fraction of the route. */
 const BACKWARD_TOLERANCE = 0.002;
 /** A forward step may be this many times the expected distance for its time, plus SPEED_SLACK. */
@@ -66,16 +67,62 @@ const SPEED_SLACK = 0.005;
 const FRAME_SLACK_MS = 50;
 /** Route progress the fleet must have reached when the server's resolution removes it. */
 const MIN_FINAL_PROGRESS = 0.95;
+/**
+ * The server's resolution must come within one round trip (2 x oneWayMs) plus this of the
+ * client's model reaching the planet: the client asks for it on the tick that notices the
+ * arrival, so a longer wait means the server didn't resolve it on that request.
+ */
+const LANDING_DELAY_SLACK_MS = 700;
+/**
+ * After FLEET_LAUNCHED, the client's model must follow the server's timeline: the fleet
+ * left at launchCycle and flies 1 parsec per cycle (no propulsion research). It may be off
+ * by at most this much flight time. A client ahead of the server reaches the planet first
+ * and asks for a resolution the server can't give yet (LANDING DELAY).
+ */
+const TIMELINE_TOLERANCE_MS = 30;
+const NOTABLE_CONSOLE =
+	/advancement|pending arrival|Syncing optimistically|FLEET_LAUNCHED|resolution|drift/i;
 
 interface Variant {
 	name: string;
 	/** Added delay for every backend websocket frame, each direction. */
 	oneWayMs: number;
+	speed: { option: string; msPerCycle: number };
+	/** The destination: 0 = the nearest planet the player doesn't own, 1 = the next one, ... */
+	destinationRank: number;
+	/**
+	 * Click Send this long after a game tick (in the page), or null to click at once. The
+	 * command carries the cycle of the tick before the click, so a late click makes the
+	 * server launch the fleet that much after the client's cycle.
+	 */
+	sendAfterTickMs: number | null;
 }
 
 const VARIANTS: Variant[] = [
-	{ name: 'latency-250ms', oneWayMs: 250 },
-	{ name: 'no-added-latency', oneWayMs: 0 }
+	{
+		name: 'latency-250ms',
+		oneWayMs: 250,
+		speed: VERY_FAST,
+		destinationRank: 0,
+		sendAfterTickMs: null
+	},
+	{
+		name: 'no-added-latency',
+		oneWayMs: 0,
+		speed: VERY_FAST,
+		destinationRank: 0,
+		sendAfterTickMs: null
+	},
+	// The server's FLEET_LAUNCHED arrives before the client's next tick, with a launch cycle
+	// ~150ms after the client's cycle
+	{ name: 'late-click', oneWayMs: 0, speed: VERY_FAST, destinationRank: 0, sendAfterTickMs: 150 },
+	{
+		name: 'normal-speed-far',
+		oneWayMs: 50,
+		speed: NORMAL,
+		destinationRank: 2,
+		sendAfterTickMs: 120
+	}
 ];
 
 interface FleetDraw {
@@ -89,6 +136,8 @@ interface FrameLog {
 	dir: 'to-page' | 'to-server';
 	type: string;
 	events?: string[];
+	/** Cycles the frame carries: clientCycle (requests), currentCycle and launchCycle (events). */
+	cycles?: Record<string, number>;
 }
 
 /**
@@ -103,7 +152,22 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 			msg.type === 'CLIENT_EVENT'
 				? ((msg.payload?.events as { type?: string }[] | undefined) ?? []).map((e) => e.type ?? '?')
 				: undefined;
-		log.push({ wallMs: Date.now(), dir, type: msg.type, events });
+		const p = msg.payload as
+			| {
+					clientCycle?: number;
+					currentCycle?: number;
+					command?: { clientCycle?: number };
+					events?: { data?: { launchCycle?: number } }[];
+			  }
+			| undefined;
+		const cycles: Record<string, number> = {};
+		const clientCycle = p?.clientCycle ?? p?.command?.clientCycle;
+		if (typeof clientCycle === 'number') cycles.clientCycle = clientCycle;
+		if (typeof p?.currentCycle === 'number') cycles.currentCycle = p.currentCycle;
+		const launchCycle = p?.events?.find((e) => e.data?.launchCycle !== undefined)?.data
+			?.launchCycle;
+		if (typeof launchCycle === 'number') cycles.launchCycle = launchCycle;
+		log.push({ wallMs: Date.now(), dir, type: msg.type, events, cycles });
 	};
 	const later = (fn: () => void) => (oneWayMs > 0 ? setTimeout(fn, oneWayMs) : fn());
 	await page.routeWebSocket(
@@ -166,21 +230,24 @@ function planetMidpoint(page: Page, planetId: number) {
 	}, planetId);
 }
 
-/** The nearest planet to `homeId` (by midpoint) that the main player doesn't own. */
-function nearestUnownedPlanet(page: Page, homeId: number) {
-	return page.evaluate((home) => {
-		const owned = new Set(window.__astriarchTest!.ownedPlanetIds());
-		const nodes = planetNodes();
-		const h = nodes.find((n) => n.getAttr('planetId') === home)!;
-		let best: { id: number; d: number } | null = null;
-		for (const n of nodes) {
-			const id = n.getAttr('planetId') as number;
-			if (owned.has(id)) continue;
-			const d = Math.hypot(n.x() - h.x(), n.y() - h.y());
-			if (!best || d < best.d) best = { id, d };
-		}
-		return best?.id ?? null;
-	}, homeId);
+/** The `rank`-th nearest planet to `homeId` (by midpoint) that the main player doesn't own. */
+function nearbyUnownedPlanet(page: Page, homeId: number, rank: number) {
+	return page.evaluate(
+		([home, r]) => {
+			const owned = new Set(window.__astriarchTest!.ownedPlanetIds());
+			const nodes = planetNodes();
+			const h = nodes.find((n) => n.getAttr('planetId') === home)!;
+			const byDistance = nodes
+				.filter((n) => !owned.has(n.getAttr('planetId') as number))
+				.map((n) => ({
+					id: n.getAttr('planetId') as number,
+					d: Math.hypot(n.x() - h.x(), n.y() - h.y())
+				}))
+				.sort((a, b) => a.d - b.d);
+			return byDistance[r]?.id ?? null;
+		},
+		[homeId, rank] as const
+	);
 }
 
 test.describe('Scenario J — fleet motion across server round trips', () => {
@@ -207,15 +274,19 @@ test.describe('Scenario J — fleet motion across server round trips', () => {
 });
 
 async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Promise<void> {
-	test.setTimeout(180_000);
+	test.setTimeout(v.speed === NORMAL ? 420_000 : 180_000);
 	await setGalaxySeed(SEED);
 
 	const frames: FrameLog[] = [];
 	const pageErrors: string[] = [];
 	const consoleErrors: string[] = [];
+	const consoleLog: { wallMs: number; text: string }[] = [];
 	page.on('pageerror', (e) => pageErrors.push(e.message));
 	page.on('console', (m) => {
 		if (m.type() === 'error') consoleErrors.push(m.text());
+		if (m.type() === 'error' || NOTABLE_CONSOLE.test(m.text())) {
+			consoleLog.push({ wallMs: Date.now(), text: m.text() });
+		}
 	});
 	await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
 	await routeWithLatency(page, v.oneWayMs, frames);
@@ -224,9 +295,9 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 	await openLobby(page);
 	await waitForConnected(page);
 	await createGame(page, 'Pilot');
-	await page.locator('[data-testid="game-name-input"]').fill(testGameName(`scenJ_${v.oneWayMs}`));
+	await page.locator('[data-testid="game-name-input"]').fill(testGameName(`scenJ_${v.name}`));
 	await page.locator('[data-testid="game-name-input"]').blur();
-	await selectById(page, 'turnTimeLimit', GAME.gameSpeed);
+	await selectById(page, 'turnTimeLimit', v.speed.option);
 	await selectById(page, 'galaxySize', GAME.galaxySize);
 	await selectById(page, 'systemsToGenerate', GAME.systemsToGenerate);
 	await selectById(page, 'planetsPerSystem', GAME.planetsPerSystem);
@@ -244,22 +315,34 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 		.not.toBeNull();
 	const home = (await page.evaluate(() => window.__astriarchTest!.selectedPlanetId()))!;
 	await expect(page.locator('[data-testid="ship-card"]').first()).toBeVisible();
-	const dest = await nearestUnownedPlanet(page, home);
+	const dest = await nearbyUnownedPlanet(page, home, v.destinationRank);
 	expect(dest, 'an unowned planet to fly to').not.toBeNull();
 	await clickDestinationPlanet(page, dest!);
 	const [from, to] = await Promise.all([planetMidpoint(page, home), planetMidpoint(page, dest!)]);
 	expect(from && to, 'home and destination midpoints').toBeTruthy();
 
 	await page.evaluate(() => window.__astriarchTest!.startRecording());
-	const sendClickMs = Date.now();
-	await page.locator('[data-testid="send-ships-btn"]').click();
+	let sendClickMs = Date.now();
+	if (v.sendAfterTickMs === null) {
+		await page.locator('[data-testid="send-ships-btn"]').click();
+	} else {
+		sendClickMs = await page.evaluate(async (delayMs) => {
+			await window.__astriarchTest!.waitForNextTick(5_000);
+			await new Promise((resolve) => setTimeout(resolve, delayMs));
+			const btn = document.querySelector<HTMLButtonElement>('[data-testid="send-ships-btn"]')!;
+			const at = Date.now();
+			btn.click();
+			return at;
+		}, v.sendAfterTickMs);
+	}
 	await page.evaluate((ms) => window.__astriarchTest!.waitForFleetsInTransitCount(1, ms), 15_000);
 	await expectFleetHeadedTo(page, dest!, `[variant ${v.name}] `);
 	const fleet = (await page.evaluate(() => window.__astriarchTest!.fleetsInTransit()))[0]!;
 	await installDrawRecorder(page, fleet.id);
 
 	// Resolved once the server's conflict resolution removes the fleet from the model.
-	const travelMs = (fleet.parsecsToDestination ?? 1) * MS_PER_PARSEC;
+	// A fleet without propulsion research flies 1 parsec per cycle
+	const travelMs = (fleet.parsecsToDestination ?? 1) * v.speed.msPerCycle;
 	await page.evaluate(
 		(ms) => window.__astriarchTest!.waitForFleetsInTransitCount(0, ms),
 		travelMs * 2 + 20_000
@@ -285,6 +368,11 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 		.slice(Math.max(0, firstSeenIdx))
 		.find((s) => !s.fleetsInTransit.some((f) => f.id === fleet.id));
 	const resolvedMs = resolvedSample?.wallMs ?? null;
+	// The client's model reached the planet (it awaits resolution from here)
+	const arrivedMs =
+		samples.find((s) =>
+			s.fleetsInTransit.some((f) => f.id === fleet.id && (f.parsecsToDestination ?? 1) <= 0)
+		)?.wallMs ?? null;
 	const launchedMs =
 		frames.find(
 			(f) => f.dir === 'to-page' && f.wallMs >= sendClickMs && f.events?.includes('FLEET_LAUNCHED')
@@ -306,9 +394,11 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				sendClickMs,
 				launchedMs,
 				resolvedMs,
+				arrivedMs,
 				drawn,
 				samples,
-				frames
+				frames,
+				console: consoleLog
 			},
 			null,
 			2
@@ -369,6 +459,46 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 			failures.push(
 				`EARLY VANISH: the fleet was last drawn at ${(lastShown.progress! * 100).toFixed(1)}% of its ` +
 					`route before the server resolved its arrival`
+			);
+		}
+		// SERVER TIMELINE: the model after FLEET_LAUNCHED, against the server's launch cycle.
+		const launchCycle = frames.find((f) => f.cycles?.launchCycle !== undefined)?.cycles
+			?.launchCycle;
+		if (launchCycle === undefined) {
+			failures.push('FLEET_LAUNCHED carried no launchCycle');
+		} else if (launchedMs !== null) {
+			let worst: { offMs: number; cycle: number } | null = null;
+			for (const s of samples) {
+				const f = s.fleetsInTransit.find((x) => x.id === fleet.id);
+				if (s.wallMs <= launchedMs || s.cycle === null || !f) continue;
+				if (f.parsecsToDestination === null || f.totalTravelDistance === null) continue;
+				if (f.parsecsToDestination <= 0) continue; // arrived: the engine overshoots
+				const expected = Math.min(
+					f.totalTravelDistance,
+					f.totalTravelDistance - (s.cycle - launchCycle)
+				);
+				// Positive: the client is ahead of the server
+				const offMs = (expected - f.parsecsToDestination) * v.speed.msPerCycle;
+				if (!worst || Math.abs(offMs) > Math.abs(worst.offMs)) worst = { offMs, cycle: s.cycle };
+			}
+			if (worst && Math.abs(worst.offMs) > TIMELINE_TOLERANCE_MS) {
+				failures.push(
+					`SERVER TIMELINE: the client's fleet was ${Math.round(Math.abs(worst.offMs))}ms ` +
+						`${worst.offMs > 0 ? 'ahead of' : 'behind'} the server's (launchCycle ${launchCycle}, ` +
+						`at cycle ${worst.cycle.toFixed(5)})`
+				);
+			}
+		}
+
+		const allowedDelayMs = 2 * v.oneWayMs + LANDING_DELAY_SLACK_MS;
+		if (arrivedMs !== null && resolvedMs - arrivedMs > allowedDelayMs) {
+			const advances = frames.filter(
+				(f) => f.type === 'ADVANCE_GAME_TIME' && f.wallMs >= arrivedMs && f.wallMs <= resolvedMs
+			).length;
+			failures.push(
+				`LANDING DELAY: the server resolved the arrival ${resolvedMs - arrivedMs}ms after the ` +
+					`client's model reached the planet (at most ${allowedDelayMs}ms expected; ` +
+					`${advances} ADVANCE_GAME_TIME frames in between)`
 			);
 		}
 		const removal = drawn.find((d) => d.wallMs >= resolvedMs);

@@ -310,9 +310,11 @@ export class DrawnFleet {
 		}
 
 		// Calculate travel progress (from the extrapolated position, see animate())
-		const parsecsToDestination = Math.max(
-			0,
-			this.drawnParsecs ?? this.fleetData.parsecsToDestination
+		// Clamped to the route: a fleet the server launched after the client's cycle is
+		// held at the start (more than the route left) until the client catches up
+		const parsecsToDestination = Math.min(
+			this.fleetData.totalTravelDistance,
+			Math.max(0, this.drawnParsecs ?? this.fleetData.parsecsToDestination)
 		);
 		const traveled =
 			(this.fleetData.totalTravelDistance - parsecsToDestination) /

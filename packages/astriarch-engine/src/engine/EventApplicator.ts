@@ -239,8 +239,12 @@ export class EventApplicator {
    * Moves a fleet that was just set at the start of its route to where the server's timing puts
    * it: as far along as the client's cycle is past `launchCycle`, the cycle the server launched it
    * at. The server launches at the client's cycle when the client is slightly ahead, so an
-   * optimistic fleet usually stays exactly where it was drawn. Without `launchCycle` (an older
-   * server), or when the server launched after the client's cycle, the fleet stays at the start.
+   * optimistic fleet usually stays exactly where it was. When the server launched after the
+   * client's cycle (the command carries the cycle of the client's last tick, and the event can
+   * arrive before the next one), the fleet is set that much short of the start, so the client's
+   * next ticks bring it to the start exactly at `launchCycle`. Otherwise the client would be
+   * ahead of the server, reach the planet first, and ask for a resolution the server can't give
+   * yet. Without `launchCycle` (an older server) the fleet stays at the start.
    */
   private static advanceFleetSinceLaunch(
     clientModel: ClientModelData,
@@ -249,8 +253,9 @@ export class EventApplicator {
   ): void {
     if (!fleet || launchCycle === undefined || !Number.isFinite(launchCycle)) return;
     const cyclesSinceLaunch = clientModel.currentCycle - launchCycle;
-    if (!(cyclesSinceLaunch > 0) || fleet.parsecsToDestination === null) return;
-    // Only the distance changes (not locationHexMidPoint), as the client's next tick would
+    if (!Number.isFinite(cyclesSinceLaunch) || fleet.parsecsToDestination === null) return;
+    // Only the distance changes (not locationHexMidPoint), as the client's next tick would.
+    // Negative: the server launched after the client's cycle, so the fleet starts further out
     fleet.parsecsToDestination -= Fleet.getSpeed(clientModel.mainPlayer) * cyclesSinceLaunch;
   }
 
