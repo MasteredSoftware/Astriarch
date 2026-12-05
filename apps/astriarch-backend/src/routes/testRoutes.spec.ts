@@ -5,6 +5,7 @@ vi.mock("../models/Game", () => ({ ServerGameModel: { findOne: vi.fn(), deleteMa
 vi.mock("../database/DocumentPersistence", () => ({ saveGameWithConcurrencyProtection: vi.fn() }));
 vi.mock("../utils/testScenarios", () => ({ grantNearestPlanetWithScout: vi.fn() }));
 vi.mock("../utils/testFleetAttackScenario", () => ({ setupFleetAttack: vi.fn() }));
+vi.mock("../utils/testBuildScenario", () => ({ setBuildState: vi.fn() }));
 
 import { testRoutes } from "./testRoutes";
 import { getTestGalaxySeed, setTestGalaxySeed } from "../utils/testGalaxySeed";
@@ -12,6 +13,7 @@ import { ServerGameModel } from "../models/Game";
 import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
 import { grantNearestPlanetWithScout } from "../utils/testScenarios";
 import { setupFleetAttack } from "../utils/testFleetAttackScenario";
+import { setBuildState } from "../utils/testBuildScenario";
 import { logger } from "../utils/logger";
 
 function getPostHandler(path: string) {
@@ -262,5 +264,66 @@ describe("testRoutes /setup-fleet-attack", () => {
       error: "Setup fleet attack failed",
       detail: "staging planet 7 is already owned",
     });
+  });
+});
+
+describe("testRoutes /set-build-state", () => {
+  const findOne = vi.mocked(ServerGameModel.findOne);
+  const save = vi.mocked(saveGameWithConcurrencyProtection);
+  const setState = vi.mocked(setBuildState);
+
+  beforeEach(() => {
+    vi.spyOn(logger, "info").mockImplementation(() => logger);
+    vi.spyOn(logger, "error").mockImplementation(() => logger);
+  });
+
+  afterEach(() => {
+    findOne.mockReset();
+    save.mockReset();
+    setState.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  it("rejects a game name without the __e2e__ prefix", async () => {
+    const res = mockResponse();
+    await getPostHandler("/set-build-state")({ body: { gameName: "my-game" } } as Request, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(findOne).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ resources: { energy: -1 } }],
+    [{ resources: { gold: 5 } }],
+    [{ planets: [{ planetId: "x" }] }],
+    [{ planets: [{ planetId: 1, starshipTypeLastBuilt: 9 }] }],
+    [{ planets: [{ planetId: 1, buildQueue: [{ starshipType: 0 }] }] }],
+    [{ planets: [{ planetId: 1, addSpacePlatforms: 11 }] }],
+    [{ planets: [{ planetId: 1, buildLastStarship: "yes" }] }],
+    [{ planets: [{ planetId: 1, buildQueue: [{ starshipType: 2, remainingCycles: -1 }] }] }],
+    [{ planets: [{ planetId: 1, buildQueue: [{ starshipType: 2 }, { starshipType: 2, remainingCycles: 1 }] }] }],
+  ])("rejects malformed body %j with a 400", async (extra) => {
+    const res = mockResponse();
+    await getPostHandler("/set-build-state")({ body: { gameName: "__e2e__g", ...extra } } as Request, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(findOne).not.toHaveBeenCalled();
+  });
+
+  it("applies the state through the concurrency-protected save and returns the result", async () => {
+    findOne.mockResolvedValue({ _id: "game-1" } as never);
+    const helperResult = { playerId: "p1", homePlanetId: 1, ownedPlanetIds: [1], currentCycle: 2 };
+    setState.mockReturnValue(helperResult);
+    save.mockImplementation((async (_model: unknown, id: string, transform: (doc: unknown) => Promise<unknown>) => {
+      expect(id).toBe("game-1");
+      await transform({ gameState: {} });
+    }) as never);
+    const body = {
+      gameName: "__e2e__g",
+      resources: { energy: 10 },
+      planets: [{ planetId: 1, buildLastStarship: true, buildQueue: [{ starshipType: 2, remainingCycles: 0.5 }] }],
+    };
+    const res = mockResponse();
+    await getPostHandler("/set-build-state")({ body } as Request, res);
+    expect(setState).toHaveBeenCalledWith({}, { resources: body.resources, planets: body.planets });
+    expect(res.json).toHaveBeenCalledWith({ ok: true, ...helperResult });
   });
 });

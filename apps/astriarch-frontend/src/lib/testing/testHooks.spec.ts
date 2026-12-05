@@ -20,6 +20,8 @@ import {
 	waitForMobileShipCount,
 	waitForOwnedPlanet,
 	waitForTaskNotification,
+	waitForStarshipTypeCount,
+	waitForBuildQueueLength,
 	type FleetViewState
 } from './testHooks';
 
@@ -453,5 +455,69 @@ describe('fleetsInTransitOf', () => {
 
 	it('gives an empty list with no model', () => {
 		expect(fleetsInTransitOf(null)).toEqual([]);
+	});
+});
+
+function queued(planetId: number, length: number) {
+	return {
+		mainPlayer: { fleetsInTransit: [] },
+		mainPlayerOwnedPlanets: {
+			[planetId]: {
+				id: planetId,
+				planetaryFleet: { starships: [] },
+				buildQueue: Array.from({ length }, () => ({ starshipData: { type: StarShipType.Scout } }))
+			}
+		}
+	} as unknown as ClientModelData;
+}
+
+describe('waitForBuildQueueLength', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('resolves on the emission where the queue reaches the length and unsubscribes', async () => {
+		const t = setup();
+		t.cgm.set(queued(4, 0));
+		const p = waitForBuildQueueLength(t.cgm, 4, 1, 1_000);
+		expect(t.subscribers()).toBe(1);
+		t.cgm.set(queued(4, 1));
+		await expect(p).resolves.toBeUndefined();
+		expect(t.subscribers()).toBe(0);
+	});
+
+	it('rejects after the timeout with the last length (-1 for an unowned planet)', async () => {
+		vi.useFakeTimers();
+		const t = setup();
+		t.cgm.set(queued(4, 0));
+		const p = waitForBuildQueueLength(t.cgm, 5, 1, 500);
+		const assertion = expect(p).rejects.toThrow(
+			'build queue on planet 5 did not reach length 1 within 500ms (last -1)'
+		);
+		vi.advanceTimersByTime(500);
+		await assertion;
+		expect(t.subscribers()).toBe(0);
+	});
+});
+
+describe('waitForStarshipTypeCount', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('counts only ships of the given type, including non-mobile ones', async () => {
+		const t = setup();
+		t.cgm.set(
+			model(1, {
+				1: [ship('1_1', StarShipType.Scout), ship('p', StarShipType.SpacePlatform)]
+			})
+		);
+		await expect(
+			waitForStarshipTypeCount(t.cgm, 1, StarShipType.SpacePlatform, 1, 1_000)
+		).resolves.toBeUndefined();
+		const p = waitForStarshipTypeCount(t.cgm, 1, StarShipType.Battleship, 1, 1_000);
+		t.cgm.set(model(2, { 1: [ship('1_2', StarShipType.Battleship)] }));
+		await expect(p).resolves.toBeUndefined();
+		expect(t.subscribers()).toBe(0);
 	});
 });

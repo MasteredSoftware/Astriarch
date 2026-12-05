@@ -94,3 +94,47 @@ export async function setupFleetAttack(
 ): Promise<FleetAttackSetup> {
 	return postTestRoute<FleetAttackSetup>('setup-fleet-attack', { gameName, ...counts });
 }
+
+export interface BuildStatePlanet {
+	planetId: number;
+	buildLastStarship?: boolean;
+	/** StarShipType (numeric) or null. */
+	starshipTypeLastBuilt?: number | null;
+	/** Space Platforms to add (prerequisite for Cruisers and Battleships). */
+	addSpacePlatforms?: number;
+	/** Factory count (prerequisite for Destroyers and Space Platforms). */
+	factories?: number;
+	/**
+	 * Replaces the queue (no refunds). `remainingCycles` (first item only; the route returns a
+	 * 400 for it on a later item) leaves that many cycles of the planet's production to finish
+	 * the item (the route also gives the planet full production: a Builder, no protest, normal
+	 * happiness).
+	 */
+	buildQueue?: { starshipType: number; remainingCycles?: number }[];
+}
+
+export interface BuildStateOptions {
+	/** The human's stored totals (put on the home planet, zeroed on other owned planets). */
+	resources?: { energy?: number; ore?: number; iridium?: number; food?: number };
+	planets?: BuildStatePlanet[];
+}
+
+export interface BuildStateResult {
+	ok: true;
+	playerId: string;
+	homePlanetId: number;
+	ownedPlanetIds: number[];
+	currentCycle: number;
+}
+
+/**
+ * "Build next ship" scenarios: edits the stored game's resources and planet build state
+ * directly. Clients see it after a SYNC_STATE. With no options it just reports the
+ * human's home planet and owned planets.
+ */
+export async function setBuildState(
+	gameName: string,
+	opts: BuildStateOptions = {}
+): Promise<BuildStateResult> {
+	return postTestRoute<BuildStateResult>('set-build-state', { gameName, ...opts });
+}

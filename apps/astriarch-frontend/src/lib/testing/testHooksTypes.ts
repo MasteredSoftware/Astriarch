@@ -42,6 +42,18 @@ export interface TaskNotificationSample {
 	planetId: number;
 }
 
+/** A planet's "build next ship" (buildLastStarship) state in clientGameModel. */
+export interface BuildLastShipState {
+	buildLastStarship: boolean;
+	starshipTypeLastBuilt: number | null;
+	/** StarShipType of each queued ship (null for improvements), front first. */
+	queue: (number | null)[];
+	/** Whether Player.getEligibleBuildLastShipPlanetList lists the planet right now. */
+	eligible: boolean;
+	/** The main player's stored resource totals. */
+	totalResources: { energy: number; ore: number; iridium: number; food: number };
+}
+
 export interface AstriarchTestApi {
 	ownedPlanetIds(): number[];
 	selectedPlanetId(): number | null;
@@ -78,6 +90,38 @@ export interface AstriarchTestApi {
 	 * Event-driven (resolved from a store subscription, no polling); rejects after `timeoutMs`.
 	 */
 	waitForTaskNotification(type: number, planetId: number, timeoutMs: number): Promise<void>;
+	/** The planet's build-next-ship state, or null if the main player does not own it. */
+	buildLastShipState(planetId: number): BuildLastShipState | null;
+	/** Number of ships of StarShipType `type` on the planet in clientGameModel. */
+	starshipTypeCount(planetId: number, type: number): number;
+	/** Sends UPDATE_PLANET_OPTIONS { buildLastStarship } the same way the Planet Overview checkbox does. */
+	setBuildLastStarship(planetId: number, enabled: boolean): void;
+	/** Sends REMOVE_PRODUCTION_ITEM for the queue item at `index`, the same way the Planet Overview remove button does. */
+	removeBuildQueueItem(planetId: number, index: number): void;
+	/**
+	 * Sets the planet's stored resources in clientGameModel only (the server is not told).
+	 * Used to simulate client/server resource drift, or, paired with the set-build-state test
+	 * route, a resource change that arrives without a state sync.
+	 */
+	setLocalPlanetResources(
+		planetId: number,
+		resources: { energy?: number; ore?: number; iridium?: number; food?: number }
+	): void;
+	/**
+	 * Resolves once the planet has `count` ships of StarShipType `type` in clientGameModel.
+	 * Event-driven; rejects after `timeoutMs`.
+	 */
+	waitForStarshipTypeCount(
+		planetId: number,
+		type: number,
+		count: number,
+		timeoutMs: number
+	): Promise<void>;
+	/**
+	 * Resolves once the planet's build queue has `length` items in clientGameModel.
+	 * Event-driven; rejects after `timeoutMs`.
+	 */
+	waitForBuildQueueLength(planetId: number, length: number, timeoutMs: number): Promise<void>;
 }
 
 declare global {

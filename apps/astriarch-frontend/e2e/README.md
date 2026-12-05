@@ -44,6 +44,8 @@ All are registered only when the backend runs with `NODE_ENV=test` (see `helpers
 - `POST /api/test/galaxy-seed { seed | null }` pins (or clears) galaxy generation. The seed is process-wide, so clear it in `afterAll`.
 - `POST /api/test/grant-planet { gameName, minHexDistance? }` gives the human player of an in-progress `__e2e__` game the unowned planet nearest its home planet, plus one Scout there. With `minHexDistance` (an integer from 1 to 50; anything else gets a 400), it picks the nearest unowned planet at least that many hexes away. It edits the stored game state directly, so the client must resync (`window.__astriarchTest.requestStateSync()`) to see it. Returns `{ homePlanetId, grantedPlanetId, hexDistance, playerId }`. If no planet qualifies, it responds 500 with `{ error, detail }`, where `detail` is the helper's message (for example "no unowned planet at least 9 hexes from home (farthest is 7)"); `grantPlanet()` includes it in the thrown error.
 
+- `POST /api/test/set-build-state { gameName, resources?, planets? }` sets up "Build Next Ship" scenarios (`setBuildState()`). `resources` (`{ energy?, ore?, iridium?, food? }`) sets the human's stored totals: the amounts go on the home planet and those resources are zeroed on other owned planets. Each `planets` entry (`{ planetId, buildLastStarship?, starshipTypeLastBuilt?, addSpacePlatforms?, factories?, buildQueue? }`) edits a planet the human owns. `buildQueue` (`[{ starshipType, remainingCycles? }]`) replaces the queue without refunds. `remainingCycles` (first item only; a 400 on any later item) leaves that many cycles of the planet's production to finish the item, and gives the planet full production (one Builder, no protest, normal happiness), because a starting home planet has no Builders. It edits the stored game directly, so the client must resync. It returns `{ homePlanetId, ownedPlanetIds, playerId, currentCycle }`. A malformed body gets a 400.
+
 The Playwright config sets `CORS_ORIGIN_LIST` on the e2e backend to the e2e frontend origin, so lobby HTTP fetches do not log CORS console errors.
 
 Outside CI, `reuseExistingServer` is true, so Playwright reuses any backend already listening on `TEST_BACKEND_PORT`. If that backend was started with `NODE_ENV=test` but without `CORS_ORIGIN_LIST` including the e2e frontend origin (`http://localhost:4173`), lobby fetches log CORS console errors and scenario F fails. Stop that backend first, or start it with `CORS_ORIGIN_LIST=http://localhost:4173`.
@@ -114,6 +116,24 @@ The test fails immediately with `ISSUE #83: each_key_duplicate after capturing p
 It attaches `scenario-g-timeline.json`, which holds the setup result, websocket frames and client events, console output, task snapshots before and after, and Fleet Command samples recorded from Send onwards. If `each_key_duplicate` fired, it also adds an `issue-80-observation` annotation. That annotation says what the Fleet Command view did after the error.
 
 The test page hook also exposes `taskNotifications()`, which lists (type, planetId) pairs in panel order, and `allStarshipIds()`, which covers every owned planet's ships plus fleets in transit. Task items carry `data-testid="task-item"`, `data-task-type` and `data-planet-id`.
+
+## Scenario I: Build Next Ship Auto-Queue
+
+`scenarios/scenario-i-build-next-ship.spec.ts` covers the client-side auto-queue that re-queues a planet's last ship (`planet.buildLastStarship`, `BuildNextShipAutoQueue` driven by `WebSocketService`). Each test starts its own game (seed 20261125, one Easy AI) and sets it up with `set-build-state`:
+
+- `I1` and `I2` are guards: one planet, then two planets in the same cycle, finish a Scout with plenty of resources, and each is queued again.
+- `I3`: a Battleship finishes while unaffordable, then resources recover without a sync or another build. It must be queued once affordable.
+- `I4`: the client thinks it can afford the Battleship (`setLocalPlanetResources`) but the server rejects the auto-queue. Once resources really recover, it must still be queued.
+- `I5`: another planet's last ship is missing a prerequisite (a Destroyer with no Factory), so `getEligibleBuildLastShipPlanetList` does not list it. It must not block the home planet, which must still be re-queued on two consecutive builds. The local-validation branch (eligibility and `CommandProcessor` disagree) is unit-tested in `src/lib/services/buildNextShipAutoQueue.spec.ts`.
+- `I6`: an empty queue arrives in a state sync (resume or resync), with no client-side build. It must be filled.
+- `I7`: turning Build Next Ship on with an empty queue must queue the last ship.
+- `I8`: the player removes the auto-queued ship. The queue must stay empty across a cycle boundary and a state sync, with no new auto-queue command.
+
+Each cycle, and after each full state sync, the auto-queue only retries "armed" planets: ones that finished a build, arrived in a sync with a newly empty queue, or had the option turned on. Emptying a Build Next Ship planet's queue therefore still pauses it, and a rejected or locally failing planet is retried next cycle without blocking the others.
+
+Production accrues on every clock advance, and the server advances while it handles `SYNC_STATE`. So a near-complete item (`remainingCycles: 0.5`) is set up right after a host `ADVANCE_GAME_TIME` response, and the client builds it itself about half a cycle later. Failures read `BUILD NEXT SHIP did not queue on planet P within 20000ms after <trigger>`, followed by the planet state and whether `Player.getEligibleBuildLastShipPlanetList` lists the planet. Each test attaches `build-next-ship-<test>.json` with the tracked websocket frames.
+
+The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `removeBuildQueueItem(planetId, index)` (the same command the Planet Overview remove button sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
 
 ## data-testid Contract
 

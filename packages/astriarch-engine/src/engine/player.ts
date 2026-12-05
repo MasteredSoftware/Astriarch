@@ -25,7 +25,7 @@ import {
 import { AdvanceGameClockForPlayerData, GameModel } from './gameModel';
 import { Grid } from './grid';
 import { Planet } from './planet';
-import { PlanetProductionItem } from './planetProductionItem';
+import { PlanetProductionItem, CanBuildResult } from './planetProductionItem';
 import { PlanetResources } from './planetResources';
 import { Research } from './research';
 import { TaskNotifications } from './taskNotifications';
@@ -278,7 +278,8 @@ export class Player {
    * to determine which planets need ships auto-queued, then send explicit commands to the server.
    *
    * @returns Array of {planetId, productionItem} for planets with buildLastStarship enabled,
-   *          empty build queues, and sufficient resources
+   *          empty build queues, and a last-built ship that passes PlanetProductionItem.canBuild
+   *          (resources and prerequisites) with energy left over for food shipping
    */
   public static getEligibleBuildLastShipPlanetList(
     clientModel: ClientModelData,
@@ -299,8 +300,11 @@ export class Player {
           customShipData,
         );
 
-        // Use basic resource check but add special logic for food shipping
-        let canBuild = PlanetProductionItem.hasSufficientResources(mainPlayer, mainPlayerOwnedPlanets, productionItem);
+        // Full validation (resources, prerequisites, platform limit), the same check
+        // CommandProcessor applies, so an auto-queue is never offered only to be rejected.
+        let canBuild =
+          PlanetProductionItem.canBuild(p, mainPlayer, mainPlayerOwnedPlanets, productionItem).result ===
+          CanBuildResult.CanBuild;
 
         // Additional check: ensure we have surplus energy after food shipping needs
         if (canBuild && totalResources.energy - productionItem.energyCost <= mainPlayer.lastTurnFoodNeededToBeShipped) {
