@@ -799,6 +799,8 @@ class WebSocketService {
 				if (isStartGameResponse(message)) {
 					if (message.payload.success) {
 						this.gameStore.setCurrentView('game');
+						// A new game: launches pending from an earlier one will never be confirmed
+						clearPendingLaunches();
 
 						// Update the main game stores for multiplayer
 						if (message.payload.gameState) {
@@ -849,6 +851,8 @@ class WebSocketService {
 					};
 					if (payload.clientGameModel) {
 						this.gameStore.setCurrentView('game');
+						// The resumed model replaces any launches pending from before
+						clearPendingLaunches();
 
 						// Store session ID if provided
 						if (payload.sessionId && typeof payload.sessionId === 'string') {
@@ -1667,6 +1671,7 @@ class WebSocketService {
 
 	exitResignGame() {
 		this.stopGameSyncInterval();
+		clearPendingLaunches();
 		this.send(new Message(MESSAGE_TYPE.EXIT_RESIGN, {}));
 	}
 
@@ -2369,6 +2374,7 @@ class WebSocketService {
 		this.stopGameSyncInterval();
 		this.autoQueue.reset();
 		this.timeAdvance.reset();
+		clearPendingLaunches();
 		if (this.ws) {
 			this.ws.close();
 			this.ws = null;

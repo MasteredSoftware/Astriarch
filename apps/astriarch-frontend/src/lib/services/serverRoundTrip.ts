@@ -2,7 +2,10 @@ import { MS_PER_TICK } from 'astriarch-engine';
 
 /** Before anything was measured: a typical round trip plus server processing. */
 export const DEFAULT_ROUND_TRIP_MS = 300;
-/** Samples above this (a stall, a lost message) are clamped so one can't skew the estimate. */
+/**
+ * Samples above this (a stall, a lost message) are clamped so one can't skew the
+ * estimate. Launch lags above it are dropped (see confirmLaunch()).
+ */
 export const MAX_ROUND_TRIP_SAMPLE_MS = 3000;
 /** Weight of each new sample in the running average. */
 export const ROUND_TRIP_SMOOTHING = 0.25;
@@ -91,7 +94,10 @@ export function isLaunchPending(fleetId: number): boolean {
 
 /**
  * The server confirmed the launch (FLEET_LAUNCHED) at `launchCycle`: records the
- * measured lag (when both cycles are known) and ends the pending launch.
+ * measured lag (when both cycles are known) and ends the pending launch. A
+ * negative lag (the client was ahead, and the server launched no earlier than
+ * it) is recorded as 0: no lead needed. A non-finite lag, or one above
+ * MAX_ROUND_TRIP_SAMPLE_MS (a stall, a stale launch), is dropped.
  */
 export function confirmLaunch(
 	fleetId: number,
@@ -101,7 +107,9 @@ export function confirmLaunch(
 	const clientCycle = pendingLaunches.get(fleetId);
 	pendingLaunches.delete(fleetId);
 	if (clientCycle === undefined || launchCycle === undefined) return;
-	launchLag.record(Math.max(0, (launchCycle - clientCycle) * msPerCycle));
+	const lagMs = (launchCycle - clientCycle) * msPerCycle;
+	if (!Number.isFinite(lagMs) || lagMs > MAX_ROUND_TRIP_SAMPLE_MS) return;
+	launchLag.record(Math.max(0, lagMs));
 }
 
 /** Ends a pending launch without a measurement (rejected command). */
@@ -109,7 +117,7 @@ export function cancelLaunch(fleetId: number): void {
 	pendingLaunches.delete(fleetId);
 }
 
-/** Ends every pending launch (a full state sync replaced the model). */
+/** Ends every pending launch (a full state sync replaced the model, or a game started or ended). */
 export function clearPendingLaunches(): void {
 	pendingLaunches.clear();
 }
