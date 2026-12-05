@@ -22,6 +22,7 @@ import {
 } from '#lib/utils/notificationUtils.ts';
 import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { createFixedTickLoop } from '#lib/stores/fixedTickLoop.ts';
+import { ArrivalRetrySchedule } from '#lib/stores/arrivalRetry.ts';
 
 // Game state stores
 export const clientGameModel = instrumentStore(
@@ -228,6 +229,7 @@ export const gameActions = {
 		if (!pendingArrivalFleets.has(fleetId)) return false;
 		console.log(`Clearing pending arrival fleet ${fleetId} - server confirmed resolution`);
 		pendingArrivalFleets.delete(fleetId);
+		if (pendingArrivalFleets.size === 0) arrivalRetry.reset();
 		return true;
 	},
 
@@ -237,6 +239,7 @@ export const gameActions = {
 			console.log(`Clearing all ${pendingArrivalFleets.size} pending arrival fleets`);
 			pendingArrivalFleets.clear();
 		}
+		arrivalRetry.reset();
 	},
 
 	// Planet selection actions
@@ -318,12 +321,10 @@ const pendingArrivalFleets = new Map<number, number>();
 // How long to wait for server confirmation before requesting a full state sync (ms)
 const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
 
-// While an arrival is unresolved, ask the server again this often (ms). The server resolves an
-// arrival only once its own fleet has arrived; if it hadn't yet (e.g. the client's clock is more
-// than the allowed drift ahead), this asks again instead of waiting for the host's next 10s
-// advance or the 15s state sync.
-const PENDING_ARRIVAL_RETRY_MS = 1000;
-let lastArrivalRequestMs = 0;
+// While an arrival is unresolved, ask the server again with backoff (see arrivalRetry.ts). The
+// server resolves an arrival only once its own fleet has arrived; if it hadn't yet, this asks
+// again instead of waiting for the host's next 10s advance or the 15s state sync.
+const arrivalRetry = new ArrivalRetrySchedule();
 
 /** One game clock tick. Returns false to stop the loop. */
 function gameTick(): boolean {
@@ -388,7 +389,7 @@ function gameTick(): boolean {
 			}
 			if (hasNewArrivals) {
 				console.log('Fleets arriving on unowned planets, requesting state synchronization');
-				lastArrivalRequestMs = now;
+				arrivalRetry.start(now);
 				webSocketService.requestGameTimeAdvancement();
 			}
 		}
@@ -407,14 +408,11 @@ function gameTick(): boolean {
 					hasTimedOut = true;
 				}
 			}
+			if (pendingArrivalFleets.size === 0) arrivalRetry.reset();
 			if (hasTimedOut) {
 				webSocketService.requestStateSync();
-			} else if (
-				pendingArrivalFleets.size > 0 &&
-				now - lastArrivalRequestMs >= PENDING_ARRIVAL_RETRY_MS
-			) {
+			} else if (pendingArrivalFleets.size > 0 && arrivalRetry.shouldRetry(now)) {
 				console.log('Fleet arrival not resolved yet - requesting game time advancement again');
-				lastArrivalRequestMs = now;
 				webSocketService.requestGameTimeAdvancement();
 			}
 		}
