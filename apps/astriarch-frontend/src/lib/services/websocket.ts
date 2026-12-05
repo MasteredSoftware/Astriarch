@@ -44,6 +44,7 @@ import {
 	cancelLaunch,
 	clearPendingLaunches
 } from '#lib/services/serverRoundTrip.ts';
+import { TimeAdvanceRequests } from '#lib/services/timeAdvanceRequests.ts';
 import type {
 	AdjustResearchPercentCommand,
 	CancelResearchItemCommand,
@@ -95,11 +96,25 @@ class WebSocketService {
 	private gameSyncInterval: number | null = null;
 	private readonly gameSyncIntervalMs = 10000; // 10 seconds for game state synchronization
 	/**
-	 * A time advance was requested (e.g. a fleet arrived on an unowned planet) while another
-	 * was in flight. The in-flight one may have been sent before the arrival, so its answer
-	 * might not resolve it: this one is sent as soon as that answer comes back.
+	 * ADVANCE_GAME_TIME requests, one in flight at a time. One requested while another is in
+	 * flight (e.g. a fleet arrived on an unowned planet after it was sent, so its answer might
+	 * not resolve it) is sent when the server answers the in-flight one (see
+	 * timeAdvanceRequests.ts).
 	 */
-	private timeAdvanceDeferred = false;
+	private readonly timeAdvance = new TimeAdvanceRequests({
+		send: () => {
+			const gameId = this.requireGameId();
+			console.log('Requesting game time advancement for game:', gameId);
+			// Include client cycle so server can advance to at least our time
+			const cgm = get(clientGameModel);
+			const payload: { gameId: string; clientCycle?: number } = { gameId };
+			if (cgm) {
+				payload.clientCycle = cgm.currentCycle;
+			}
+			this.send(new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, payload));
+		},
+		now: () => Date.now()
+	});
 	/** Build Next Ship auto-queue state machine (see buildNextShipAutoQueue.ts). */
 	private readonly autoQueue = new BuildNextShipAutoQueue({
 		getModel: () => get(clientGameModel),
@@ -211,6 +226,8 @@ class WebSocketService {
 						this.gameStore.setConnected(false);
 						this.stopPingInterval();
 						this.stopGameSyncInterval();
+						// A time advance sent on this socket will never be answered
+						this.timeAdvance.reset();
 						// An auto-queue already sent on this socket may never be answered; one still
 						// in the outgoing queue is sent after reconnecting.
 						this.autoQueue.onSocketClosed((commandId) => this.isCommandUnsent(commandId));
@@ -757,10 +774,9 @@ class WebSocketService {
 
 						clientGameModel.set(updatedClientGameModel);
 
-						// Clear the flag to allow future time advancement requests. The synced state is
-						// authoritative, so a deferred request is moot (an arrival is detected again).
-						gameActions.clearServerTimeAdvancementFlag();
-						this.timeAdvanceDeferred = false;
+						// The synced state is authoritative, so a deferred time advance is moot (an
+						// arrival is detected again). One in flight is still answered.
+						this.timeAdvance.dropDeferred();
 
 						clearPendingLaunches();
 
@@ -1379,9 +1395,6 @@ class WebSocketService {
 				console.log('▶️ Resuming game loop after event processing');
 				gameActions.resumeGame();
 
-				// Clear the flag to allow future time advancement requests
-				this.onTimeAdvanceAnswered();
-
 				break;
 			}
 
@@ -1475,8 +1488,12 @@ class WebSocketService {
 			case MESSAGE_TYPE.ADVANCE_GAME_TIME:
 				// Handle server time advancement response (events already received via CLIENT_EVENT)
 				console.log('Game time advanced successfully');
-				// Clear the flag to allow future time advancement requests
-				this.onTimeAdvanceAnswered();
+				// Its CLIENT_EVENT came first: send a time advance deferred while it was in flight
+				try {
+					this.timeAdvance.onAnswered();
+				} catch (error) {
+					console.error('Failed to send deferred game time advancement:', error);
+				}
 				break;
 
 			case MESSAGE_TYPE.SYNC_STATE:
@@ -2072,44 +2089,17 @@ class WebSocketService {
 
 	requestGameTimeAdvancement() {
 		try {
-			// Debounce: Only send request if we're not already waiting for a response
-			if (gameActions.isAwaitingServerTimeAdvancement()) {
+			// Only one request in flight: one made while waiting is sent after the answer
+			if (!this.timeAdvance.request()) {
 				console.log('Already waiting for server time advancement response - sending after it');
-				this.timeAdvanceDeferred = true;
-				return;
 			}
-
-			const gameId = this.requireGameId();
-			console.log('Requesting game time advancement for game:', gameId);
-
-			// Set flag to prevent duplicate requests
-			gameActions.setServerTimeAdvancementFlag(true);
-
-			// Include client cycle so server can advance to at least our time
-			const cgm = get(clientGameModel);
-			const payload: { gameId: string; clientCycle?: number } = { gameId };
-			if (cgm) {
-				payload.clientCycle = cgm.currentCycle;
-			}
-			this.send(new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, payload));
 		} catch (error) {
 			console.error('Failed to request game time advancement:', error);
-			// Clear flag on error so we can retry
-			gameActions.clearServerTimeAdvancementFlag();
 			this.gameStore.addNotification({
 				type: 'error',
 				message: 'Cannot advance game time - no active game session',
 				timestamp: Date.now()
 			});
-		}
-	}
-
-	/** Clears the time-advance flag and sends a request deferred while it was set. */
-	private onTimeAdvanceAnswered() {
-		gameActions.clearServerTimeAdvancementFlag();
-		if (this.timeAdvanceDeferred) {
-			this.timeAdvanceDeferred = false;
-			this.requestGameTimeAdvancement();
 		}
 	}
 
@@ -2375,6 +2365,7 @@ class WebSocketService {
 		this.stopPingInterval();
 		this.stopGameSyncInterval();
 		this.autoQueue.reset();
+		this.timeAdvance.reset();
 		if (this.ws) {
 			this.ws.close();
 			this.ws = null;

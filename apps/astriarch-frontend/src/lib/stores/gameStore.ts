@@ -223,21 +223,6 @@ export const gameActions = {
 		notifications.set([]);
 	},
 
-	// Check if we're waiting for server time advancement response
-	isAwaitingServerTimeAdvancement(): boolean {
-		return awaitingServerTimeAdvancement;
-	},
-
-	// Set the server time advancement waiting flag
-	setServerTimeAdvancementFlag(value: boolean) {
-		awaitingServerTimeAdvancement = value;
-	},
-
-	// Clear the server time advancement waiting flag (called when server responds)
-	clearServerTimeAdvancementFlag() {
-		awaitingServerTimeAdvancement = false;
-	},
-
 	// Clear a specific fleet from the pending arrival tracking (called when server confirms conflict resolution)
 	clearPendingArrivalFleet(fleetId: number) {
 		const detectedAt = pendingArrivalFleets.get(fleetId);
@@ -327,7 +312,6 @@ function get<T>(store: { subscribe: (fn: (value: T) => void) => () => void }): T
 // Game clock: advances the client model at a fixed tick (MS_PER_TICK), not every
 // frame. Each tick publishes one clientGameModel update; the canvas and UI react
 // to that. Smooth fleet motion between ticks is the canvas's job (see GalaxyCanvas).
-let awaitingServerTimeAdvancement = false;
 
 // Track fleets that have arrived at unowned planets and are awaiting server conflict resolution.
 // Maps fleet ID → timestamp when arrival was first detected.
