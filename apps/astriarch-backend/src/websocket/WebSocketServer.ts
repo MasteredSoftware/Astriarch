@@ -4,6 +4,7 @@ import { parse as parseCookie } from "cookie";
 import * as signature from "cookie-signature";
 import { getBackendConfig } from "../config/environment";
 import { logger } from "../utils/logger";
+import { clockSyncEcho } from "../utils/clockSync";
 import { Session, Game, IGame } from "../models";
 import { ServerGameModel } from "../models/Game";
 import { ChatMessageModel, IChatMessage } from "../models/ChatMessage";
@@ -160,6 +161,8 @@ export class WebSocketServer {
   }
 
   private async handleMessage(clientId: string, data: string): Promise<void> {
+    // Before any processing (touchSession, DB loads): clock sync measures the round trip without it
+    const receivedAt = Date.now();
     const client = this.clients.get(clientId);
     if (!client) {
       logger.warn(`Received message from unknown client: ${clientId}`);
@@ -175,7 +178,7 @@ export class WebSocketServer {
         type: parsedMessage.type,
         payload: parsedMessage.payload || {},
         sessionId: client.sessionId,
-        timestamp: new Date(),
+        timestamp: new Date(receivedAt),
       };
 
       logger.info(`${getMessageTypeName(message.type)} Message received from ${client.sessionId}:`, data.toString());
@@ -183,14 +186,18 @@ export class WebSocketServer {
       // Update last ping
       client.lastPing = new Date();
 
-      await this.processMessage(client, message);
+      await this.processMessage(client, message, receivedAt);
     } catch (error) {
       logger.error(`Error parsing message from ${client.sessionId}:`, data, error);
       this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Invalid message format" }));
     }
   }
 
-  private async processMessage(client: IConnectedClient, message: IMessage<unknown>): Promise<void> {
+  private async processMessage(
+    client: IConnectedClient,
+    message: IMessage<unknown>,
+    receivedAt: number,
+  ): Promise<void> {
     const clientId = this.getClientIdBySessionId(client.sessionId);
     if (!clientId) return;
 
@@ -227,7 +234,7 @@ export class WebSocketServer {
 
       case MESSAGE_TYPE.PING:
         // Send back PONG with updated client game model if player is in an active game
-        await this.handlePing(clientId);
+        await this.handlePing(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.LIST_GAMES:
@@ -271,7 +278,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.ADVANCE_GAME_TIME:
-        await this.handleAdvanceGameTime(clientId, message);
+        await this.handleAdvanceGameTime(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.SYNC_STATE:
@@ -279,7 +286,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.GAME_COMMAND:
-        await this.handleGameCommand(clientId, message);
+        await this.handleGameCommand(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.PLANET_SHIPS_CHECKSUM_CHECK:
@@ -976,7 +983,7 @@ export class WebSocketServer {
     }
   }
 
-  private async handleAdvanceGameTime(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleAdvanceGameTime(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
@@ -988,6 +995,7 @@ export class WebSocketServer {
 
       const response = new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, {
         success: true,
+        ...clockSyncEcho(message.payload, receivedAt),
       });
 
       this.sendToClient(clientId, response);
@@ -1020,7 +1028,7 @@ export class WebSocketServer {
   /**
    * Handle new GAME_COMMAND message type (event-driven architecture)
    */
-  private async handleGameCommand(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleGameCommand(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
@@ -1058,6 +1066,7 @@ export class WebSocketServer {
         new Message(MESSAGE_TYPE.COMMAND_ACK, {
           commandId: command.commandId,
           timestamp: Date.now(),
+          ...clockSyncEcho(message.payload, receivedAt),
         }),
       );
 
@@ -1384,13 +1393,14 @@ export class WebSocketServer {
     logger.warn("handleLogout not yet implemented");
   }
 
-  private async handlePing(clientId: string): Promise<void> {
+  private async handlePing(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
-    // Send a lightweight PONG response with just timestamp
+    // Send a lightweight PONG response with the timestamp and the clock-sync fields
     const pongPayload = {
       timestamp: new Date().toISOString(),
+      ...clockSyncEcho(message.payload, receivedAt),
     };
 
     this.sendToClient(clientId, new Message(MESSAGE_TYPE.PONG, pongPayload));
