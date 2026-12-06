@@ -13,6 +13,12 @@ export const MAX_CLOCK_SAMPLE_RTT_MS = 5_000;
 export const CLOCK_SLEW_RATE = 0.05;
 /** A correction larger than this (ms) is applied at once. */
 export const CLOCK_STEP_THRESHOLD_MS = 1_000;
+/**
+ * Slack (ms) on top of the round-trip error bounds before a new sample counts as a
+ * clock step: covers ms timer rounding and oscillator drift over the sample window
+ * (about 100ppm over CLOCK_SAMPLE_MAX_AGE_MS is 12ms per side).
+ */
+export const CLOCK_STEP_MARGIN_MS = 50;
 
 /** One request/answer round trip, all times in ms since the epoch. */
 export interface ClockSample {
@@ -38,6 +44,12 @@ interface MeasuredSample {
  * assuming symmetric trips; the sample with the lowest round trip (the least room
  * for asymmetry) among the last CLOCK_SAMPLE_WINDOW, no older than
  * CLOCK_SAMPLE_MAX_AGE_MS, is used.
+ *
+ * A sample's true offset lies within ±rtt/2 of its measured one. When a new
+ * sample's bounds don't overlap the current estimate's (plus CLOCK_STEP_MARGIN_MS),
+ * one side's clock stepped, so the older samples are dropped. Samples received
+ * after the new one (by the local clock, which stepped back) are dropped too, and
+ * estimate() skips samples received after `now`.
  */
 export class ClockOffsetEstimator {
 	private samples: MeasuredSample[] = [];
@@ -53,7 +65,18 @@ export class ClockOffsetEstimator {
 		if (![t0, tr, ts, t1].every(Number.isFinite) || ts < tr) return false;
 		const rttMs = t1 - t0 - (ts - tr);
 		if (rttMs < 0 || rttMs > MAX_CLOCK_SAMPLE_RTT_MS) return false;
-		this.samples.push({ receivedAt: t1, rttMs, offsetMs: (tr - t0 + (ts - t1)) / 2 });
+		const offsetMs = (tr - t0 + (ts - t1)) / 2;
+		// Received "in the future": the local clock has stepped back since
+		this.samples = this.samples.filter((s) => s.receivedAt <= t1);
+		const current = this.estimate(t1);
+		if (
+			current &&
+			Math.abs(offsetMs - current.offsetMs) > (rttMs + current.rttMs) / 2 + CLOCK_STEP_MARGIN_MS
+		) {
+			// The error bounds don't overlap: a clock stepped, so the older samples are wrong
+			this.samples = [];
+		}
+		this.samples.push({ receivedAt: t1, rttMs, offsetMs });
 		if (this.samples.length > CLOCK_SAMPLE_WINDOW) this.samples.shift();
 		return true;
 	}
@@ -62,7 +85,7 @@ export class ClockOffsetEstimator {
 	estimate(now: number): { offsetMs: number; rttMs: number } | null {
 		let best: MeasuredSample | null = null;
 		for (const s of this.samples) {
-			if (now - s.receivedAt > CLOCK_SAMPLE_MAX_AGE_MS) continue;
+			if (s.receivedAt > now || now - s.receivedAt > CLOCK_SAMPLE_MAX_AGE_MS) continue;
 			if (!best || s.rttMs < best.rttMs) best = s;
 		}
 		return best ? { offsetMs: best.offsetMs, rttMs: best.rttMs } : null;

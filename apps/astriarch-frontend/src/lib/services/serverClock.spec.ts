@@ -4,6 +4,7 @@ import {
 	CLOCK_SAMPLE_MAX_AGE_MS,
 	CLOCK_SAMPLE_WINDOW,
 	CLOCK_SLEW_RATE,
+	CLOCK_STEP_MARGIN_MS,
 	CLOCK_STEP_THRESHOLD_MS,
 	MAX_CLOCK_SAMPLE_RTT_MS,
 	ClockOffsetEstimator,
@@ -62,20 +63,58 @@ describe('ClockOffsetEstimator', () => {
 		const estimator = new ClockOffsetEstimator();
 		estimator.add(sample(0, 5000, { toServer: 5, fromServer: 5 }));
 		for (let i = 1; i < CLOCK_SAMPLE_WINDOW; i++) {
-			estimator.add(sample(i * 1000, 5200));
+			estimator.add(sample(i * 1000, 5100));
 		}
 		expect(estimator.estimate(CLOCK_SAMPLE_WINDOW * 1000)!.offsetMs).toBeCloseTo(5000);
-		estimator.add(sample(CLOCK_SAMPLE_WINDOW * 1000, 5200));
-		expect(estimator.estimate(CLOCK_SAMPLE_WINDOW * 1000 + 500)!.offsetMs).toBeCloseTo(5200);
+		estimator.add(sample(CLOCK_SAMPLE_WINDOW * 1000, 5100));
+		expect(estimator.estimate(CLOCK_SAMPLE_WINDOW * 1000 + 500)!.offsetMs).toBeCloseTo(5100);
 	});
 
 	it(`drops samples older than ${CLOCK_SAMPLE_MAX_AGE_MS}ms`, () => {
 		const estimator = new ClockOffsetEstimator();
 		estimator.add(sample(0, 5000, { toServer: 5, fromServer: 5 }));
-		estimator.add(sample(60_000, 5200));
+		estimator.add(sample(60_000, 5100));
 		expect(estimator.estimate(100_000)!.offsetMs).toBeCloseTo(5000);
-		expect(estimator.estimate(CLOCK_SAMPLE_MAX_AGE_MS + 1000)!.offsetMs).toBeCloseTo(5200);
+		expect(estimator.estimate(CLOCK_SAMPLE_MAX_AGE_MS + 1000)!.offsetMs).toBeCloseTo(5100);
 		expect(estimator.estimate(60_000 + CLOCK_SAMPLE_MAX_AGE_MS + 1000)).toBeNull();
+	});
+
+	it("clears the window when a sample's error bounds don't overlap the estimate", () => {
+		for (const stepped of [15_000, -5_000]) {
+			const estimator = new ClockOffsetEstimator();
+			// Fast round trip (10ms) at offset 5000
+			estimator.add(sample(1000, 5000, { toServer: 5, fromServer: 5 }));
+			// A slower one (100ms) measures 10s off: the bounds (±5ms, ±50ms) don't overlap
+			estimator.add(sample(3000, stepped));
+			expect(estimator.estimate(3300)!.offsetMs).toBeCloseTo(stepped);
+		}
+	});
+
+	it('keeps the window when the bounds overlap', () => {
+		expect(CLOCK_STEP_MARGIN_MS).toBe(50);
+		// Allowed difference: (10 + 100) / 2 + CLOCK_STEP_MARGIN_MS = 105ms
+		const allowed = (10 + 100) / 2 + CLOCK_STEP_MARGIN_MS;
+		const overlapping = new ClockOffsetEstimator();
+		overlapping.add(sample(1000, 5000, { toServer: 5, fromServer: 5 }));
+		overlapping.add(sample(3000, 5000 + allowed - 1));
+		expect(overlapping.estimate(3300)!.offsetMs).toBeCloseTo(5000);
+		const apart = new ClockOffsetEstimator();
+		apart.add(sample(1000, 5000, { toServer: 5, fromServer: 5 }));
+		apart.add(sample(3000, 5000 - allowed - 1));
+		expect(apart.estimate(3300)!.offsetMs).toBeCloseTo(5000 - allowed - 1);
+	});
+
+	it('skips and drops samples received after now (the local clock stepped back)', () => {
+		const estimator = new ClockOffsetEstimator();
+		// Fast round trip received at local 10_110
+		estimator.add(sample(10_000, 5000, { toServer: 5, fromServer: 5 }));
+		// The local clock stepped back 5s: that sample is "in the future"
+		expect(estimator.estimate(5000)).toBeNull();
+		// A slower sample after the step, received at local 5200
+		estimator.add(sample(5000, 10_000));
+		expect(estimator.estimate(5200)!.offsetMs).toBeCloseTo(10_000);
+		// Once local time passes 10_110 again, the old sample doesn't come back
+		expect(estimator.estimate(10_500)!.offsetMs).toBeCloseTo(10_000);
 	});
 
 	it('rejects invalid samples', () => {
@@ -136,7 +175,7 @@ describe('ServerClock', () => {
 		t.clock.addSample(sample(1000, 5000));
 		t.advance(1000);
 		// A faster round trip measures the server 200ms further ahead
-		t.clock.addSample(sample(t.local - 20, 5200, { toServer: 5, fromServer: 5 }));
+		t.clock.addSample(sample(t.local - 110, 5200, { toServer: 5, fromServer: 5 }));
 		const start = t.clock.now();
 		t.advance(1000);
 		expect(t.clock.now() - start).toBeCloseTo(1050);
@@ -151,7 +190,7 @@ describe('ServerClock', () => {
 		const t = clockAt(1200);
 		t.clock.addSample(sample(1000, 5000));
 		t.advance(1000);
-		t.clock.addSample(sample(t.local - 20, 4800, { toServer: 5, fromServer: 5 }));
+		t.clock.addSample(sample(t.local - 110, 4800, { toServer: 5, fromServer: 5 }));
 		const start = t.clock.now();
 		t.advance(1000);
 		expect(t.clock.now() - start).toBeCloseTo(1000 * (1 - CLOCK_SLEW_RATE));
@@ -162,7 +201,7 @@ describe('ServerClock', () => {
 		t.clock.addSample(sample(1000, 5000));
 		t.advance(1000);
 		t.clock.addSample(
-			sample(t.local - 20, 5000 + CLOCK_STEP_THRESHOLD_MS + 500, { toServer: 5, fromServer: 5 })
+			sample(t.local - 110, 5000 + CLOCK_STEP_THRESHOLD_MS + 500, { toServer: 5, fromServer: 5 })
 		);
 		expect(t.clock.offsetMs).toBeCloseTo(5000 + CLOCK_STEP_THRESHOLD_MS + 500);
 	});
@@ -172,13 +211,67 @@ describe('ServerClock', () => {
 		t.clock.addSample(sample(1000, 5000));
 		t.advance(1000);
 		const before = t.clock.now();
-		t.clock.addSample(sample(t.local - 20, 3000, { toServer: 5, fromServer: 5 }));
+		t.clock.addSample(sample(t.local - 110, 3000, { toServer: 5, fromServer: 5 }));
 		expect(t.clock.now()).toBe(before);
 		t.advance(1000);
 		expect(t.clock.now()).toBe(before);
 		t.advance(1500);
 		expect(t.clock.now()).toBeCloseTo(t.local + 3000);
 		expect(t.clock.now()).toBeGreaterThan(before);
+	});
+
+	it('tracks server time again after one sample when the local clock steps back 10s', () => {
+		// Server time is the true local time + 5000; the local clock then reads 10s less
+		const t = clockAt(100_110);
+		t.clock.addSample(sample(100_000, 5000, { toServer: 5, fromServer: 5 }));
+		t.advance(1000);
+		const before = t.clock.now();
+		expect(before).toBeCloseTo(106_110);
+		t.advance(-10_000);
+		expect(t.clock.now()).toBe(before);
+		t.advance(500);
+		const server = () => t.local + 15_000;
+		t.clock.addSample(sample(t.local - 200, 15_000));
+		let last = t.clock.now();
+		expect(last).toBeGreaterThanOrEqual(before);
+		expect(Math.abs(last - server())).toBeLessThanOrEqual(50);
+		for (let i = 0; i < 5; i++) {
+			t.advance(1000);
+			const now = t.clock.now();
+			expect(now - last).toBeCloseTo(1000);
+			expect(Math.abs(now - server())).toBeLessThanOrEqual(50);
+			last = now;
+		}
+	});
+
+	it('after the local clock steps forward 10s, it never runs backwards and is on server time once server time catches up', () => {
+		// Server time is the true local time + 5000; the local clock then reads 10s more
+		const t = clockAt(100_110);
+		t.clock.addSample(sample(100_000, 5000, { toServer: 5, fromServer: 5 }));
+		t.advance(1000);
+		t.advance(10_000);
+		t.advance(500);
+		const server = () => t.local - 5000;
+		const before = t.clock.now();
+		// It has run ahead by the step: nothing could show it yet
+		expect(before - server()).toBeCloseTo(10_000);
+		t.clock.addSample(sample(t.local - 200, -5000));
+		expect(t.clock.now()).toBe(before);
+		let last = before;
+		for (let elapsed = 0; elapsed < 10_000; elapsed += 1000) {
+			t.advance(1000);
+			const now = t.clock.now();
+			expect(now).toBeGreaterThanOrEqual(last);
+			last = now;
+		}
+		expect(Math.abs(t.clock.now() - server())).toBeLessThanOrEqual(50);
+		for (let i = 0; i < 3; i++) {
+			t.advance(1000);
+			const now = t.clock.now();
+			expect(now - last).toBeCloseTo(1000);
+			expect(Math.abs(now - server())).toBeLessThanOrEqual(50);
+			last = now;
+		}
 	});
 
 	it('reads Date.now() at call time by default', () => {
