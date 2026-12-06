@@ -184,15 +184,17 @@ export class GameController {
 
   /**
    * Advances the client model to `now` (default: Date.now()). The client passes the
-   * server's time (see startModelSnapshot()); keeping `now` from going backwards is
-   * the caller's job.
+   * server's time (see startModelSnapshot()). The client model never moves back: a
+   * state sync whose snapshot time is ahead of the caller's clock holds the model
+   * there until the clock gets there.
    */
   public static advanceClientGameClock(
     clientModel: ClientModelData,
     grid: Grid,
     now?: number,
   ): { fleetsArrivingOnUnownedPlanets: FleetData[]; notifications: ClientNotification[] } {
-    const { cyclesElapsed, newSnapshotTime, currentCycle } = GameController.startModelSnapshot(clientModel, now);
+    const time = Math.max(now ?? Date.now(), clientModel.lastSnapshotTime);
+    const { cyclesElapsed, newSnapshotTime, currentCycle } = GameController.startModelSnapshot(clientModel, time);
 
     const data: AdvanceGameClockForPlayerData = {
       clientModel,

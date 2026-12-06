@@ -204,13 +204,12 @@ class WebSocketService {
 						const storedPlayerName = PlayerStorage.getPlayerNameWithFallback('Player');
 						this.gameStore.setPlayerName(storedPlayerName);
 
-						// Process queued messages using the queue system
-						if (this.messageQueue.length > 0) {
-							this.processNextOutgoingMessage();
-						}
+						// One ping first, ahead of queued messages, so the server clock's offset is
+						// usually measured before a game starts or a resumed game's state arrives
+						this.messageQueue.unshift(new Message(MESSAGE_TYPE.PING, {}));
 
-						// One ping now, so the server clock's offset is measured before a game starts
-						this.send(new Message(MESSAGE_TYPE.PING, {}));
+						// Process queued messages using the queue system
+						this.processNextOutgoingMessage();
 
 						resolve();
 					};

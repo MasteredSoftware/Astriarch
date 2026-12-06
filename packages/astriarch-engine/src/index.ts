@@ -232,6 +232,8 @@ export const advanceGameModelTimeTo = (gameModel: GameModelData, snapshotData: S
 /**
  * Advances the client game model to `now` (default: Date.now()). The frontend passes
  * the server's time, so its cycle matches the server's (see GameController.startModelSnapshot()).
+ * The model never moves back: if `now` is before its lastSnapshotTime (a state sync
+ * ahead of the caller's clock), it is held until the clock gets there.
  */
 export const advanceClientGameModelTime = (
   clientGameModel: ClientModelData,

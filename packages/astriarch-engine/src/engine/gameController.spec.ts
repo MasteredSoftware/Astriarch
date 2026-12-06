@@ -14,7 +14,14 @@ import { Utils } from '../utils/utils';
 import { GridHex } from './grid';
 import { HexagonData } from '../shapes/shapes';
 import { ComputerPlayer } from './computerPlayer';
-import { AdjustResearchPercentCommand, ClientEventType, GameCommandType, SubmitTradeCommand } from './GameCommands';
+import {
+  AdjustResearchPercentCommand,
+  ClientEventType,
+  GameCommandType,
+  SendShipsCommand,
+  SubmitTradeCommand,
+} from './GameCommands';
+import { CommandProcessor } from './CommandProcessor';
 
 const assertPointsBasedOnGameOptions = (
   expectedPoints: number,
@@ -102,7 +109,51 @@ describe('GameController', () => {
       expect(clientModel.currentCycle).toBeCloseTo(startCycle + 6000 / msPerCycle);
     });
 
-    it("passes a time before lastSnapshotTime through unchanged (monotonicity is the caller's job)", () => {
+    it("advanceClientGameClock() doesn't move the client model back when now is before its lastSnapshotTime", () => {
+      const { gameModel } = startNewTestGame();
+      const { modelData, grid } = gameModel;
+      const player = modelData.players.find((p) => p.id === 'me')!;
+      const homePlanet = modelData.planets.find((p) => p.id === player.homePlanetId)!;
+      const destPlanet = modelData.planets.find((p) => p.id !== homePlanet.id)!;
+      const ship = Fleet.generateStarship(StarShipType.Scout, undefined, homePlanet);
+      homePlanet.planetaryFleet.starships.push(ship);
+      Fleet.recalculateFleetCompositionHash(homePlanet.planetaryFleet);
+      const clientModel = ClientGameModel.constructClientGameModel(structuredClone(modelData), 'me');
+      const fleetId = Fleet.allocateFleetId(clientModel.mainPlayer, clientModel.mainPlayerOwnedPlanets);
+      const sendShips: SendShipsCommand = {
+        type: GameCommandType.SEND_SHIPS,
+        playerId: 'me',
+        timestamp: 0,
+        commandId: 'send',
+        fromPlanetId: homePlanet.id,
+        toPlanetId: destPlanet.id,
+        fleetId,
+        shipIds: { scouts: [ship.id], destroyers: [], cruisers: [], battleships: [] },
+      };
+      expect(CommandProcessor.processCommand(clientModel, grid, sendShips).success).toBe(true);
+      GameController.advanceClientGameClock(clientModel, grid, clientModel.lastSnapshotTime + 500);
+      const fleet = clientModel.mainPlayer.fleetsInTransit.find((f) => f.id === fleetId)!;
+      expect(fleet).toBeDefined();
+
+      // As after a state sync whose snapshot time is ahead of the caller's clock
+      const { lastSnapshotTime, currentCycle } = clientModel;
+      const planetResources = () =>
+        Object.values(clientModel.mainPlayerOwnedPlanets).map((p) => structuredClone(p.resources));
+      const resources = planetResources();
+      expect(resources.length).toBeGreaterThan(0);
+      const parsecsToDestination = fleet.parsecsToDestination;
+      GameController.advanceClientGameClock(clientModel, grid, lastSnapshotTime - 900);
+      expect(clientModel.lastSnapshotTime).toBe(lastSnapshotTime);
+      expect(clientModel.currentCycle).toBe(currentCycle);
+      expect(planetResources()).toEqual(resources);
+      expect(fleet.parsecsToDestination).toBe(parsecsToDestination);
+
+      GameController.advanceClientGameClock(clientModel, grid, lastSnapshotTime + 1000);
+      expect(clientModel.lastSnapshotTime).toBe(lastSnapshotTime + 1000);
+      expect(clientModel.currentCycle).toBeCloseTo(currentCycle + 1000 / msPerCycle);
+    });
+
+    it("startModelSnapshot() passes an earlier time through (the server's clock; the client model is held in advanceClientGameClock)", () => {
       const { modelData } = startNewTestGame().gameModel;
       const now = modelData.lastSnapshotTime - 1000;
       const snapshot = GameController.startModelSnapshot(modelData, now);

@@ -344,7 +344,8 @@ function gameTick(): boolean {
 		// Advance the client game model time continuously
 		const cycleBefore = Math.trunc(cgm.currentCycle);
 		const advanceStart = perfStart();
-		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts)
+		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts).
+		// The engine never moves the model back: after a state sync ahead of this clock it holds.
 		const result = advanceClientGameModelTime(cgm, grid, serverClock.now());
 		perfEnd('engine.advanceClientGameModelTime', advanceStart);
 		clientGameModel.set(result.clientGameModel);
