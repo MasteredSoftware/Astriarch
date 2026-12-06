@@ -24,9 +24,9 @@ describe("WebSocketServer receipt time", () => {
   let server: WebSocketServer;
   let send: ReturnType<typeof vi.fn>;
 
-  /** Delivers a raw message from the fake client, as the socket's message handler does. */
+  /** Delivers a raw message from the fake client, as the socket's message handler does; resolves once it is handled. */
   function receive(type: MESSAGE_TYPE, payload: unknown): Promise<void> {
-    return (server as any).handleMessage("c1", JSON.stringify({ type, payload }));
+    return (server as any).receiveMessage("c1", JSON.stringify({ type, payload }));
   }
 
   /** The messages sent to the fake client, parsed. */
@@ -47,6 +47,7 @@ describe("WebSocketServer receipt time", () => {
       gameId: "g1",
       playerId: "p1",
       lastPing: new Date(),
+      inbox: Promise.resolve(),
     });
     (server as any).sessionLookup.set("s1", "c1");
     // A slow touchSession: the clock moves on before the message is handled
@@ -62,7 +63,7 @@ describe("WebSocketServer receipt time", () => {
     vi.restoreAllMocks();
   });
 
-  it("GAME_COMMAND: receivedAt is taken before touchSession and reaches handleGameCommand", async () => {
+  it("GAME_COMMAND: receivedAt is taken on arrival, before touchSession, and reaches handleGameCommand", async () => {
     const handleGameCommand = vi
       .spyOn(GameController, "handleGameCommand")
       .mockResolvedValue({ success: true, events: [] } as any);

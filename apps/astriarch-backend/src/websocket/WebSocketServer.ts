@@ -63,6 +63,8 @@ export interface IConnectedClient {
   playerId?: string;
   lastPing: Date;
   upgradeReq?: any; // For backward compatibility with cookie parsing
+  /** The tail of this client's message queue: its messages are handled one at a time, in arrival order (#93). */
+  inbox: Promise<void>;
 }
 
 export class WebSocketServer {
@@ -97,13 +99,14 @@ export class WebSocketServer {
         sessionId,
         lastPing: new Date(),
         upgradeReq: req, // Store for cookie parsing compatibility
+        inbox: Promise.resolve(),
       };
 
       this.clients.set(clientId, client);
       this.sessionLookup.set(sessionId, clientId);
 
       ws.on("message", (data: string) => {
-        this.handleMessage(clientId, data);
+        void this.receiveMessage(clientId, data);
       });
 
       ws.on("close", () => {
@@ -160,9 +163,27 @@ export class WebSocketServer {
     return null;
   }
 
-  private async handleMessage(clientId: string, data: string): Promise<void> {
-    // Before any processing (touchSession, DB loads): clock sync measures the round trip without it
+  /**
+   * Queues a message behind this client's earlier ones, so they are handled one at a time, in
+   * arrival order (#93). Resolves once this message has been handled.
+   */
+  private receiveMessage(clientId: string, data: string): Promise<void> {
+    // On arrival, before waiting behind this client's earlier messages: clock sync counts the wait
+    // as server processing (serverSentAt − serverReceivedAt), so the round trip excludes it
     const receivedAt = Date.now();
+    const client = this.clients.get(clientId);
+    if (!client) {
+      logger.warn(`Received message from unknown client: ${clientId}`);
+      return Promise.resolve();
+    }
+
+    client.inbox = client.inbox
+      .then(() => this.handleMessage(clientId, data, receivedAt))
+      .catch((error) => logger.error(`Error handling message from ${client.sessionId}:`, error));
+    return client.inbox;
+  }
+
+  private async handleMessage(clientId: string, data: string, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) {
       logger.warn(`Received message from unknown client: ${clientId}`);
@@ -714,6 +735,7 @@ export class WebSocketServer {
           success: false,
           error: result.error || "Failed to start game",
         };
+        logger.warn(`Start game ${gameId} failed for session ${client.sessionId}: ${errorResponse.error}`);
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.START_GAME, errorResponse));
       }
     } catch (error) {
