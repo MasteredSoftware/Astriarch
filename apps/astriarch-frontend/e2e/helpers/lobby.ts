@@ -51,6 +51,17 @@ export async function createGame(page: Page, playerName: string): Promise<void> 
 	}
 }
 
+/**
+ * Name the game on the game-options screen. Waits for the input, which isn't
+ * rendered yet when createGame returns.
+ */
+export async function setGameName(page: Page, name: string): Promise<void> {
+	const input = page.locator('[data-testid="game-name-input"]');
+	await input.waitFor({ timeout: DEFAULT_TIMEOUT });
+	await input.fill(name);
+	await input.blur();
+}
+
 /** Select a game from the lobby list by partial name and wait for the details panel. */
 export async function selectGameByName(page: Page, partialName: string): Promise<void> {
 	const item = page.locator('[data-testid^="game-item-"]', { hasText: partialName });

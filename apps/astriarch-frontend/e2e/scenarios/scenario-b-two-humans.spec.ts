@@ -15,7 +15,8 @@ import {
 	waitForConnected,
 	createGame,
 	selectGameByName,
-	joinGame
+	joinGame,
+	setGameName
 } from '../helpers/lobby';
 import {
 	setOpponentSlot,
@@ -46,11 +47,7 @@ test('two human players create, join, and both reach in-game view', async ({
 	await createGame(playerOne.page, playerOne.name);
 
 	// Set the game name.
-	const gameNameInput = playerOne.page.locator('[data-testid="game-name-input"]');
-	if (await gameNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await gameNameInput.fill(gameName);
-		await gameNameInput.blur();
-	}
+	await setGameName(playerOne.page, gameName);
 
 	// Keep slot 1 as Open so player 2 can join.
 	await setOpponentSlot(playerOne.page, 1, OpponentType.OPEN);

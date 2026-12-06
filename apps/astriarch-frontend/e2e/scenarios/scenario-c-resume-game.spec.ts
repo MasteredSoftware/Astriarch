@@ -15,7 +15,8 @@ import {
 	waitForConnected,
 	createGame,
 	selectGameByName,
-	resumeGame
+	resumeGame,
+	setGameName
 } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView, assertNoDesyncError } from '../helpers/inGame';
@@ -37,11 +38,7 @@ test('start a game, return to lobby, resume and reach in-game view', async ({ pa
 	await waitForConnected(page);
 	await createGame(page, 'TestPlayer1');
 
-	const gameNameInput = page.locator('[data-testid="game-name-input"]');
-	if (await gameNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await gameNameInput.fill(gameName);
-		await gameNameInput.blur();
-	}
+	await setGameName(page, gameName);
 
 	await setOpponentSlot(page, 1, OpponentType.NORMAL_COMPUTER);
 	await startGame(page);
