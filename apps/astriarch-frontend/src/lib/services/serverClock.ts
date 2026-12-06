@@ -7,11 +7,14 @@ export const CLOCK_SAMPLE_MAX_AGE_MS = 120_000;
 /** Samples with a longer round trip (ms, without server processing) are rejected. */
 export const MAX_CLOCK_SAMPLE_RTT_MS = 5_000;
 /**
- * A correction up to CLOCK_STEP_THRESHOLD_MS is slewed: the clock runs up to this
- * share faster or slower than the local clock until it reaches the new offset.
+ * A backward correction up to CLOCK_STEP_THRESHOLD_MS is slewed: the clock runs up
+ * to this share slower than the local clock until it reaches the new offset.
  */
 export const CLOCK_SLEW_RATE = 0.05;
-/** A correction larger than this (ms) is applied at once. */
+/**
+ * A backward correction larger than this (ms) is applied at once, and the clock
+ * holds still until it catches up. Forward corrections are always applied at once.
+ */
 export const CLOCK_STEP_THRESHOLD_MS = 1_000;
 /**
  * Slack (ms) on top of the round-trip error bounds before a new sample counts as a
@@ -95,10 +98,12 @@ export class ClockOffsetEstimator {
 /**
  * The server's clock, as seen from the client: the local clock plus the measured
  * offset (ClockOffsetEstimator). Computed when asked; there are no timers. The first
- * sample, or a correction above CLOCK_STEP_THRESHOLD_MS, is applied at once; smaller
- * ones are slewed at CLOCK_SLEW_RATE, so the game clock never jumps. now() never
- * goes backwards: after a backward step it holds still until it catches up, so the
- * engine never sees time run backwards. Before any sample it is the local clock.
+ * sample and every forward correction are applied at once: they can't make the clock
+ * run backwards, and a client behind the server is what costs launches (a forward
+ * jump is eased on the map). A backward correction up to CLOCK_STEP_THRESHOLD_MS is
+ * slewed at CLOCK_SLEW_RATE; a larger one is applied at once. now() never goes
+ * backwards: after a backward step it holds still until it catches up, so the engine
+ * never sees time run backwards. Before any sample it is the local clock.
  */
 export class ServerClock {
 	private readonly estimator = new ClockOffsetEstimator();
@@ -121,7 +126,8 @@ export class ServerClock {
 		this.targetOffset = estimate.offsetMs;
 		if (
 			this.offset === null ||
-			Math.abs(this.targetOffset - this.offset) > CLOCK_STEP_THRESHOLD_MS
+			this.targetOffset > this.offset ||
+			this.offset - this.targetOffset > CLOCK_STEP_THRESHOLD_MS
 		) {
 			this.offset = this.targetOffset;
 		}

@@ -169,21 +169,32 @@ describe('ServerClock', () => {
 		expect(t.clock.now()).toBeCloseTo(6200);
 	});
 
-	it('slews a small correction at CLOCK_SLEW_RATE without overshooting', () => {
+	it('applies a forward correction at once', () => {
+		const t = clockAt(1200);
+		t.clock.addSample(sample(1000, 5000));
+		t.advance(1000);
+		const before = t.clock.now();
+		// A faster round trip measures the server 200ms further ahead
+		t.clock.addSample(sample(t.local - 110, 5200, { toServer: 5, fromServer: 5 }));
+		expect(t.clock.offsetMs).toBeCloseTo(5200);
+		expect(t.clock.now() - before).toBeCloseTo(200);
+	});
+
+	it('slews a small backward correction at CLOCK_SLEW_RATE without overshooting', () => {
 		expect(CLOCK_SLEW_RATE).toBe(0.05);
 		const t = clockAt(1200);
 		t.clock.addSample(sample(1000, 5000));
 		t.advance(1000);
-		// A faster round trip measures the server 200ms further ahead
-		t.clock.addSample(sample(t.local - 110, 5200, { toServer: 5, fromServer: 5 }));
+		// A faster round trip measures the server 200ms further behind
+		t.clock.addSample(sample(t.local - 110, 4800, { toServer: 5, fromServer: 5 }));
 		const start = t.clock.now();
 		t.advance(1000);
-		expect(t.clock.now() - start).toBeCloseTo(1050);
-		expect(t.clock.offsetMs).toBeCloseTo(5050);
+		expect(t.clock.now() - start).toBeCloseTo(950);
+		expect(t.clock.offsetMs).toBeCloseTo(4950);
 		t.advance(3000);
-		expect(t.clock.offsetMs).toBeCloseTo(5200);
+		expect(t.clock.offsetMs).toBeCloseTo(4800);
 		t.advance(5000);
-		expect(t.clock.offsetMs).toBeCloseTo(5200);
+		expect(t.clock.offsetMs).toBeCloseTo(4800);
 	});
 
 	it('runs slower, but still forwards, through a small backward correction', () => {
