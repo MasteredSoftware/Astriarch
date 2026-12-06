@@ -203,7 +203,7 @@ const VARIANTS: Variant[] = [
 ];
 
 interface FleetDraw {
-	/** Page clock (skewed in client-clock-behind). */
+	/** Page clock (Date; skewed in the client-clock-behind and client-clock-ahead variants). */
 	wallMs: number;
 	/** Every fleet icon on the layer. */
 	icons: { id: number; visible: boolean; x: number; y: number }[];
