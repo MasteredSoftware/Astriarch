@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { CLIENT_CYCLE_TOLERANCE_MS, acceptedLaunchCycle, advanceTargetCycle } from "./clientCycleTolerance";
+import { CLIENT_CYCLE_TOLERANCE_MS, acceptedLaunchCycle } from "./clientCycleTolerance";
 
 // Fastest (10s per cycle) and Normal (30s per cycle)
 describe.each([10_000, 30_000])("client cycle tolerance at %ims per cycle", (msPerCycle) => {
@@ -8,31 +8,6 @@ describe.each([10_000, 30_000])("client cycle tolerance at %ims per cycle", (msP
 
   it("allows 500ms", () => {
     expect(CLIENT_CYCLE_TOLERANCE_MS).toBe(500);
-  });
-
-  describe("advanceTargetCycle", () => {
-    it("advances to the client's cycle when it is at most the tolerance ahead", () => {
-      expect(advanceTargetCycle(10, 10 + ms(200), msPerCycle)).toBe(10 + ms(200));
-      expect(advanceTargetCycle(10, 10 + ms(CLIENT_CYCLE_TOLERANCE_MS), msPerCycle)).toBe(
-        10 + ms(CLIENT_CYCLE_TOLERANCE_MS),
-      );
-    });
-
-    it("keeps the server's cycle when the client is further ahead", () => {
-      expect(advanceTargetCycle(10, 10 + ms(CLIENT_CYCLE_TOLERANCE_MS + 1), msPerCycle)).toBe(10);
-      expect(advanceTargetCycle(10, 10 + ms(2000), msPerCycle)).toBe(10);
-    });
-
-    it("keeps the server's cycle when the client is behind", () => {
-      expect(advanceTargetCycle(10, 10 - ms(100), msPerCycle)).toBe(10);
-      expect(advanceTargetCycle(10, 10, msPerCycle)).toBe(10);
-    });
-
-    it("keeps the server's cycle without a valid client cycle", () => {
-      for (const clientCycle of [undefined, 0, -1, NaN, Infinity]) {
-        expect(advanceTargetCycle(10, clientCycle, msPerCycle)).toBe(10);
-      }
-    });
   });
 
   describe("acceptedLaunchCycle", () => {

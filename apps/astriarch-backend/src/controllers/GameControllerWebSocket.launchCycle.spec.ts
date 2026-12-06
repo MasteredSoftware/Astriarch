@@ -177,4 +177,11 @@ describe("GameController launch cycle wiring", () => {
     }
     expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
   });
+
+  it("a time advance moves the game to the server's clock", async () => {
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+    expect(result.success).toBe(true);
+    expect(saved?.gameState?.currentCycle).toBeCloseTo(cycleAt(Date.now()), 12);
+    expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
+  });
 });

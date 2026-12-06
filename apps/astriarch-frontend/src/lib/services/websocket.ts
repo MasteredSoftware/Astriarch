@@ -108,12 +108,8 @@ class WebSocketService {
 		send: () => {
 			const gameId = this.requireGameId();
 			console.log('Requesting game time advancement for game:', gameId);
-			// Include client cycle so server can advance to at least our time
-			const cgm = get(clientGameModel);
-			const payload: { gameId: string; clientCycle?: number } & ClockSyncFields = { gameId };
-			if (cgm) {
-				payload.clientCycle = cgm.currentCycle;
-			}
+			// The server always advances to its own time (the client runs on it, see serverClock.ts)
+			const payload: { gameId: string } & ClockSyncFields = { gameId };
 			this.send(new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, payload));
 			// clientSentAt is stamped on this object when it goes out (processNextOutgoingMessage)
 			return payload;

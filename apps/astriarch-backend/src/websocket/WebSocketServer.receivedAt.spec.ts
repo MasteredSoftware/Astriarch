@@ -80,4 +80,16 @@ describe("WebSocketServer receipt time", () => {
       serverSentAt: RECEIVED_AT + TOUCH_SESSION_MS,
     });
   });
+
+  it("ADVANCE_GAME_TIME advances to the server's time and ignores the payload's clientCycle", async () => {
+    const advance = vi
+      .spyOn(GameController, "advanceGameStateWithOptionalCommand")
+      .mockResolvedValue({ success: true, events: [] } as any);
+    // A client cycle 500ms ahead (at the Fastest speed, 10s per cycle)
+    await receive(MESSAGE_TYPE.ADVANCE_GAME_TIME, { gameId: "g1", clientCycle: 12.55, clientSentAt: 222 });
+
+    expect(advance.mock.calls).toEqual([["g1"]]);
+    const answer = sent().find((m) => m.type === MESSAGE_TYPE.ADVANCE_GAME_TIME);
+    expect(answer?.payload).toMatchObject({ success: true, clientSentAt: 222, serverReceivedAt: RECEIVED_AT });
+  });
 });

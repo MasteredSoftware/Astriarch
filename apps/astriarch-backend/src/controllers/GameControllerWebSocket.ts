@@ -10,7 +10,7 @@ import { persistGame, saveGameWithConcurrencyProtection } from "../database/Docu
 import { eventPersistenceService } from "../services/EventPersistenceService";
 import * as engine from "astriarch-engine";
 import { getPlayerId } from "../utils/player-id-helper";
-import { CLIENT_CYCLE_TOLERANCE_MS, acceptedLaunchCycle, advanceTargetCycle } from "../utils/clientCycleTolerance";
+import { acceptedLaunchCycle } from "../utils/clientCycleTolerance";
 import {
   GameModel,
   GameController as EngineGameController,
@@ -21,11 +21,9 @@ import {
   CommandProcessor,
   calculateRollingEventChecksum,
   advanceGameModelTime,
-  advanceGameModelTimeTo,
   type PlayerData,
   type GameEndConditions,
   type CommandResultError,
-  type SnapshotData,
 } from "astriarch-engine";
 
 export interface GameSettings {
@@ -637,6 +635,9 @@ export class GameController {
    * @param options - Optional parameters for command processing; `receivedAt` is when the
    *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle
    * @returns GameResult with events, destroyed players, and game end conditions
+   *
+   * Time always advances to the server's own clock: a client cycle ahead of it would move the
+   * game's clock forward for every player.
    */
   static async advanceGameStateWithOptionalCommand(
     gameId: string,
@@ -645,7 +646,6 @@ export class GameController {
       command?: GameCommand;
       receivedAt?: number;
     },
-    clientCycle?: number,
   ): Promise<
     GameResult & {
       events?: ClientEvent[];
@@ -706,36 +706,8 @@ export class GameController {
             ? EngineGameController.startModelSnapshot(gameModelData.modelData, options?.receivedAt).currentCycle
             : undefined;
 
-        // If clientCycle is provided and is slightly ahead of server time, advance to the
-        // client's cycle to ensure fleet arrivals are resolved. The client runs on the server's
-        // clock, so only CLIENT_CYCLE_TOLERANCE_MS ahead is allowed.
-        let timeAdvanceResult;
-        if (clientCycle !== undefined && clientCycle > 0) {
-          const serverSnapshot = EngineGameController.startModelSnapshot(gameModelData.modelData);
-          const targetCycle = advanceTargetCycle(serverSnapshot.currentCycle, clientCycle, msPerCycle);
-          const cycleDiff = clientCycle - serverSnapshot.currentCycle;
-
-          if (targetCycle === clientCycle) {
-            // Client is slightly ahead - advance to client's cycle
-            const adjustedSnapshot: SnapshotData = {
-              newSnapshotTime: serverSnapshot.newSnapshotTime,
-              cyclesElapsed: serverSnapshot.cyclesElapsed + cycleDiff,
-              currentCycle: clientCycle,
-            };
-            logger.debug(`Advancing server to client cycle ${clientCycle} (drift: ${cycleDiff.toFixed(6)} cycles)`);
-            timeAdvanceResult = advanceGameModelTimeTo(gameModelData, adjustedSnapshot);
-          } else {
-            // Client cycle is behind server, or drift exceeds the tolerance - use normal advancement
-            if (cycleDiff > 0) {
-              logger.warn(
-                `Client cycle drift too large (${(cycleDiff * msPerCycle).toFixed(0)}ms, max ${CLIENT_CYCLE_TOLERANCE_MS}ms) - using server time`,
-              );
-            }
-            timeAdvanceResult = advanceGameModelTime(gameModelData);
-          }
-        } else {
-          timeAdvanceResult = advanceGameModelTime(gameModelData);
-        }
+        // Always to the server's own time; a client's cycle never moves the game's clock
+        const timeAdvanceResult = advanceGameModelTime(gameModelData);
 
         // Store time-based events
         const timeBasedEvents = timeAdvanceResult.events || [];
