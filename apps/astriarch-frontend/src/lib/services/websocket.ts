@@ -28,7 +28,8 @@ import {
 	Utils,
 	calculateClientModelChecksum,
 	calculateClientModelChecksumComponents,
-	type StarshipAdvantageData
+	type StarshipAdvantageData,
+	type ClockSyncFields
 } from 'astriarch-engine';
 
 // Import the main game stores to update them when receiving multiplayer game state
@@ -109,13 +110,16 @@ class WebSocketService {
 			console.log('Requesting game time advancement for game:', gameId);
 			// Include client cycle so server can advance to at least our time
 			const cgm = get(clientGameModel);
-			const payload: { gameId: string; clientCycle?: number } = { gameId };
+			const payload: { gameId: string; clientCycle?: number } & ClockSyncFields = { gameId };
 			if (cgm) {
 				payload.clientCycle = cgm.currentCycle;
 			}
 			this.send(new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, payload));
+			// clientSentAt is stamped on this object when it goes out (processNextOutgoingMessage)
+			return payload;
 		},
-		now: () => Date.now()
+		now: () => Date.now(),
+		recordArrivalResolution
 	});
 	/** Build Next Ship auto-queue state machine (see buildNextShipAutoQueue.ts). */
 	private readonly autoQueue = new BuildNextShipAutoQueue({
@@ -1354,9 +1358,8 @@ class WebSocketService {
 				for (const event of payload.events) {
 					const ownFleetId = resolvedOwnFleetId(event);
 					if (ownFleetId !== undefined && gameActions.clearPendingArrivalFleet(ownFleetId)) {
-						// Measured from the time advance that resolved it (its answer follows this event)
-						const sentAt = this.timeAdvance.sentAt;
-						if (sentAt !== null) recordArrivalResolution(Date.now() - sentAt);
+						// Timed from the time advance that resolved it, once its answer matches
+						this.timeAdvance.onArrivalResolved();
 					}
 				}
 
@@ -1503,7 +1506,8 @@ class WebSocketService {
 				console.log('Game time advanced successfully');
 				// Its CLIENT_EVENT came first: send a time advance deferred while it was in flight
 				try {
-					this.timeAdvance.onAnswered();
+					// Ignored unless it answers the request in flight (a late answer to a lost one)
+					this.timeAdvance.onAnswered((message.payload as ClockSyncFields | null)?.clientSentAt);
 				} catch (error) {
 					console.error('Failed to send deferred game time advancement:', error);
 				}
