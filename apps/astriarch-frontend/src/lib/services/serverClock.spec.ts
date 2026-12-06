@@ -6,6 +6,7 @@ import {
 	CLOCK_SLEW_RATE,
 	CLOCK_STEP_MARGIN_MS,
 	CLOCK_STEP_THRESHOLD_MS,
+	LOCAL_CLOCK_JUMP_MS,
 	MAX_CLOCK_SAMPLE_RTT_MS,
 	ClockOffsetEstimator,
 	ServerClock,
@@ -352,6 +353,72 @@ describe('ServerClock', () => {
 		wall -= 10_000;
 		mono += 1000;
 		expect(clock.now()).toBeCloseTo(local() + 5000);
+	});
+});
+
+describe('ServerClock.onLocalClockJump', () => {
+	function clocks() {
+		let local = 1000;
+		let wall = 1_000_000;
+		const clock = new ServerClock(
+			() => local,
+			() => wall
+		);
+		const listener = vi.fn();
+		clock.onLocalClockJump(listener);
+		return {
+			clock,
+			listener,
+			advance(ms: number) {
+				local += ms;
+				wall += ms;
+			},
+			stepWall(ms: number) {
+				wall += ms;
+			}
+		};
+	}
+
+	it('notifies once when the wall clock moves against the monotonic clock by more than LOCAL_CLOCK_JUMP_MS', () => {
+		expect(LOCAL_CLOCK_JUMP_MS).toBe(1000);
+		const t = clocks();
+		t.clock.now();
+		t.advance(200);
+		t.clock.now();
+		// Asleep for 60s: the wall clock ran on, the monotonic clock didn't
+		t.stepWall(60_000);
+		t.clock.now();
+		expect(t.listener).toHaveBeenCalledTimes(1);
+		t.advance(200);
+		t.clock.now();
+		t.clock.addSample(sample(1000, 5000));
+		expect(t.listener).toHaveBeenCalledTimes(1);
+		// The wall clock is set 5s back; noticed by a sample as well as by now()
+		t.stepWall(-5000);
+		t.clock.addSample(sample(1100, 5000));
+		expect(t.listener).toHaveBeenCalledTimes(2);
+		t.clock.now();
+		expect(t.listener).toHaveBeenCalledTimes(2);
+	});
+
+	it("doesn't notify for drift", () => {
+		const t = clocks();
+		t.clock.now();
+		// 200ms of divergence, 2ms at a time
+		for (let i = 0; i < 100; i++) {
+			t.advance(200);
+			t.stepWall(2);
+			t.clock.now();
+		}
+		expect(t.listener).not.toHaveBeenCalled();
+	});
+
+	it("doesn't notify on the first reading", () => {
+		// The wall clock is far from the monotonic clock from the start
+		const t = clocks();
+		t.clock.now();
+		t.clock.now();
+		expect(t.listener).not.toHaveBeenCalled();
 	});
 });
 

@@ -33,6 +33,12 @@ export const CLOCK_STEP_THRESHOLD_MS = 1_000;
  * (about 100ppm over CLOCK_SAMPLE_MAX_AGE_MS is 12ms per side).
  */
 export const CLOCK_STEP_MARGIN_MS = 50;
+/**
+ * When the wall clock moves this much (ms) against the local (monotonic) clock between
+ * two readings, the computer slept (where the monotonic clock pauses) or the wall clock
+ * was set: ServerClock notifies its local-clock-jump listeners, so a new sample is taken.
+ */
+export const LOCAL_CLOCK_JUMP_MS = 1_000;
 
 /**
  * One request/answer round trip, in ms: server times since the epoch, client times on
@@ -126,7 +132,11 @@ export class ClockOffsetEstimator {
  * sample it is the wall clock: performance.timeOrigin can be off after earlier sleeps,
  * and after the first sample any constant error in it is part of the offset. Where
  * the monotonic clock pauses while the computer sleeps, the clock is behind by the
- * sleep after waking, until the next sample steps it forward.
+ * sleep after waking, until the next sample steps it forward. To take that sample
+ * at once, now() and addSample() compare the wall clock with the local clock and
+ * notify onLocalClockJump() listeners when they moved apart by more than
+ * LOCAL_CLOCK_JUMP_MS (checked on the calls the game tick already makes, not on a
+ * timer).
  */
 export class ServerClock {
 	private readonly estimator = new ClockOffsetEstimator();
@@ -135,6 +145,9 @@ export class ServerClock {
 	private targetOffset = 0;
 	private lastLocal: number | null = null;
 	private lastNow = -Infinity;
+	/** Wall minus local clock at the last reading, or null before the first. */
+	private lastWallMinusLocal: number | null = null;
+	private readonly localClockJumpListeners: (() => void)[] = [];
 
 	/** Both clocks are read at call time, so replaced ones (tests) are used. */
 	constructor(
@@ -147,9 +160,18 @@ export class ServerClock {
 		return this.readLocal();
 	}
 
+	/**
+	 * Calls `listener` whenever the wall clock is seen to move against the local clock
+	 * by more than LOCAL_CLOCK_JUMP_MS (see the class doc).
+	 */
+	onLocalClockJump(listener: () => void): void {
+		this.localClockJumpListeners.push(listener);
+	}
+
 	/** Adds a round-trip sample and moves the target offset to the new estimate. */
 	addSample(sample: ClockSample): void {
 		const local = this.readLocal();
+		this.checkLocalJump(local, this.readWall());
 		this.slew(local);
 		if (!this.estimator.add(sample)) return;
 		const estimate = this.estimator.estimate(local);
@@ -178,11 +200,10 @@ export class ServerClock {
 	/** The server's time now (ms since the epoch), never less than the last answer. */
 	now(): number {
 		const local = this.readLocal();
+		const wall = this.readWall();
+		this.checkLocalJump(local, wall);
 		this.slew(local);
-		const now = Math.max(
-			this.offset === null ? this.readWall() : local + this.offset,
-			this.lastNow
-		);
+		const now = Math.max(this.offset === null ? wall : local + this.offset, this.lastNow);
 		this.lastNow = now;
 		return now;
 	}
@@ -191,6 +212,15 @@ export class ServerClock {
 	get offsetMs(): number | null {
 		this.slew(this.readLocal());
 		return this.offset;
+	}
+
+	/** Notifies the listeners if the wall clock moved against the local clock (see onLocalClockJump). */
+	private checkLocalJump(local: number, wall: number): void {
+		const wallMinusLocal = wall - local;
+		const last = this.lastWallMinusLocal;
+		this.lastWallMinusLocal = wallMinusLocal;
+		if (last === null || Math.abs(wallMinusLocal - last) <= LOCAL_CLOCK_JUMP_MS) return;
+		for (const listener of this.localClockJumpListeners) listener();
 	}
 
 	/** Moves the applied offset toward the target by CLOCK_SLEW_RATE of the local time passed. */

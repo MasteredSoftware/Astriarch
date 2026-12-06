@@ -185,4 +185,24 @@ describe('WebSocketService clock samples', () => {
 
 		expect(serverClock.offsetMs).toBeCloseTo(5000);
 	});
+
+	it('sends one PING when the server clock reports a local clock jump', async () => {
+		let mono = 1000;
+		let wall = performance.timeOrigin + mono;
+		vi.spyOn(performance, 'now').mockImplementation(() => mono);
+		vi.spyOn(Date, 'now').mockImplementation(() => wall);
+		const { ws } = await connected();
+		const { serverClock } = await import('#lib/services/serverClock.ts');
+		serverClock.now();
+		expect(ws.framesOfType(MESSAGE_TYPE.PING)).toHaveLength(1);
+
+		// The computer slept for 60s: the wall clock ran on, the monotonic clock didn't
+		wall += 60_000;
+		mono += 10;
+		wall += 10;
+		// The game tick reads the clock
+		serverClock.now();
+		serverClock.now();
+		expect(ws.framesOfType(MESSAGE_TYPE.PING)).toHaveLength(2);
+	});
 });

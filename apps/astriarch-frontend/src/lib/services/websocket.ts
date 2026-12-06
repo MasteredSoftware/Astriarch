@@ -133,7 +133,16 @@ class WebSocketService {
 	private _lastChecksumCheckByPlanet = new Map<number, number>();
 	private static readonly CHECKSUM_CHECK_DEBOUNCE_MS = 10_000;
 
-	constructor(private gameStore: typeof multiplayerGameStore) {}
+	constructor(private gameStore: typeof multiplayerGameStore) {
+		// The computer slept (or its clock was set): measure the server clock's offset again
+		// now rather than at the next ping (see serverClock.ts)
+		serverClock.onLocalClockJump(() => {
+			if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+				console.log('Local clock jumped - pinging to measure the server clock again');
+				this.send(new Message(MESSAGE_TYPE.PING, {}));
+			}
+		});
+	}
 
 	// Helper method to get current gameId from store
 	private getCurrentGameId(): string | null {
