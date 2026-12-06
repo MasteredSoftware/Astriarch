@@ -133,6 +133,17 @@ export class ServerClock {
 		}
 	}
 
+	/**
+	 * Adds the clock sample in a server answer received at `clientReceivedAt` (local
+	 * clock), if it carries one (see clockSampleFrom); returns whether it did.
+	 */
+	addAnswer(message: IMessage<unknown>, clientReceivedAt: number): boolean {
+		const sample = clockSampleFrom(message, clientReceivedAt);
+		if (!sample) return false;
+		this.addSample(sample);
+		return true;
+	}
+
 	/** The server's time now (ms since the epoch), never less than the last answer. */
 	now(): number {
 		const local = this.localNow();

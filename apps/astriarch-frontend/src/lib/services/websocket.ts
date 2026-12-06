@@ -46,7 +46,7 @@ import {
 	recordArrivalResolution
 } from '#lib/services/serverRoundTrip.ts';
 import { TimeAdvanceRequests } from '#lib/services/timeAdvanceRequests.ts';
-import { clockSampleFrom, serverClock, stampClientSentAt } from '#lib/services/serverClock.ts';
+import { serverClock, stampClientSentAt } from '#lib/services/serverClock.ts';
 import type {
 	AdjustResearchPercentCommand,
 	CancelResearchItemCommand,
@@ -220,8 +220,7 @@ class WebSocketService {
 						const receivedAt = Date.now();
 						try {
 							const message: IMessage<unknown> = JSON.parse(event.data);
-							const clockSample = clockSampleFrom(message, receivedAt);
-							if (clockSample) serverClock.addSample(clockSample);
+							serverClock.addAnswer(message, receivedAt);
 							// Queue incoming message for sequential processing
 							this.enqueueIncomingMessage(message);
 						} catch (error) {

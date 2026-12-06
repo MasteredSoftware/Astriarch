@@ -292,6 +292,29 @@ describe('ServerClock', () => {
 	});
 });
 
+describe('ServerClock.addAnswer', () => {
+	const fields = { clientSentAt: 1000, serverReceivedAt: 6050, serverSentAt: 6150 };
+
+	it('steps a fresh clock to the offset of a PONG with all three clock fields', () => {
+		let local = 1200;
+		const clock = new ServerClock(() => local);
+		expect(clock.addAnswer(new Message(MESSAGE_TYPE.PONG, fields), 1200)).toBe(true);
+		expect(clock.offsetMs).toBeCloseTo(5000);
+		local += 100;
+		expect(clock.now()).toBeCloseTo(6300);
+	});
+
+	it('leaves the clock alone for a CLIENT_EVENT, or a PONG without the fields', () => {
+		const clock = new ServerClock(() => 1200);
+		expect(clock.addAnswer(new Message(MESSAGE_TYPE.CLIENT_EVENT, fields), 1200)).toBe(false);
+		expect(
+			clock.addAnswer(new Message(MESSAGE_TYPE.PONG, { ...fields, serverSentAt: undefined }), 1200)
+		).toBe(false);
+		expect(clock.addAnswer(new Message(MESSAGE_TYPE.PONG, {}), 1200)).toBe(false);
+		expect(clock.offsetMs).toBeNull();
+	});
+});
+
 describe('clockSampleFrom', () => {
 	const fields = { clientSentAt: 1000, serverReceivedAt: 6050, serverSentAt: 6150 };
 
