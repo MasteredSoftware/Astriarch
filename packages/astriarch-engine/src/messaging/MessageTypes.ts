@@ -110,7 +110,8 @@ export interface INoopPayload {
  * arrived), `serverSentAt` (when the answer was sent) and the request's `clientSentAt`.
  * With the time the client received the answer, that gives the round trip without the
  * server's processing time, and the server clock's offset from the client's.
- * All times are ms since the epoch.
+ * Server times are ms since the epoch. `clientSentAt` is on the client's own clock (not
+ * necessarily the epoch, and possibly fractional); the server echoes it as-is.
  */
 export interface ClockSyncFields {
   clientSentAt?: number;

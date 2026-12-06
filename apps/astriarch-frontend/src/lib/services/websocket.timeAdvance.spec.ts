@@ -84,30 +84,30 @@ async function connected(): Promise<{ service: Service; ws: FakeWebSocket }> {
 	return { service: webSocketService, ws };
 }
 
+beforeEach(() => {
+	FakeWebSocket.last = null;
+	// Only timers: the ping interval and reconnects must not fire on their own
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+	vi.stubGlobal('WebSocket', FakeWebSocket);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => ({ ok: true, status: 200 }))
+	);
+	vi.stubGlobal('window', {
+		setInterval: (handler: () => void, ms: number) => setInterval(handler, ms),
+		clearInterval: (id: ReturnType<typeof setInterval>) => clearInterval(id)
+	});
+	vi.spyOn(console, 'log').mockImplementation(() => {});
+	vi.spyOn(console, 'debug').mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
 describe('WebSocketService time advances', () => {
-	beforeEach(() => {
-		FakeWebSocket.last = null;
-		// Only timers: the ping interval and reconnects must not fire on their own
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-		vi.stubGlobal('WebSocket', FakeWebSocket);
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(async () => ({ ok: true, status: 200 }))
-		);
-		vi.stubGlobal('window', {
-			setInterval: (handler: () => void, ms: number) => setInterval(handler, ms),
-			clearInterval: (id: ReturnType<typeof setInterval>) => clearInterval(id)
-		});
-		vi.spyOn(console, 'log').mockImplementation(() => {});
-		vi.spyOn(console, 'debug').mockImplementation(() => {});
-	});
-
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	});
-
 	it('an ADVANCE_GAME_TIME answer echoing the sent clientSentAt clears the in-flight request', async () => {
 		const { service, ws } = await connected();
 
@@ -155,5 +155,34 @@ describe('WebSocketService time advances', () => {
 		});
 		await flush();
 		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(2);
+	});
+});
+
+describe('WebSocketService clock samples', () => {
+	it('clock samples use one clock for sending and receiving', async () => {
+		// The page's monotonic clock and wall clock agree until the wall clock steps
+		let mono = 1000;
+		let wall = performance.timeOrigin + mono;
+		vi.spyOn(performance, 'now').mockImplementation(() => mono);
+		vi.spyOn(Date, 'now').mockImplementation(() => wall);
+		const { ws } = await connected();
+		const { serverClock } = await import('#lib/services/serverClock.ts');
+
+		const ping = ws.framesOfType(MESSAGE_TYPE.PING)[0]!;
+		const clientSentAt = ping.payload.clientSentAt!;
+		// The server's clock is 5000ms ahead; 50ms each way, no processing
+		const serverAt = clientSentAt + 50 + 5000;
+		// The wall clock steps 10s forward while the PING is out
+		wall += 10_000;
+		mono += 100;
+		wall += 100;
+		ws.answer(MESSAGE_TYPE.PONG, {
+			clientSentAt,
+			serverReceivedAt: serverAt,
+			serverSentAt: serverAt
+		});
+		await flush();
+
+		expect(serverClock.offsetMs).toBeCloseTo(5000);
 	});
 });

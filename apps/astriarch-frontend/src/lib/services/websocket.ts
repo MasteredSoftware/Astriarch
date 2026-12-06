@@ -215,8 +215,9 @@ class WebSocketService {
 					};
 
 					this.ws.onmessage = (event) => {
-						// Before queueing: clock sync measures the round trip to here
-						const receivedAt = Date.now();
+						// Before queueing: clock sync measures the round trip to here, on the clock the
+						// request was stamped with (the monotonic clock, see serverClock.ts)
+						const receivedAt = serverClock.localNow();
 						try {
 							const message: IMessage<unknown> = JSON.parse(event.data);
 							serverClock.addAnswer(message, receivedAt);
@@ -1582,8 +1583,9 @@ class WebSocketService {
 		this.isSendingMessage = true;
 
 		try {
-			// As late as possible: clock sync measures the round trip from here
-			stampClientSentAt(message, Date.now());
+			// As late as possible: clock sync measures the round trip from here, on the clock
+			// its answer's receipt is read from (the monotonic clock, see serverClock.ts)
+			stampClientSentAt(message, serverClock.localNow());
 			this.ws.send(JSON.stringify(message));
 		} catch (error) {
 			console.error('Error sending message:', error);

@@ -31,6 +31,9 @@
  *                   (progress >= MIN_FINAL_PROGRESS), not partway along its route.
  *   CLOCK SYNC    — with a skewed page clock, the measured server clock offset matches the
  *                   skew (within CLOCK_SYNC_TOLERANCE_MS) before the click.
+ *   CLOCK STEP    — after the page's Date steps mid-game, the measured offset still matches
+ *                   the skew (within CLOCK_SYNC_TOLERANCE_MS): the game clock runs on the
+ *                   page's monotonic clock, which a wall-clock step doesn't move.
  *   LAUNCH LAG    — the server launches the fleet at the command's client cycle (within
  *                   LAUNCH_LAG_MAX_MS).
  * The timeline is attached as `fleet-motion-timeline-<variant>.json`.
@@ -104,6 +107,7 @@ const STALL_MIN_RATE = 0.25;
 /**
  * CLOCK SYNC: with a skewed page clock, the client's measured server clock offset must be
  * within this of the skew (server minus page clock = -clientClockSkewMs) before the click.
+ * CLOCK STEP uses it too, after the page's Date steps.
  */
 const CLOCK_SYNC_TOLERANCE_MS = 100;
 /**
@@ -111,6 +115,13 @@ const CLOCK_SYNC_TOLERANCE_MS = 100;
  * SEND_SHIPS command's clientCycle. With synced clocks the server launches at the client's cycle.
  */
 const LAUNCH_LAG_MAX_MS = 5;
+/**
+ * After the page's Date steps (clientClockStepMs), the game runs on for at least this many
+ * ticks and STEP_SETTLE_MS before the click, so a game clock that the step held still would
+ * send the command's cycle more than the server's tolerance behind.
+ */
+const STEP_SETTLE_TICKS = 6;
+const STEP_SETTLE_MS = 1000;
 const NOTABLE_CONSOLE =
 	/advancement|pending arrival|Syncing optimistically|FLEET_LAUNCHED|resolution|drift/i;
 
@@ -128,12 +139,19 @@ interface Variant {
 	 */
 	sendAfterTickMs: number | null;
 	/**
-	 * The page's clock runs this far off the server's (negative: behind), by overriding Date in
-	 * an init script, as on a machine whose clock is off. The client measures the offset and
-	 * runs its game clock on the server's clock, so its cycles still match the server's
-	 * (CLOCK SYNC, LAUNCH LAG).
+	 * The page's clock runs this far off the server's (negative: behind), by overriding Date and
+	 * performance.timeOrigin in an init script, as on a machine whose clock is off. The client
+	 * measures the offset and runs its game clock on the server's clock, so its cycles still
+	 * match the server's (CLOCK SYNC, LAUNCH LAG).
 	 */
 	clientClockSkewMs: number;
+	/**
+	 * The page's Date steps by this much (ms) mid-game, after clock sync and at least
+	 * STEP_SETTLE_MS before the click, as when the OS corrects the clock; performance.timeOrigin
+	 * stays put. The game clock runs on the monotonic clock, so it doesn't move (CLOCK STEP,
+	 * LAUNCH LAG). 0: no step.
+	 */
+	clientClockStepMs: number;
 	/** Fly to the planet and check the landing. False stops TAKEOFF_WINDOW_MS after the click. */
 	checkLanding: boolean;
 }
@@ -146,6 +164,7 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: null,
 		clientClockSkewMs: 0,
+		clientClockStepMs: 0,
 		checkLanding: true
 	},
 	{
@@ -155,6 +174,7 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: null,
 		clientClockSkewMs: 0,
+		clientClockStepMs: 0,
 		checkLanding: true
 	},
 	// The command carries the cycle of the tick ~150ms before the click; the server launches
@@ -167,6 +187,7 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: 150,
 		clientClockSkewMs: 0,
+		clientClockStepMs: 0,
 		checkLanding: true
 	},
 	{
@@ -176,6 +197,7 @@ const VARIANTS: Variant[] = [
 		destinationRank: 2,
 		sendAfterTickMs: 120,
 		clientClockSkewMs: 0,
+		clientClockStepMs: 0,
 		checkLanding: true
 	},
 	// The page's clock is 1.5s behind the server's: after clock sync the server still launches
@@ -187,6 +209,7 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: null,
 		clientClockSkewMs: -1500,
+		clientClockStepMs: 0,
 		checkLanding: true
 	},
 	// The page's clock is 1.5s ahead of the server's: the client must not reach the planet
@@ -198,12 +221,28 @@ const VARIANTS: Variant[] = [
 		destinationRank: 0,
 		sendAfterTickMs: null,
 		clientClockSkewMs: 1500,
+		clientClockStepMs: 0,
+		checkLanding: true
+	},
+	// The page's Date steps 3s back mid-game: the game clock keeps running on the monotonic
+	// clock, so the command's cycle is still the server's and the server launches at it
+	{
+		name: 'client-clock-steps-back',
+		oneWayMs: 20,
+		speed: VERY_FAST,
+		destinationRank: 0,
+		sendAfterTickMs: null,
+		clientClockSkewMs: 0,
+		clientClockStepMs: -3000,
 		checkLanding: true
 	}
 ];
 
 interface FleetDraw {
-	/** Page clock (Date; skewed in the client-clock-behind and client-clock-ahead variants). */
+	/**
+	 * Page clock (Date; skewed in the client-clock-behind/ahead variants, stepped in
+	 * client-clock-steps-back).
+	 */
 	wallMs: number;
 	/** Every fleet icon on the layer. */
 	icons: { id: number; visible: boolean; x: number; y: number }[];
@@ -294,16 +333,23 @@ function installDrawRecorder(page: Page) {
 	});
 }
 
-/** Init script: the page's Date runs `skewMs` off the real clock. */
+/**
+ * Init script: the page's Date and performance.timeOrigin run `skewMs` off the real clock (a
+ * machine whose clock is off at page load). `window.__stepPageClock(ms)` then steps Date only,
+ * as an OS clock correction would (timeOrigin is fixed at page load).
+ */
 function clockSkewScript(skewMs: number): string {
 	return `(() => {
 		const RealDate = Date;
-		const skew = ${skewMs};
+		let skew = ${skewMs};
 		class SkewedDate extends RealDate {
 			constructor(...args) { if (args.length === 0) super(RealDate.now() + skew); else super(...args); }
 			static now() { return RealDate.now() + skew; }
 		}
 		window.Date = SkewedDate;
+		const origin = performance.timeOrigin + ${skewMs};
+		Object.defineProperty(performance, 'timeOrigin', { get: () => origin, configurable: true });
+		window.__stepPageClock = (ms) => { skew += ms; };
 	})();`;
 }
 
@@ -387,9 +433,12 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 		}
 	});
 	await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
-	if (v.clientClockSkewMs !== 0) await context.addInitScript(clockSkewScript(v.clientClockSkewMs));
-	// Page timestamps (draws, model samples) on the real clock, like the frames and console
-	const real = (pageMs: number) => pageMs - v.clientClockSkewMs;
+	if (v.clientClockSkewMs !== 0 || v.clientClockStepMs !== 0) {
+		await context.addInitScript(clockSkewScript(v.clientClockSkewMs));
+	}
+	// Page timestamps (draws, model samples) on the real clock, like the frames and console. All
+	// of them are taken after the step, if any.
+	const real = (pageMs: number) => pageMs - v.clientClockSkewMs - v.clientClockStepMs;
 	await routeWithLatency(page, v.oneWayMs, frames);
 
 	// --- Start a pinned game ------------------------------------------------------------
@@ -424,6 +473,24 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 
 	// The client's measured server clock offset (CLOCK SYNC), before the click
 	const clockOffsetMs = await page.evaluate(() => window.__astriarchTest!.serverClockOffsetMs());
+	// Step the page's Date, then let the game run on (the click must not be right after it)
+	let steppedOffsetMs: number | null = null;
+	if (v.clientClockStepMs !== 0) {
+		steppedOffsetMs = await page.evaluate(
+			async ([stepMs, settleMs, settleTicks]) => {
+				const w = window as unknown as { __stepPageClock(ms: number): void };
+				const start = performance.now();
+				w.__stepPageClock(stepMs);
+				let ticks = 0;
+				while (ticks < settleTicks || performance.now() - start < settleMs) {
+					await window.__astriarchTest!.waitForNextTick(5_000);
+					ticks++;
+				}
+				return window.__astriarchTest!.serverClockOffsetMs();
+			},
+			[v.clientClockStepMs, STEP_SETTLE_MS, STEP_SETTLE_TICKS] as const
+		);
+	}
 
 	await page.evaluate(() => window.__astriarchTest!.startRecording());
 	await installDrawRecorder(page);
@@ -505,6 +572,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				travelMs,
 				sendClickMs,
 				clockOffsetMs,
+				steppedOffsetMs,
 				launchedMs,
 				resolvedMs,
 				arrivedMs,
@@ -600,6 +668,22 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				`CLOCK SYNC: the client measured a server clock offset of ` +
 					(clockOffsetMs === null ? 'nothing' : `${Math.round(clockOffsetMs)}ms`) +
 					` before the click (${expectedOffsetMs}ms ± ${CLOCK_SYNC_TOLERANCE_MS}ms expected)`
+			);
+		}
+	}
+
+	// CLOCK STEP: the page's Date step didn't move the measured offset.
+	if (v.clientClockStepMs !== 0) {
+		const expectedOffsetMs = -v.clientClockSkewMs;
+		if (
+			steppedOffsetMs === null ||
+			Math.abs(steppedOffsetMs - expectedOffsetMs) > CLOCK_SYNC_TOLERANCE_MS
+		) {
+			failures.push(
+				`CLOCK STEP: after the page's Date stepped ${v.clientClockStepMs}ms the client measured ` +
+					`a server clock offset of ` +
+					(steppedOffsetMs === null ? 'nothing' : `${Math.round(steppedOffsetMs)}ms`) +
+					` (${expectedOffsetMs}ms ± ${CLOCK_SYNC_TOLERANCE_MS}ms expected)`
 			);
 		}
 	}

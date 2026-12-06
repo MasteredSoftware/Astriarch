@@ -140,26 +140,74 @@ describe('ServerClock', () => {
 		vi.restoreAllMocks();
 	});
 
-	function clockAt(start: number) {
+	/**
+	 * A clock on an injected local (monotonic) clock starting at `start`, and a wall clock
+	 * that runs with it, `wallAhead` ms ahead, until stepped.
+	 */
+	function clockAt(start: number, { wallAhead = 0 } = {}) {
 		let local = start;
-		const clock = new ServerClock(() => local);
+		let wallOffset = wallAhead;
+		const clock = new ServerClock(
+			() => local,
+			() => local + wallOffset
+		);
 		return {
 			clock,
+			/** Both clocks run on by `ms`. */
 			advance(ms: number) {
 				local += ms;
 			},
+			/** Only the wall clock moves (it was set, or the monotonic clock paused in a sleep). */
+			stepWall(ms: number) {
+				wallOffset += ms;
+			},
 			get local() {
 				return local;
+			},
+			get wall() {
+				return local + wallOffset;
 			}
 		};
 	}
 
-	it('runs on the local clock before any sample', () => {
-		const t = clockAt(1000);
-		expect(t.clock.now()).toBe(1000);
+	it('runs on the wall clock before any sample', () => {
+		const t = clockAt(1000, { wallAhead: 500 });
+		expect(t.clock.now()).toBe(1500);
 		t.advance(250);
-		expect(t.clock.now()).toBe(1250);
+		expect(t.clock.now()).toBe(1750);
 		expect(t.clock.offsetMs).toBeNull();
+	});
+
+	it("a wall-clock step doesn't move the game clock", () => {
+		for (const step of [10_000, -10_000]) {
+			const t = clockAt(1200);
+			t.clock.addSample(sample(1000, 5000));
+			const before = t.clock.now();
+			t.stepWall(step);
+			t.advance(1000);
+			expect(t.clock.now() - before).toBeCloseTo(1000);
+			expect(t.clock.offsetMs).toBeCloseTo(5000);
+		}
+	});
+
+	it('after the monotonic clock pauses (sleep), the first sample steps it forward to server time', () => {
+		// Server time is the true local time + 5000
+		const t = clockAt(100_110);
+		// A fast round trip (10ms) before the sleep
+		t.clock.addSample(sample(100_000, 5000, { toServer: 5, fromServer: 5 }));
+		t.advance(1000);
+		const before = t.clock.now();
+		// 60s asleep: wall and server time ran on, the monotonic clock didn't
+		t.stepWall(60_000);
+		const server = () => t.local + 65_000;
+		t.advance(500);
+		// A slower round trip (100ms) after waking: the young-looking pre-sleep sample must not win
+		t.clock.addSample(sample(t.local - 200, 65_000));
+		const now = t.clock.now();
+		expect(now).toBeGreaterThan(before);
+		expect(Math.abs(now - server())).toBeLessThanOrEqual(50);
+		t.advance(1000);
+		expect(Math.abs(t.clock.now() - server())).toBeLessThanOrEqual(50);
 	});
 
 	it('steps to the first sample', () => {
@@ -285,10 +333,25 @@ describe('ServerClock', () => {
 		}
 	});
 
-	it('reads Date.now() at call time by default', () => {
+	it('by default measures against performance.timeOrigin + performance.now(), and uses Date.now() before any sample', () => {
+		let mono = 1000;
+		// The wall clock reads 300ms more than the monotonic clock
+		let wall = performance.timeOrigin + mono + 300;
+		vi.spyOn(performance, 'now').mockImplementation(() => mono);
+		vi.spyOn(Date, 'now').mockImplementation(() => wall);
 		const clock = new ServerClock();
-		vi.spyOn(Date, 'now').mockReturnValue(4_000_000_000_000);
-		expect(clock.now()).toBe(4_000_000_000_000);
+		expect(clock.now()).toBe(wall);
+		const local = () => performance.timeOrigin + mono;
+		expect(clock.localNow()).toBe(local());
+		// The server is 5000ms ahead of the monotonic clock
+		// Sent 200ms ago (sample()'s default round trip, including processing)
+		mono += 200;
+		clock.addSample(sample(local() - 200, 5000));
+		expect(clock.offsetMs).toBeCloseTo(5000);
+		// The wall clock steps back 10s: the game clock runs on
+		wall -= 10_000;
+		mono += 1000;
+		expect(clock.now()).toBeCloseTo(local() + 5000);
 	});
 });
 

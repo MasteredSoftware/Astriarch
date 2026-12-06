@@ -1,5 +1,16 @@
 import { MESSAGE_TYPE, type ClockSyncFields, type IMessage } from 'astriarch-engine';
 
+/**
+ * The page's monotonic clock on the epoch scale (ms). Unlike Date.now(), setting the
+ * computer's clock doesn't move it, so neither does a wall-clock step reach the game
+ * clock or the round-trip measurements. On some platforms it doesn't advance while the
+ * computer sleeps; the first sample after waking corrects that (see ServerClock).
+ * Read at call time, so a replaced performance.now() (tests) is used.
+ */
+export function monotonicEpochNow(): number {
+	return performance.timeOrigin + performance.now();
+}
+
 /** The offset comes from the lowest round trip among this many latest samples. */
 export const CLOCK_SAMPLE_WINDOW = 8;
 /** Samples older than this (ms, by when they were received) are not used. */
@@ -23,15 +34,18 @@ export const CLOCK_STEP_THRESHOLD_MS = 1_000;
  */
 export const CLOCK_STEP_MARGIN_MS = 50;
 
-/** One request/answer round trip, all times in ms since the epoch. */
+/**
+ * One request/answer round trip, in ms: server times since the epoch, client times on
+ * the client's local clock (ServerClock.localNow()).
+ */
 export interface ClockSample {
-	/** When the client sent the request (client clock). */
+	/** When the client sent the request (local clock). */
 	clientSentAt: number;
 	/** When the server received it (server clock). */
 	serverReceivedAt: number;
 	/** When the server sent the answer (server clock). */
 	serverSentAt: number;
-	/** When the client received the answer (client clock). */
+	/** When the client received the answer (local clock). */
 	clientReceivedAt: number;
 }
 
@@ -50,9 +64,10 @@ interface MeasuredSample {
  *
  * A sample's true offset lies within ±rtt/2 of its measured one. When a new
  * sample's bounds don't overlap the current estimate's (plus CLOCK_STEP_MARGIN_MS),
- * one side's clock stepped, so the older samples are dropped. Samples received
- * after the new one (by the local clock, which stepped back) are dropped too, and
- * estimate() skips samples received after `now`.
+ * a clock stepped (the server's, or the local clock paused while the computer slept),
+ * so the older samples are dropped. Samples received after the new one (by the local
+ * clock, which stepped back) are dropped too, and estimate() skips samples received
+ * after `now`.
  */
 export class ClockOffsetEstimator {
 	private samples: MeasuredSample[] = [];
@@ -103,7 +118,15 @@ export class ClockOffsetEstimator {
  * jump is eased on the map). A backward correction up to CLOCK_STEP_THRESHOLD_MS is
  * slewed at CLOCK_SLEW_RATE; a larger one is applied at once. now() never goes
  * backwards: after a backward step it holds still until it catches up, so the engine
- * never sees time run backwards. Before any sample it is the local clock.
+ * never sees time run backwards.
+ *
+ * The local clock is the page's monotonic clock (monotonicEpochNow), so a change to
+ * the computer's wall clock never reaches the game clock. The request's send time and
+ * the answer's receive time must be read from the same clock (localNow()). Before any
+ * sample it is the wall clock: performance.timeOrigin can be off after earlier sleeps,
+ * and after the first sample any constant error in it is part of the offset. Where
+ * the monotonic clock pauses while the computer sleeps, the clock is behind by the
+ * sleep after waking, until the next sample steps it forward.
  */
 export class ServerClock {
 	private readonly estimator = new ClockOffsetEstimator();
@@ -113,12 +136,20 @@ export class ServerClock {
 	private lastLocal: number | null = null;
 	private lastNow = -Infinity;
 
-	/** `localNow` is read at call time, so a replaced Date.now() (tests) is used. */
-	constructor(private readonly localNow: () => number = () => Date.now()) {}
+	/** Both clocks are read at call time, so replaced ones (tests) are used. */
+	constructor(
+		private readonly readLocal: () => number = monotonicEpochNow,
+		private readonly readWall: () => number = () => Date.now()
+	) {}
+
+	/** The local clock (ms): stamp requests and answers with this (see ClockSample). */
+	localNow(): number {
+		return this.readLocal();
+	}
 
 	/** Adds a round-trip sample and moves the target offset to the new estimate. */
 	addSample(sample: ClockSample): void {
-		const local = this.localNow();
+		const local = this.readLocal();
 		this.slew(local);
 		if (!this.estimator.add(sample)) return;
 		const estimate = this.estimator.estimate(local);
@@ -146,16 +177,19 @@ export class ServerClock {
 
 	/** The server's time now (ms since the epoch), never less than the last answer. */
 	now(): number {
-		const local = this.localNow();
+		const local = this.readLocal();
 		this.slew(local);
-		const now = Math.max(local + (this.offset ?? 0), this.lastNow);
+		const now = Math.max(
+			this.offset === null ? this.readWall() : local + this.offset,
+			this.lastNow
+		);
 		this.lastNow = now;
 		return now;
 	}
 
 	/** The offset applied now (server minus local clock, ms), or null before any sample. */
 	get offsetMs(): number | null {
-		this.slew(this.localNow());
+		this.slew(this.readLocal());
 		return this.offset;
 	}
 
@@ -206,7 +240,10 @@ export function clockSampleFrom(
 	return { clientSentAt, serverReceivedAt, serverSentAt, clientReceivedAt };
 }
 
-/** Stamps a request the server answers with clock-sync fields with `clientSentAt` = `now`. */
+/**
+ * Stamps a request the server answers with clock-sync fields with `clientSentAt` = `now`
+ * (ServerClock.localNow(): the clock its answer's receive time is read from).
+ */
 export function stampClientSentAt(message: IMessage<unknown>, now: number): void {
 	if (!REQUESTS_WITH_CLOCK_SYNC.has(message.type)) return;
 	const payload = message.payload;
