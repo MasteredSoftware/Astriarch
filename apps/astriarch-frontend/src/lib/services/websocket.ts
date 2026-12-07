@@ -828,6 +828,7 @@ class WebSocketService {
 						if (message.payload.gameState) {
 							// The server sends a ClientModelData (player-specific view of the game)
 							const clientGameState = message.payload.gameState as ClientModelData;
+							gameActions.clearGameSpeedSwitches();
 							clientGameModel.set(clientGameState);
 
 							isGameRunning.set(true);
@@ -883,6 +884,7 @@ class WebSocketService {
 
 						// Update the main game stores for multiplayer
 						const clientGameState = payload.clientGameModel as ClientModelData;
+						gameActions.clearGameSpeedSwitches();
 						clientGameModel.set(clientGameState);
 
 						// Don't automatically set game as running - wait for server to tell us
@@ -1189,20 +1191,10 @@ class WebSocketService {
 
 			case MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT:
 				if (isGameSpeedAdjustment(message)) {
-					const { newSpeed, playerId } = message.payload;
+					const { newSpeed, playerId, switchedAt } = message.payload;
 
-					// Update the client game model's game speed directly
-					const currentClientModel = get(clientGameModel);
-					if (currentClientModel) {
-						const updatedClientModel = {
-							...currentClientModel,
-							gameOptions: {
-								...currentClientModel.gameOptions,
-								gameSpeed: newSpeed
-							}
-						};
-						clientGameModel.set(updatedClientModel);
-					}
+					// The game switches speed at the server's switch point, not on arrival
+					gameActions.applyServerGameSpeed(newSpeed, switchedAt);
 
 					// Optional: Show notification about who changed the speed
 					if (playerId) {

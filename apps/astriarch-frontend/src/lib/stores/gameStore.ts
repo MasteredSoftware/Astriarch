@@ -1,11 +1,11 @@
 import { writable, derived, type Writable } from 'svelte/store';
 import {
-	advanceClientGameModelTime,
 	getPlayerTotalResources,
 	getPlayerTotalResourceProductionPerTurn,
 	getPlayerTotalPopulation,
 	Grid,
 	type ClientModelData,
+	type GameSpeed,
 	ResearchType,
 	GALAXY_WIDTH,
 	GALAXY_HEIGHT,
@@ -24,6 +24,7 @@ import {
 import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { createFixedTickLoop } from '#lib/stores/fixedTickLoop.ts';
 import { ArrivalRetrySchedule } from '#lib/stores/arrivalRetry.ts';
+import { GameSpeedSwitches } from '#lib/stores/gameSpeedSwitch.ts';
 
 // Game state stores
 export const clientGameModel = instrumentStore(
@@ -271,7 +272,32 @@ export const gameActions = {
 		gameLoop.start();
 	},
 
-	// Game speed adjustment with optimistic update
+	/**
+	 * A speed change from the server. The game switches speed at server time `switchedAt`:
+	 * the game tick advances at the old speed up to it, then at the new speed (see
+	 * gameSpeedSwitch.ts). Without a switch point, or while the game loop is stopped, the new
+	 * speed applies at once.
+	 */
+	applyServerGameSpeed(newSpeed: GameSpeed, switchedAt?: number) {
+		const cgm = get(clientGameModel);
+		if (!cgm) return;
+		if (switchedAt !== undefined && get(isGameRunning)) {
+			gameSpeedSwitches.add({ newSpeed, switchedAt });
+			return;
+		}
+		clientGameModel.set({ ...cgm, gameOptions: { ...cgm.gameOptions, gameSpeed: newSpeed } });
+	},
+
+	/** Drops speed changes still waiting for their switch point (a new or resumed game). */
+	clearGameSpeedSwitches() {
+		gameSpeedSwitches.clear();
+	},
+
+	/**
+	 * Asks the server to change the game speed. The model's speed changes when the server's
+	 * answer arrives, at the server's switch point (see applyServerGameSpeed()), not here: an
+	 * optimistic change would run the client at the new speed before the server switches.
+	 */
 	setGameSpeed(newSpeed: number) {
 		const cgm = get(clientGameModel);
 		if (!cgm) return;
@@ -288,17 +314,7 @@ export const gameActions = {
 		const gameSpeedEnum = gameSpeedMap[newSpeed as keyof typeof gameSpeedMap];
 		if (!gameSpeedEnum) return;
 
-		// Optimistic update - immediately update the client game model
-		const updatedCgm = {
-			...cgm,
-			gameOptions: {
-				...cgm.gameOptions,
-				gameSpeed: gameSpeedEnum
-			}
-		};
-		clientGameModel.set(updatedCgm);
-
-		// Send to server for persistence and broadcast
+		// The server switches speed and broadcasts it to every player (this one included)
 		webSocketService.setGameSpeed(gameSpeedEnum);
 	}
 };
@@ -329,6 +345,9 @@ const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
 // instead of waiting for the host's next 10s advance or the 15s state sync.
 const arrivalRetry = new ArrivalRetrySchedule();
 
+// Speed changes from the server, applied by the game tick at their switch point
+const gameSpeedSwitches = new GameSpeedSwitches();
+
 /** One game clock tick. Returns false to stop the loop. */
 function gameTick(): boolean {
 	perfCount('gameLoop.tick');
@@ -346,7 +365,8 @@ function gameTick(): boolean {
 		const advanceStart = perfStart();
 		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts).
 		// The engine never moves the model back: after a state sync ahead of this clock it holds.
-		const result = advanceClientGameModelTime(cgm, grid, serverClock.now());
+		// A speed change from the server switches at its switch point (see gameSpeedSwitch.ts).
+		const result = gameSpeedSwitches.advance(cgm, grid, serverClock.now());
 		perfEnd('engine.advanceClientGameModelTime', advanceStart);
 		clientGameModel.set(result.clientGameModel);
 

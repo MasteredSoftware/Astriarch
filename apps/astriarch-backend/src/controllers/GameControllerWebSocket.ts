@@ -491,62 +491,41 @@ export class GameController {
     }
   }
 
-  static async adjustGameSpeed(sessionId: string, payload: any): Promise<GameResult> {
-    try {
-      if (!payload || typeof payload.newSpeed !== "number") {
-        return { success: false, error: "Invalid game speed adjustment request" };
-      }
-
-      const { gameId, newSpeed } = payload;
-
-      if (!gameId) {
-        return { success: false, error: "Game ID is required" };
-      }
-
-      // Validate the speed value using the GameSpeed enum
-      if (!Object.values(engine.GameSpeed).includes(newSpeed)) {
-        return { success: false, error: "Invalid game speed value" };
-      }
-
-      // Find the game
-      const game = await ServerGameModel.findById(gameId);
-      if (!game) {
-        return { success: false, error: "Game not found" };
-      }
-
-      // Find player by sessionId
-      const player = game.players?.find((p) => p.sessionId === sessionId);
-      if (!player) {
-        return { success: false, error: "Player not found in game" };
-      }
-
-      // Update the game speed in the game's options
-      if (!game.gameOptions) {
-        return { success: false, error: "Game options not found" };
-      }
-
-      game.gameOptions.gameSpeed = newSpeed;
-
-      // Also update the game speed in the game state model data to keep them in sync
-      if (game.gameState && typeof game.gameState === "object" && "gameOptions" in game.gameState) {
-        (game.gameState as any).gameOptions.gameSpeed = newSpeed;
-      }
-
-      game.lastActivity = new Date();
-
-      // Save the updated game
-      await persistGame(game);
-
-      logger.info(`Game speed changed to ${newSpeed} in game ${gameId} by player ${player.name}`);
-      return {
-        success: true,
-        game,
-        gameData: game.gameState as engine.ModelData,
-      };
-    } catch (error) {
-      logger.error("Error adjusting game speed:", error);
-      return { success: false, error: "Failed to adjust game speed" };
+  /**
+   * Changes the game's speed at the server's current time. The game first advances to that
+   * time at the old speed (as for any command), so the time since the last snapshot counts at
+   * the speed it ran at; the new speed applies from there. The result's gameData carries the
+   * switch point (lastSnapshotTime and currentCycle) for the clients.
+   */
+  static async adjustGameSpeed(
+    sessionId: string,
+    payload: any,
+  ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>>> {
+    if (!payload || typeof payload.newSpeed !== "number") {
+      return { success: false, error: "Invalid game speed adjustment request" };
     }
+
+    const { gameId, newSpeed } = payload;
+
+    if (!gameId) {
+      return { success: false, error: "Game ID is required" };
+    }
+
+    // Validate the speed value using the GameSpeed enum
+    if (!Object.values(engine.GameSpeed).includes(newSpeed)) {
+      return { success: false, error: "Invalid game speed value" };
+    }
+
+    const result = await GameController.advanceGameStateWithOptionalCommand(gameId, {
+      sessionId,
+      gameSpeed: newSpeed,
+    });
+    if (result.success) {
+      logger.info(
+        `Game speed changed to ${newSpeed} in game ${gameId} at cycle ${result.gameData?.currentCycle} (server time ${result.gameData?.lastSnapshotTime})`,
+      );
+    }
+    return result;
   }
 
   // ==========================================
@@ -633,7 +612,8 @@ export class GameController {
    *
    * @param gameId - ID of the game
    * @param options - Optional parameters for command processing; `receivedAt` is when the
-   *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle
+   *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle;
+   *   `gameSpeed` switches the game to that speed once time has advanced (at the old speed)
    * @returns GameResult with events, destroyed players, and game end conditions
    *
    * Time always advances to the server's own clock: a client cycle ahead of it would move the
@@ -645,6 +625,7 @@ export class GameController {
       sessionId?: string;
       command?: GameCommand;
       receivedAt?: number;
+      gameSpeed?: engine.GameSpeed;
     },
   ): Promise<
     GameResult & {
@@ -666,8 +647,8 @@ export class GameController {
 
       // Use concurrency protection to safely update game state
       const updatedGame = await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
-        // If a command is being processed, validate the player
-        if (options?.command && options?.sessionId) {
+        // If a command or speed change is being processed, validate the player
+        if ((options?.command || options?.gameSpeed !== undefined) && options?.sessionId) {
           const player = game.players?.find((p) => p.sessionId === options.sessionId);
           if (!player) {
             commandError = {
@@ -717,6 +698,12 @@ export class GameController {
 
         // Start with time-based events
         allEvents = [...timeBasedEvents];
+
+        // A speed change applies from the time just advanced to: the time before it ran at the
+        // old speed (see adjustGameSpeed())
+        if (options?.gameSpeed !== undefined) {
+          gameModelData.modelData.gameOptions.gameSpeed = options.gameSpeed;
+        }
 
         // STEP 2: Process command if provided
         if (options?.command) {
@@ -774,6 +761,7 @@ export class GameController {
         return {
           gameState: gameModelData.modelData,
           lastActivity: new Date(),
+          ...(options?.gameSpeed !== undefined && { "gameOptions.gameSpeed": options.gameSpeed }),
           ...(timeAdvanceResult.gameEndConditions.gameEnded && { status: "completed" as const }),
         };
       });

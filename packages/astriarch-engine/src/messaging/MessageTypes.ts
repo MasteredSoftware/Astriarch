@@ -190,6 +190,13 @@ export interface IChangePlayerNamePayload {
 export interface IGameSpeedAdjustmentPayload {
   newSpeed: GameSpeed;
   playerId?: string; // Optional: track who requested the change
+  /**
+   * Server to client: the server time (ms since the epoch) the new speed applies from. The
+   * game ran at the old speed until then.
+   */
+  switchedAt?: number;
+  /** Server to client: the game's cycle at switchedAt. */
+  switchCycle?: number;
 }
 
 export interface IGameStateUpdatePayload {
