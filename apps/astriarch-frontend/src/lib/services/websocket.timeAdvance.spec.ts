@@ -1,6 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { writable } from 'svelte/store';
-import { MESSAGE_TYPE, type ClockSyncFields, type IMessage } from 'astriarch-engine';
+import {
+	ClientEventType,
+	GameCommandType,
+	MESSAGE_TYPE,
+	type ClientEvent,
+	type ClockSyncFields,
+	type IMessage,
+	type SetWaypointCommand
+} from 'astriarch-engine';
+import { TIME_ADVANCE_STALE_MS } from './timeAdvanceRequests';
 
 // websocket.ts and gameStore.ts import each other; the time-advance path doesn't
 // touch the game stores, so stand them in.
@@ -8,7 +17,11 @@ vi.mock('#lib/stores/gameStore.ts', () => ({
 	clientGameModel: writable(null),
 	isGameRunning: writable(false),
 	gameGrid: writable(null),
-	gameActions: {}
+	gameActions: {
+		pauseGame: vi.fn(),
+		resumeGame: vi.fn(),
+		clearPendingArrivalFleet: vi.fn(() => false)
+	}
 }));
 
 /** A socket that records sent frames and lets the test open it and deliver answers. */
@@ -155,6 +168,82 @@ describe('WebSocketService time advances', () => {
 		});
 		await flush();
 		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(2);
+	});
+
+	it("a wall-clock step back doesn't hold a lost time advance in flight", async () => {
+		let mono = 1000;
+		let wall = performance.timeOrigin + mono;
+		vi.spyOn(performance, 'now').mockImplementation(() => mono);
+		vi.spyOn(Date, 'now').mockImplementation(() => wall);
+		const { service, ws } = await connected();
+
+		service.requestGameTimeAdvancement();
+		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(1);
+
+		// The wall clock steps 10s back; the answer never comes
+		wall -= 10_000;
+		mono += TIME_ADVANCE_STALE_MS + 1;
+		wall += TIME_ADVANCE_STALE_MS + 1;
+
+		// Stale on the monotonic clock, so the lost request no longer blocks this one
+		service.requestGameTimeAdvancement();
+		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(2);
+	});
+});
+
+describe('WebSocketService command round trips', () => {
+	it("a wall-clock step forward doesn't inflate the command round trip", async () => {
+		let mono = 1000;
+		let wall = performance.timeOrigin + mono;
+		vi.spyOn(performance, 'now').mockImplementation(() => mono);
+		vi.spyOn(Date, 'now').mockImplementation(() => wall);
+		const { service, ws } = await connected();
+		const { clientGameModel, gameGrid } = await import('#lib/stores/gameStore.ts');
+		const { serverRoundTrip, DEFAULT_ROUND_TRIP_MS, ROUND_TRIP_SMOOTHING } = await import(
+			'./serverRoundTrip'
+		);
+		// Only what sendCommand and the CLIENT_EVENT path read
+		const model = {
+			currentCycle: 0,
+			mainPlayer: { lastEventChecksum: '' },
+			mainPlayerOwnedPlanets: {}
+		};
+		(clientGameModel as unknown as { set(v: unknown): void }).set(model);
+		(gameGrid as unknown as { set(v: unknown): void }).set({});
+		const event = {
+			type: ClientEventType.WAYPOINT_SET,
+			affectedPlayerIds: [],
+			data: { planetId: 1, waypointPlanetId: 2 }
+		} as unknown as ClientEvent;
+		// The engine instance websocket.ts loaded (connected() resets the module registry)
+		const { CommandProcessor } = await import('astriarch-engine');
+		vi.spyOn(CommandProcessor, 'processCommand').mockReturnValue({
+			success: true,
+			events: [event]
+		});
+
+		const command = {
+			type: GameCommandType.SET_WAYPOINT,
+			playerId: 'p1',
+			timestamp: Date.now(),
+			planetId: 1,
+			waypointPlanetId: 2
+		} as unknown as SetWaypointCommand;
+		const commandId = service.sendCommand(command);
+		expect(commandId).not.toBeNull();
+
+		// The server answers 200ms later, while the wall clock steps 10s forward
+		mono += 200;
+		wall += 10_200;
+		ws.answer(MESSAGE_TYPE.CLIENT_EVENT, {
+			events: [{ ...event, sourceCommandId: commandId }],
+			currentCycle: 0
+		});
+		await flush();
+
+		expect(serverRoundTrip.samples).toBe(1);
+		const expected = DEFAULT_ROUND_TRIP_MS + (200 - DEFAULT_ROUND_TRIP_MS) * ROUND_TRIP_SMOOTHING;
+		expect(serverRoundTrip.ms).toBeCloseTo(expected);
 	});
 });
 

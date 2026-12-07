@@ -114,7 +114,7 @@ class WebSocketService {
 			// clientSentAt is stamped on this object when it goes out (processNextOutgoingMessage)
 			return payload;
 		},
-		now: () => Date.now(),
+		now: () => serverClock.localNow(),
 		recordArrivalResolution
 	});
 	/** Build Next Ship auto-queue state machine (see buildNextShipAutoQueue.ts). */
@@ -126,7 +126,13 @@ class WebSocketService {
 	});
 	private pendingCommands = new Map<
 		string,
-		{ timestamp: number; type: GameCommandType; events: ClientEvent[]; acked: boolean }
+		{
+			/** When the command was sent: local monotonic clock (serverClock.localNow()). */
+			timestamp: number;
+			type: GameCommandType;
+			events: ClientEvent[];
+			acked: boolean;
+		}
 	>(); // Track optimistically applied commands
 
 	// Debounce state for planet ships checksum checks (per-planet, 10s interval)
@@ -1326,7 +1332,7 @@ class WebSocketService {
 				// Remove matched commands from pending (server confirmed them)
 				for (const commandId of matchedCommandIds) {
 					const pending = this.pendingCommands.get(commandId);
-					if (pending) serverRoundTrip.record(Date.now() - pending.timestamp);
+					if (pending) serverRoundTrip.record(serverClock.localNow() - pending.timestamp);
 					console.log(
 						`✅ Server confirmed optimistic command [${commandId}] of type ${pending?.type}`
 					);
@@ -1426,7 +1432,7 @@ class WebSocketService {
 				const pending = this.pendingCommands.get(payload.commandId);
 
 				if (pending) {
-					const latency = Date.now() - pending.timestamp;
+					const latency = serverClock.localNow() - pending.timestamp;
 					console.log(
 						`✅ Command ACK received for [${payload.commandId}] type ${pending.type} (latency: ${latency}ms)`
 					);
@@ -1991,7 +1997,7 @@ class WebSocketService {
 
 			// Track this command as pending
 			this.pendingCommands.set(command.commandId, {
-				timestamp: Date.now(),
+				timestamp: serverClock.localNow(),
 				type: command.type,
 				events: result.events,
 				acked: false
@@ -2152,8 +2158,9 @@ class WebSocketService {
 	 * so the user sees corrected fleet data before trying to send ships.
 	 */
 	checkPlanetShipsChecksum(planetId: number) {
-		// Debounce: skip if we checked this planet recently
-		const now = Date.now();
+		// Debounce: skip if we checked this planet recently (monotonic, so a wall-clock step
+		// doesn't skip or repeat checks)
+		const now = serverClock.localNow();
 		const lastCheck = this._lastChecksumCheckByPlanet.get(planetId) ?? 0;
 		if (now - lastCheck < WebSocketService.CHECKSUM_CHECK_DEBOUNCE_MS) {
 			return;

@@ -14,6 +14,10 @@ export interface TimeAdvanceRequestsDeps {
 	 * echoes it in the answer). May throw (e.g. no active game).
 	 */
 	send(): ClockSyncFields;
+	/**
+	 * The current time (ms) on a monotonic clock (ServerClock.localNow()), so a
+	 * wall-clock step doesn't age or freeze a request.
+	 */
 	now(): number;
 	/** Records how long (ms) after its request was sent an arrival was resolved. */
 	recordArrivalResolution(sinceRequestMs: number): void;

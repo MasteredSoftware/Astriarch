@@ -316,7 +316,7 @@ function get<T>(store: { subscribe: (fn: (value: T) => void) => () => void }): T
 // to that. Smooth fleet motion between ticks is the canvas's job (see GalaxyCanvas).
 
 // Track fleets that have arrived at unowned planets and are awaiting server conflict resolution.
-// Maps fleet ID → timestamp when arrival was first detected.
+// Maps fleet ID → timestamp (serverClock.localNow()) when arrival was first detected.
 const pendingArrivalFleets = new Map<number, number>();
 
 // How long to wait for server confirmation before requesting a full state sync (ms)
@@ -385,7 +385,8 @@ function gameTick(): boolean {
 		if (result.fleetsArrivingOnUnownedPlanets.length > 0) {
 			// Track newly arriving fleets and request server time advancement only for new ones
 			let hasNewArrivals = false;
-			const now = Date.now();
+			// Durations on the local monotonic clock, so a wall-clock step doesn't age or freeze them
+			const now = serverClock.localNow();
 			for (const fleet of result.fleetsArrivingOnUnownedPlanets) {
 				if (!pendingArrivalFleets.has(fleet.id)) {
 					pendingArrivalFleets.set(fleet.id, now);
@@ -402,7 +403,7 @@ function gameTick(): boolean {
 		// Check for pending arrival fleets that have been waiting too long
 		// This handles edge cases where the server event was lost or never sent
 		if (pendingArrivalFleets.size > 0) {
-			const now = Date.now();
+			const now = serverClock.localNow();
 			let hasTimedOut = false;
 			for (const [fleetId, timestamp] of pendingArrivalFleets) {
 				if (now - timestamp > PENDING_ARRIVAL_TIMEOUT_MS) {
