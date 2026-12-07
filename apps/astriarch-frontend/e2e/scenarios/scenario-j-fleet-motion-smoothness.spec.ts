@@ -36,6 +36,9 @@
  *                   page's monotonic clock, which a wall-clock step doesn't move.
  *   LAUNCH LAG    — the server launches the fleet at the command's client cycle (within
  *                   LAUNCH_LAG_MAX_MS).
+ *   LANDING DELAY — the server resolves the arrival within a round trip (plus
+ *                   LANDING_DELAY_SLACK_MS) of the client's model reaching the planet; in
+ *                   speed-change-in-flight, also after the game speed changes mid-flight.
  * The timeline is attached as `fleet-motion-timeline-<variant>.json`.
  */
 
@@ -67,6 +70,7 @@ const SEED = 20261125;
 const BACKEND_PORT = process.env.TEST_BACKEND_PORT ?? '8002';
 /** Game speed option values (GameSpeed) and their ms per cycle. */
 const VERY_FAST = { option: '5', msPerCycle: 10_000 };
+const FAST = { option: '4', msPerCycle: 20_000 };
 const NORMAL = { option: '3', msPerCycle: 30_000 };
 /** Largest backward step allowed between two draws, as a fraction of the route. */
 const BACKWARD_TOLERANCE = 0.002;
@@ -154,6 +158,14 @@ interface Variant {
 	clientClockStepMs: number;
 	/** Fly to the planet and check the landing. False stops TAKEOFF_WINDOW_MS after the click. */
 	checkLanding: boolean;
+	/**
+	 * Change the game speed (with the in-game speed slider) this long after FLEET_LAUNCHED,
+	 * while the fleet flies. The server's last snapshot is then that long before the change
+	 * (the SEND_SHIPS command advanced it), so a server that counted that time at the new
+	 * speed would fall behind or ahead of the client and resolve the arrival late (LANDING
+	 * DELAY). Null: no change. Must be after TAKEOFF_WINDOW_MS (TAKEOFF STALL uses `speed`).
+	 */
+	speedChange: { to: { option: string; msPerCycle: number }; afterLaunchMs: number } | null;
 }
 
 const VARIANTS: Variant[] = [
@@ -165,7 +177,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: null,
 		clientClockSkewMs: 0,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	{
 		name: 'no-added-latency',
@@ -175,7 +188,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: null,
 		clientClockSkewMs: 0,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	// The command carries the cycle of the tick ~150ms before the click; the server launches
 	// at that cycle (within its tolerance), and its FLEET_LAUNCHED arrives before the client's
@@ -188,7 +202,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: 150,
 		clientClockSkewMs: 0,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	{
 		name: 'normal-speed-far',
@@ -198,7 +213,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: 120,
 		clientClockSkewMs: 0,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	// The page's clock is 1.5s behind the server's: after clock sync the server still launches
 	// at the client's cycle, and the first time advance resolves the arrival
@@ -210,7 +226,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: null,
 		clientClockSkewMs: -1500,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	// The page's clock is 1.5s ahead of the server's: the client must not reach the planet
 	// before the server can resolve it
@@ -222,7 +239,8 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: null,
 		clientClockSkewMs: 1500,
 		clientClockStepMs: 0,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
 	},
 	// The page's Date steps 3s back mid-game: the game clock keeps running on the monotonic
 	// clock, so the command's cycle is still the server's and the server launches at it
@@ -234,7 +252,22 @@ const VARIANTS: Variant[] = [
 		sendAfterTickMs: null,
 		clientClockSkewMs: 0,
 		clientClockStepMs: -3000,
-		checkLanding: true
+		checkLanding: true,
+		speedChange: null
+	},
+	// The game slows from speed 5 to 4 mid-flight, 3.5s after the server's last snapshot: the
+	// server and every client switch at the same point, so the arrival still resolves on the
+	// client's first request
+	{
+		name: 'speed-change-in-flight',
+		oneWayMs: 20,
+		speed: VERY_FAST,
+		destinationRank: 0,
+		sendAfterTickMs: null,
+		clientClockSkewMs: 0,
+		clientClockStepMs: 0,
+		checkLanding: true,
+		speedChange: { to: FAST, afterLaunchMs: 3500 }
 	}
 ];
 
@@ -514,11 +547,46 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 
 	// A fleet without propulsion research flies 1 parsec per cycle
 	const travelMs = (fleet.totalTravelDistance ?? 1) * v.speed.msPerCycle;
+	// Change the game speed mid-flight, afterLaunchMs after FLEET_LAUNCHED reached the page
+	let speedChangedMs: number | null = null;
+	if (v.speedChange) {
+		const launchFrame = () =>
+			frames.find(
+				(f) =>
+					f.dir === 'to-page' && f.wallMs >= sendClickMs && f.events?.includes('FLEET_LAUNCHED')
+			);
+		await expect.poll(() => launchFrame() !== undefined, { timeout: 10_000 }).toBe(true);
+		await page.waitForTimeout(
+			Math.max(0, launchFrame()!.wallMs + v.speedChange.afterLaunchMs - Date.now())
+		);
+		await page.getByTitle(/^Game Speed: \d$/).click();
+		await page.locator('#speed-slider').fill(v.speedChange.to.option);
+		await expect(page.getByTitle(/^Game Speed: \d$/)).toHaveAttribute(
+			'title',
+			`Game Speed: ${v.speedChange.to.option}`
+		);
+		// The server's answer: the speed the game switched to, and where
+		const speedFrame = () =>
+			frames.find((f) => f.dir === 'to-page' && f.type === 'GAME_SPEED_ADJUSTMENT');
+		await expect
+			.poll(() => speedFrame() !== undefined, {
+				message: 'a GAME_SPEED_ADJUSTMENT reaches the page',
+				timeout: 10_000
+			})
+			.toBe(true);
+		speedChangedMs = speedFrame()!.wallMs;
+	}
+	/** Ms per cycle at real time `ms` (the speed changes when the server's answer arrives). */
+	const msPerCycleAt = (ms: number) =>
+		v.speedChange && speedChangedMs !== null && ms >= speedChangedMs
+			? v.speedChange.to.msPerCycle
+			: v.speed.msPerCycle;
 	if (v.checkLanding) {
 		// Resolved once the server's conflict resolution removes the fleet from the model.
+		const slowestMsPerCycle = Math.max(v.speed.msPerCycle, v.speedChange?.to.msPerCycle ?? 0);
 		await page.evaluate(
 			(ms) => window.__astriarchTest!.waitForFleetsInTransitCount(0, ms),
-			travelMs * 2 + 20_000
+			(fleet.totalTravelDistance ?? 1) * slowestMsPerCycle * 2 + 20_000
 		);
 	} else {
 		await page.waitForTimeout(Math.max(0, sendClickMs + TAKEOFF_WINDOW_MS - Date.now()));
@@ -573,6 +641,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				sendClickMs,
 				clockOffsetMs,
 				steppedOffsetMs,
+				speedChangedMs,
 				launchedMs,
 				resolvedMs,
 				arrivedMs,
@@ -719,7 +788,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 			// Before launchCycle the server's fleet hasn't left: it is behind the start
 			const expected = f.totalTravelDistance - (s.cycle - launchCycle);
 			// Positive: the client is ahead of the server
-			const offMs = (expected - f.parsecsToDestination) * v.speed.msPerCycle;
+			const offMs = (expected - f.parsecsToDestination) * msPerCycleAt(s.wallMs);
 			if (!worst || Math.abs(offMs) > Math.abs(worst.offMs)) worst = { offMs, cycle: s.cycle };
 		}
 		if (worst && Math.abs(worst.offMs) > TIMELINE_TOLERANCE_MS) {
