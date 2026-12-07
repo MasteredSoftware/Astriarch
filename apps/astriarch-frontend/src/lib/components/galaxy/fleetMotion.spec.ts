@@ -109,6 +109,45 @@ describe('FleetMotion', () => {
 	});
 });
 
+describe('FleetMotion when the game speed changes', () => {
+	it('a tick at the new speed keeps the fleet where it was drawn', () => {
+		const motion = new FleetMotion();
+		motion.record(10, SPEED, 0);
+		const drawnBefore = motion.drawnParsecsAt(MS_PER_TICK)!;
+		// The tick that switches speed: the model ran at the old speed up to it
+		const modelAtTick = 10 - SPEED * MS_PER_TICK;
+		motion.record(modelAtTick, SPEED / 2, MS_PER_TICK);
+		expect(motion.drawnParsecsAt(MS_PER_TICK)).toBeCloseTo(drawnBefore, 12);
+		expect(motion.drawnParsecsAt(MS_PER_TICK + 100)).toBeCloseTo(
+			modelAtTick - (SPEED / 2) * 100,
+			12
+		);
+	});
+
+	it('a speed change without a new position re-anchors at the old speed', () => {
+		const motion = new FleetMotion();
+		motion.record(10, SPEED, 0);
+		motion.record(10, SPEED / 2, 100);
+		// 100ms at the old speed, then the new speed from there
+		expect(motion.drawnParsecsAt(100)).toBeCloseTo(10 - SPEED * 100, 12);
+		expect(motion.drawnParsecsAt(150)).toBeCloseTo(10 - SPEED * 100 - (SPEED / 2) * 50, 12);
+	});
+
+	it('never draws the fleet moving back across a slowdown', () => {
+		const motion = new FleetMotion();
+		motion.record(10, SPEED, 0);
+		let last = motion.drawnParsecsAt(0)!;
+		const check = (t: number) => {
+			const at = motion.drawnParsecsAt(t)!;
+			expect(at).toBeLessThanOrEqual(last + 1e-12);
+			last = at;
+		};
+		for (let t = 10; t <= 150; t += 10) check(t);
+		motion.record(10 - SPEED * 150, SPEED / 4, 150);
+		for (let t = 150; t <= 400; t += 10) check(t);
+	});
+});
+
 describe('FleetMotion.parsecsBeforeNextTick', () => {
 	it('is the speed over MS_PER_TICK from the model position', () => {
 		const motion = new FleetMotion();

@@ -111,7 +111,6 @@ export class FleetMotion {
 		now: number,
 		routeParsecs: number | null = null
 	): void {
-		this.parsecsPerMs = parsecsPerMs;
 		if (this.anchorParsecs !== null) {
 			// Ticks stopped: shift the lead and correction clocks by the stalled time
 			const stalledMs = now - (this.lastRecordTime + MAX_EXTRAPOLATION_MS);
@@ -123,18 +122,25 @@ export class FleetMotion {
 		this.lastRecordTime = now;
 		this.routeParsecs = routeParsecs !== null && routeParsecs > 0 ? routeParsecs : null;
 		if (parsecs === null) {
+			this.parsecsPerMs = parsecsPerMs;
 			this.anchorParsecs = null;
 			this.arrivalTime = null;
 			this.lead = null;
 			this.correction = null;
 			return;
 		}
-		if (parsecs === this.anchorParsecs) return;
+		const speedChanged = parsecsPerMs !== this.parsecsPerMs;
+		if (parsecs === this.anchorParsecs && !speedChanged) return;
+		// The drawn position before the change is taken at the old speed (keepingDrawnPosition()),
+		// so a game speed change doesn't move the fleet back or forward
 		this.keepingDrawnPosition(now, () => {
-			this.anchorParsecs = parsecs;
+			// A speed change alone: the model ran at the old speed up to now
+			const anchor = parsecs === this.anchorParsecs ? (this.parsecsAt(now) ?? parsecs) : parsecs;
+			this.parsecsPerMs = parsecsPerMs;
+			this.anchorParsecs = anchor;
 			this.anchorTime = now;
-			if (parsecs > 0) {
-				this.arrivalTime = parsecsPerMs > 0 ? now + parsecs / parsecsPerMs : null;
+			if (anchor > 0) {
+				this.arrivalTime = parsecsPerMs > 0 ? now + anchor / parsecsPerMs : null;
 			} else if (this.arrivalTime === null || this.arrivalTime > now) {
 				// Arrived: keep the predicted time (it arrived between ticks) unless there is none
 				this.arrivalTime = now;
