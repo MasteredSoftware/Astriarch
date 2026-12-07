@@ -258,7 +258,16 @@ describe("WebSocketServer message order", () => {
     expect(sent(ws1).filter((m) => m.type === MESSAGE_TYPE.CHANGE_GAME_OPTIONS)).toHaveLength(1);
   });
 
-  it("messages still queued when the client disconnects are dropped", async () => {
+  /** Makes the disconnect's Session update (connectionStatus) return `result`; other updates resolve. */
+  function disconnectUpdate(result: () => Promise<unknown>): ReturnType<typeof vi.fn> {
+    return vi
+      .spyOn(Session, "findOneAndUpdate")
+      .mockImplementation(((_filter: unknown, update: { connectionStatus?: string }) =>
+        update?.connectionStatus ? result() : Promise.resolve(null)) as any) as any;
+  }
+
+  /** Two option changes, the first slow; the connection closes while the second is queued. */
+  async function closeWhileQueued(): Promise<{ updateGameOptions: ReturnType<typeof vi.fn>; ws: FakeSocket }> {
     const d1 = deferred();
     const updateGameOptions = vi
       .spyOn(GameController, "updateGameOptions")
@@ -272,14 +281,44 @@ describe("WebSocketServer message order", () => {
     emit(ws, MESSAGE_TYPE.CHANGE_GAME_OPTIONS, optionsChange("A"));
     emit(ws, MESSAGE_TYPE.CHANGE_GAME_OPTIONS, optionsChange("B"));
     await flush();
+    ws.readyState = WebSocket.CLOSED;
     ws.emit("close");
-    await flush();
     d1.resolve();
     await flush();
+    return { updateGameOptions: updateGameOptions as any, ws };
+  }
+
+  it("messages still queued when the client disconnects are dropped, even while the disconnect is in progress", async () => {
+    // The disconnect's database update doesn't settle during the test
+    disconnectUpdate(() => new Promise(() => {}));
+
+    const { updateGameOptions, ws } = await closeWhileQueued();
 
     expect(updateGameOptions).toHaveBeenCalledTimes(1);
     expect(ws.send).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("unknown client"));
+    expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/Dropping message .* closed/));
+  });
+
+  it("messages still queued when the client disconnects are dropped, also when the disconnect's database update fails", async () => {
+    disconnectUpdate(() => Promise.reject(new Error("db down")));
+
+    const { updateGameOptions } = await closeWhileQueued();
+
+    expect(updateGameOptions).toHaveBeenCalledTimes(1);
+    expect((server as any).clients.size).toBe(0);
+    expect((server as any).sessionLookup.size).toBe(0);
+  });
+
+  it("handles a disconnection once when the socket reports an error and then closes", async () => {
+    const update = disconnectUpdate(() => Promise.resolve(null));
+    const ws = connect();
+
+    ws.emit("error", new Error("reset"));
+    ws.emit("close");
+    await flush();
+
+    const disconnects = update.mock.calls.filter((c) => (c[1] as any)?.connectionStatus === "disconnected");
+    expect(disconnects).toHaveLength(1);
   });
 
   it("logs a failed game start", async () => {

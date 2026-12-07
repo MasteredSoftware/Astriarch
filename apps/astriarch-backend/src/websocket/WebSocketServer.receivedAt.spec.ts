@@ -48,6 +48,7 @@ describe("WebSocketServer receipt time", () => {
       playerId: "p1",
       lastPing: new Date(),
       inbox: Promise.resolve(),
+      closed: false,
     });
     (server as any).sessionLookup.set("s1", "c1");
     // A slow touchSession: the clock moves on before the message is handled

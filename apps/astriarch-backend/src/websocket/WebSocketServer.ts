@@ -66,6 +66,8 @@ export interface IConnectedClient {
   upgradeReq?: any; // For backward compatibility with cookie parsing
   /** The tail of this client's message queue: its messages are handled one at a time, in arrival order (#93). */
   inbox: Promise<void>;
+  /** Set as soon as the connection closes (or times out): messages still queued are dropped. */
+  closed: boolean;
 }
 
 export class WebSocketServer {
@@ -101,6 +103,7 @@ export class WebSocketServer {
         lastPing: new Date(),
         upgradeReq: req, // Store for cookie parsing compatibility
         inbox: Promise.resolve(),
+        closed: false,
       };
 
       this.clients.set(clientId, client);
@@ -190,6 +193,10 @@ export class WebSocketServer {
     const client = this.clients.get(clientId);
     if (!client) {
       logger.warn(`Received message from unknown client: ${clientId}`);
+      return;
+    }
+    if (client.closed) {
+      logger.info(`Dropping message queued before session ${client.sessionId} closed`);
       return;
     }
 
@@ -1589,7 +1596,10 @@ export class WebSocketServer {
   // Connection management
   private async handleDisconnection(clientId: string): Promise<void> {
     const client = this.clients.get(clientId);
-    if (!client) return;
+    // Once per connection: `close` follows `error`, and the timeout sweep can run again meanwhile
+    if (!client || client.closed) return;
+    // Before the first await, so messages still queued are dropped from now on
+    client.closed = true;
 
     try {
       // Check if this is a human player in an active game
@@ -1599,7 +1609,10 @@ export class WebSocketServer {
 
       // Update session status
       await Session.findOneAndUpdate({ sessionId: client.sessionId }, { connectionStatus: "disconnected" });
-
+    } catch (error) {
+      logger.error("Error handling disconnection:", error);
+    } finally {
+      // Unregistered even when a database call above failed
       // Remove from game room if in one
       if (client.gameId) {
         const gameRoom = this.gameRooms.get(client.gameId);
@@ -1616,8 +1629,6 @@ export class WebSocketServer {
       this.clients.delete(clientId);
       this.sessionLookup.delete(client.sessionId);
       logger.info(`Session ${client.sessionId} disconnected`);
-    } catch (error) {
-      logger.error("Error handling disconnection:", error);
     }
   }
 
