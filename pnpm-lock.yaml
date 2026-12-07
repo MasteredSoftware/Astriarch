@@ -53,8 +53,8 @@ importers:
         specifier: ^7.1.0
         version: 7.2.0
       mongoose:
-        specifier: ^8.24.7
-        version: 8.24.7
+        specifier: ^8.24.10
+        version: 8.24.10
       morgan:
         specifier: ^1.12.1
         version: 1.12.1
@@ -2335,8 +2335,8 @@ packages:
       socks:
         optional: true
 
-  mongoose@8.24.7:
-    resolution: {integrity: sha512-+hrEOLpLGPgOt7S/UrcBAKZ4gvB6+5qf16jspWH5xQ8WtQu9lRTzcqy04ZNQrlIox4Pl6Nh2RzlNDPSOFw9rng==}
+  mongoose@8.24.10:
+    resolution: {integrity: sha512-mvIBeudAZjSXteYMl66KA/2SJoTPAYqkkFLiZK5mzrquNDbDwmtvnK9azSRXKz0TWcCcc5ATG6WiOU0qsp2xNw==}
     engines: {node: '>=16.20.1'}
 
   morgan@1.12.1:
@@ -5330,7 +5330,7 @@ snapshots:
       bson: 6.10.4
       mongodb-connection-string-url: 3.0.2
 
-  mongoose@8.24.7:
+  mongoose@8.24.10:
     dependencies:
       bson: 6.10.4
       kareem: 2.6.3
