@@ -134,8 +134,16 @@ export class CommandProcessor {
    * @param model - Either full ModelData (server) or ClientModelData (client)
    * @param grid - Game grid for distance calculations
    * @param command - The command to process
+   * @param options - `launchCycle`: for SEND_SHIPS, the cycle to launch the fleet at (the
+   *   server passes the command's client cycle when it accepts it); never later than the
+   *   model's current cycle. Other commands ignore it.
    */
-  public static processCommand(model: ModelData | ClientModelData, grid: Grid, command: GameCommand): CommandResult {
+  public static processCommand(
+    model: ModelData | ClientModelData,
+    grid: Grid,
+    command: GameCommand,
+    options?: { launchCycle?: number },
+  ): CommandResult {
     switch (command.type) {
       case GameCommandType.QUEUE_PRODUCTION_ITEM:
         return this.processQueueProductionItem(model, grid, command as QueueProductionItemCommand);
@@ -147,7 +155,7 @@ export class CommandProcessor {
         return this.processDemolishImprovement(model, grid, command as DemolishImprovementCommand);
 
       case GameCommandType.SEND_SHIPS:
-        return this.processSendShips(model, grid, command as SendShipsCommand);
+        return this.processSendShips(model, grid, command as SendShipsCommand, options);
 
       case GameCommandType.UPDATE_PLANET_WORKER_ASSIGNMENTS:
         return this.processUpdatePlanetWorkerAssignments(model, command as UpdatePlanetWorkerAssignmentsCommand);
@@ -450,6 +458,7 @@ export class CommandProcessor {
     model: ModelData | ClientModelData,
     grid: Grid,
     command: SendShipsCommand,
+    options?: { launchCycle?: number },
   ): CommandResult {
     const sourcePlanet = this.getPlanetIfOwned(model, command.fromPlanetId, command.playerId);
     if (!sourcePlanet) {
@@ -557,7 +566,22 @@ export class CommandProcessor {
     }
 
     // Launch the fleet using the engine method with client-provided fleet ID
-    Fleet.launchFleetToPlanet(sourcePlanet, destPlanet, grid, command.shipIds, player, command.fleetId);
+    const launched = Fleet.launchFleetToPlanet(
+      sourcePlanet,
+      destPlanet,
+      grid,
+      command.shipIds,
+      player,
+      command.fleetId,
+    );
+
+    // Launched at an earlier cycle (the command's client cycle, accepted by the server): move
+    // the fleet along by the cycles since, as if it had left then
+    let launchCycle = model.currentCycle;
+    if (options?.launchCycle !== undefined && Number.isFinite(options.launchCycle)) {
+      launchCycle = Math.min(options.launchCycle, model.currentCycle);
+      Fleet.advanceSinceLaunch(launched, player, model.currentCycle - launchCycle);
+    }
 
     // Generate event with the fleet ID and ship IDs that were moved
     const event: FleetLaunchedEvent = {
@@ -568,6 +592,7 @@ export class CommandProcessor {
         fleetId: command.fleetId,
         fromPlanetId: command.fromPlanetId,
         toPlanetId: command.toPlanetId,
+        launchCycle,
         shipIds: command.shipIds,
       },
     };

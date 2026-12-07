@@ -4,6 +4,7 @@ import { parse as parseCookie } from "cookie";
 import * as signature from "cookie-signature";
 import { getBackendConfig } from "../config/environment";
 import { logger } from "../utils/logger";
+import { clockSyncEcho } from "../utils/clockSync";
 import { Session, Game, IGame } from "../models";
 import { ServerGameModel } from "../models/Game";
 import { ChatMessageModel, IChatMessage } from "../models/ChatMessage";
@@ -60,8 +61,13 @@ export interface IConnectedClient {
   sessionId: string;
   gameId?: string;
   playerId?: string;
+  /** When the client's last message arrived (the 30s sweep's liveness check). */
   lastPing: Date;
   upgradeReq?: any; // For backward compatibility with cookie parsing
+  /** The tail of this client's message queue: its messages are handled one at a time, in arrival order (#93). */
+  inbox: Promise<void>;
+  /** Set as soon as the connection closes (or times out): messages still queued are dropped. */
+  closed: boolean;
 }
 
 export class WebSocketServer {
@@ -96,13 +102,15 @@ export class WebSocketServer {
         sessionId,
         lastPing: new Date(),
         upgradeReq: req, // Store for cookie parsing compatibility
+        inbox: Promise.resolve(),
+        closed: false,
       };
 
       this.clients.set(clientId, client);
       this.sessionLookup.set(sessionId, clientId);
 
       ws.on("message", (data: string) => {
-        this.handleMessage(clientId, data);
+        void this.receiveMessage(clientId, data);
       });
 
       ws.on("close", () => {
@@ -159,10 +167,36 @@ export class WebSocketServer {
     return null;
   }
 
-  private async handleMessage(clientId: string, data: string): Promise<void> {
+  /**
+   * Queues a message behind this client's earlier ones, so they are handled one at a time, in
+   * arrival order (#93). Resolves once this message has been handled.
+   */
+  private receiveMessage(clientId: string, data: string): Promise<void> {
+    // On arrival, before waiting behind this client's earlier messages: clock sync counts the wait
+    // as server processing (serverSentAt − serverReceivedAt), so the round trip excludes it
+    const receivedAt = Date.now();
     const client = this.clients.get(clientId);
     if (!client) {
       logger.warn(`Received message from unknown client: ${clientId}`);
+      return Promise.resolve();
+    }
+    // On arrival: any frame shows the peer is there, even one waiting behind a slow message
+    client.lastPing = new Date(receivedAt);
+
+    client.inbox = client.inbox
+      .then(() => this.handleMessage(clientId, data, receivedAt))
+      .catch((error) => logger.error(`Error handling message from ${client.sessionId}:`, error));
+    return client.inbox;
+  }
+
+  private async handleMessage(clientId: string, data: string, receivedAt: number): Promise<void> {
+    const client = this.clients.get(clientId);
+    if (!client) {
+      logger.warn(`Received message from unknown client: ${clientId}`);
+      return;
+    }
+    if (client.closed) {
+      logger.info(`Dropping message queued before session ${client.sessionId} closed`);
       return;
     }
 
@@ -175,22 +209,23 @@ export class WebSocketServer {
         type: parsedMessage.type,
         payload: parsedMessage.payload || {},
         sessionId: client.sessionId,
-        timestamp: new Date(),
+        timestamp: new Date(receivedAt),
       };
 
       logger.info(`${getMessageTypeName(message.type)} Message received from ${client.sessionId}:`, data.toString());
 
-      // Update last ping
-      client.lastPing = new Date();
-
-      await this.processMessage(client, message);
+      await this.processMessage(client, message, receivedAt);
     } catch (error) {
       logger.error(`Error parsing message from ${client.sessionId}:`, data, error);
       this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Invalid message format" }));
     }
   }
 
-  private async processMessage(client: IConnectedClient, message: IMessage<unknown>): Promise<void> {
+  private async processMessage(
+    client: IConnectedClient,
+    message: IMessage<unknown>,
+    receivedAt: number,
+  ): Promise<void> {
     const clientId = this.getClientIdBySessionId(client.sessionId);
     if (!clientId) return;
 
@@ -199,9 +234,7 @@ export class WebSocketServer {
     // - For GAME_COMMAND: Time advancement happens inside the command handler atomically
     // Concurrency protection is now handled at the database level via optimistic locking
     if (this.isGameTimeAdvanceRequired(message.type) && client.gameId) {
-      // Extract clientCycle from ADVANCE_GAME_TIME payload so server can advance to at least that cycle
-      const clientCycle = (message.payload as any)?.clientCycle as number | undefined;
-      await this.advanceGameTimeAndBroadcastEvents(client.gameId, clientCycle);
+      await this.advanceGameTimeAndBroadcastEvents(client.gameId);
     }
 
     // If this is a full state sync request (desync recovery), advance time and broadcast full state
@@ -227,7 +260,7 @@ export class WebSocketServer {
 
       case MESSAGE_TYPE.PING:
         // Send back PONG with updated client game model if player is in an active game
-        await this.handlePing(clientId);
+        await this.handlePing(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.LIST_GAMES:
@@ -271,7 +304,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.ADVANCE_GAME_TIME:
-        await this.handleAdvanceGameTime(clientId, message);
+        await this.handleAdvanceGameTime(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.SYNC_STATE:
@@ -279,7 +312,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.GAME_COMMAND:
-        await this.handleGameCommand(clientId, message);
+        await this.handleGameCommand(clientId, message, receivedAt);
         break;
 
       case MESSAGE_TYPE.PLANET_SHIPS_CHECKSUM_CHECK:
@@ -406,16 +439,11 @@ export class WebSocketServer {
    * This is now a thin wrapper around the shared game state update logic.
    * @param gameId - The game to advance
    * @param broadcastFullState - If true, sends complete game state to all players (for SYNC_STATE)
-   * @param clientCycle - Optional client cycle hint to ensure server advances at least this far
    */
-  private async advanceGameTime(
-    gameId: string,
-    broadcastFullState: boolean = false,
-    clientCycle?: number,
-  ): Promise<void> {
+  private async advanceGameTime(gameId: string, broadcastFullState: boolean = false): Promise<void> {
     try {
-      // Use the shared method to advance game time without processing a command
-      const result = await GameController.advanceGameStateWithOptionalCommand(gameId, undefined, clientCycle);
+      // Use the shared method to advance game time (to the server's own time) without processing a command
+      const result = await GameController.advanceGameStateWithOptionalCommand(gameId);
 
       // Handle broadcasting and game over conditions
       await this.handleGameStateUpdateResult(gameId, result, broadcastFullState);
@@ -424,8 +452,8 @@ export class WebSocketServer {
     }
   }
 
-  private async advanceGameTimeAndBroadcastEvents(gameId: string, clientCycle?: number): Promise<void> {
-    await this.advanceGameTime(gameId, false, clientCycle);
+  private async advanceGameTimeAndBroadcastEvents(gameId: string): Promise<void> {
+    await this.advanceGameTime(gameId, false);
   }
 
   private async advanceGameTimeForSync(gameId: string): Promise<void> {
@@ -714,6 +742,7 @@ export class WebSocketServer {
           success: false,
           error: result.error || "Failed to start game",
         };
+        logger.warn(`Start game ${gameId} failed for session ${client.sessionId}: ${errorResponse.error}`);
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.START_GAME, errorResponse));
       }
     } catch (error) {
@@ -976,7 +1005,7 @@ export class WebSocketServer {
     }
   }
 
-  private async handleAdvanceGameTime(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleAdvanceGameTime(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
@@ -988,6 +1017,7 @@ export class WebSocketServer {
 
       const response = new Message(MESSAGE_TYPE.ADVANCE_GAME_TIME, {
         success: true,
+        ...clockSyncEcho(message.payload, receivedAt),
       });
 
       this.sendToClient(clientId, response);
@@ -1020,7 +1050,7 @@ export class WebSocketServer {
   /**
    * Handle new GAME_COMMAND message type (event-driven architecture)
    */
-  private async handleGameCommand(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleGameCommand(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
@@ -1034,7 +1064,7 @@ export class WebSocketServer {
 
       // Process the command using the new architecture
       // This now handles time advancement, command processing, and checksum calculation atomically
-      const result = await GameController.handleGameCommand(client.sessionId, gameId, command);
+      const result = await GameController.handleGameCommand(client.sessionId, gameId, command, receivedAt);
 
       if (!result.success) {
         this.sendToClient(
@@ -1058,6 +1088,7 @@ export class WebSocketServer {
         new Message(MESSAGE_TYPE.COMMAND_ACK, {
           commandId: command.commandId,
           timestamp: Date.now(),
+          ...clockSyncEcho(message.payload, receivedAt),
         }),
       );
 
@@ -1384,13 +1415,14 @@ export class WebSocketServer {
     logger.warn("handleLogout not yet implemented");
   }
 
-  private async handlePing(clientId: string): Promise<void> {
+  private async handlePing(clientId: string, message: IMessage<unknown>, receivedAt: number): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
-    // Send a lightweight PONG response with just timestamp
+    // Send a lightweight PONG response with the timestamp and the clock-sync fields
     const pongPayload = {
       timestamp: new Date().toISOString(),
+      ...clockSyncEcho(message.payload, receivedAt),
     };
 
     this.sendToClient(clientId, new Message(MESSAGE_TYPE.PONG, pongPayload));
@@ -1564,7 +1596,10 @@ export class WebSocketServer {
   // Connection management
   private async handleDisconnection(clientId: string): Promise<void> {
     const client = this.clients.get(clientId);
-    if (!client) return;
+    // Once per connection: `close` follows `error`, and the timeout sweep can run again meanwhile
+    if (!client || client.closed) return;
+    // Before the first await, so messages still queued are dropped from now on
+    client.closed = true;
 
     try {
       // Check if this is a human player in an active game
@@ -1574,7 +1609,10 @@ export class WebSocketServer {
 
       // Update session status
       await Session.findOneAndUpdate({ sessionId: client.sessionId }, { connectionStatus: "disconnected" });
-
+    } catch (error) {
+      logger.error("Error handling disconnection:", error);
+    } finally {
+      // Unregistered even when a database call above failed
       // Remove from game room if in one
       if (client.gameId) {
         const gameRoom = this.gameRooms.get(client.gameId);
@@ -1591,8 +1629,6 @@ export class WebSocketServer {
       this.clients.delete(clientId);
       this.sessionLookup.delete(client.sessionId);
       logger.info(`Session ${client.sessionId} disconnected`);
-    } catch (error) {
-      logger.error("Error handling disconnection:", error);
     }
   }
 

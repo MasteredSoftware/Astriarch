@@ -42,8 +42,13 @@ export class GameController {
     [GameSpeed.FASTEST]: 10 * 1000,
   };
 
-  public static startModelSnapshot(modelDataBase: ModelBase): SnapshotData {
-    const newSnapshotTime = new Date().getTime();
+  /**
+   * The model's cycle at `now` (ms since the epoch), from its last snapshot. The
+   * server uses its own clock (the default); the client passes the server's time
+   * (its own clock corrected by the measured offset), so both agree on the cycle.
+   */
+  public static startModelSnapshot(modelDataBase: ModelBase, now: number = Date.now()): SnapshotData {
+    const newSnapshotTime = now;
     const lastSnapshotTime = modelDataBase.lastSnapshotTime;
 
     const elapsedSinceLastSnapshot = newSnapshotTime - lastSnapshotTime;
@@ -177,11 +182,19 @@ export class GameController {
     modelDataBase.lastSnapshotTime = currentTime;
   }
 
+  /**
+   * Advances the client model to `now` (default: Date.now()). The client passes the
+   * server's time (see startModelSnapshot()). The client model never moves back: a
+   * state sync whose snapshot time is ahead of the caller's clock holds the model
+   * there until the clock gets there.
+   */
   public static advanceClientGameClock(
     clientModel: ClientModelData,
     grid: Grid,
+    now?: number,
   ): { fleetsArrivingOnUnownedPlanets: FleetData[]; notifications: ClientNotification[] } {
-    const { cyclesElapsed, newSnapshotTime, currentCycle } = GameController.startModelSnapshot(clientModel);
+    const time = Math.max(now ?? Date.now(), clientModel.lastSnapshotTime);
+    const { cyclesElapsed, newSnapshotTime, currentCycle } = GameController.startModelSnapshot(clientModel, time);
 
     const data: AdvanceGameClockForPlayerData = {
       clientModel,

@@ -18,6 +18,7 @@ import { Player, StarShipType, type ClientModelData, type PlanetData } from 'ast
 import { clientGameModel, selectedPlanetId } from '#lib/stores/gameStore.ts';
 import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { serverClock } from '#lib/services/serverClock.ts';
 import { flattenTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 import type {
 	AstriarchTestApi,
@@ -53,6 +54,7 @@ export function fleetsInTransitOf(cgm: ClientModelData | null): FleetInTransitSa
 		return {
 			id: f.id,
 			parsecsToDestination: f.parsecsToDestination,
+			totalTravelDistance: f.totalTravelDistance ?? null,
 			destinationPlanetId: planet?.id ?? null
 		};
 	});
@@ -271,6 +273,25 @@ export function waitForFleetsInTransitCount(
 }
 
 /**
+ * Resolves on the next game tick: the first `model` emission whose currentCycle differs
+ * from the current one (only the game loop advances it). Event-driven; rejects after
+ * `timeoutMs`.
+ */
+export function waitForNextTick(
+	model: Readable<ClientModelData | null>,
+	timeoutMs: number
+): Promise<void> {
+	const start = get(model)?.currentCycle ?? null;
+	return waitForModel(
+		model,
+		(cgm) => !!cgm && cgm.currentCycle !== start,
+		(cgm) => String(cgm?.currentCycle ?? null),
+		(ms, last) => `no game tick within ${ms}ms (cycle stayed ${last})`,
+		timeoutMs
+	);
+}
+
+/**
  * Resolves on the first `model` emission (including the current value) that has a task
  * notification of `type` for `planetId`; rejects after `timeoutMs`. Event-driven, like
  * waitForMobileShipCount.
@@ -385,6 +406,7 @@ export function installTestHooks(): void {
 		taskNotifications: () => taskNotificationsOf(get(clientGameModel)),
 		allStarshipIds: () => allStarshipIdsOf(get(clientGameModel)),
 		requestStateSync: () => webSocketService.requestStateSync(),
+		serverClockOffsetMs: () => serverClock.offsetMs,
 		startRecording: () => recorder.start(),
 		stopRecording: () => recorder.stop(),
 		waitForMobileShipCount: (planetId, count, timeoutMs) =>
@@ -395,6 +417,7 @@ export function installTestHooks(): void {
 			waitForFleetsInTransitCount(clientGameModel, count, timeoutMs),
 		waitForTaskNotification: (type, planetId, timeoutMs) =>
 			waitForTaskNotification(clientGameModel, type, planetId, timeoutMs),
+		waitForNextTick: (timeoutMs) => waitForNextTick(clientGameModel, timeoutMs),
 		buildLastShipState: (planetId) => buildLastShipStateOf(get(clientGameModel), planetId),
 		starshipTypeCount: (planetId, type) =>
 			starshipTypeCountOf(get(clientGameModel), planetId, type),

@@ -548,7 +548,13 @@
 		// player's counter, waypoint ids are below zero and are derived from the
 		// starship id. Derived keys and the one-time warning remain only as a
 		// fallback for corrupted or old saved state, so a repeat never hides a fleet.
-		const { keyed, duplicateIds } = keyFleets(gameModel.mainPlayer.fleetsInTransit);
+		// A fleet sent this tick waits in its planet's outgoing fleets until the next
+		// tick moves it into fleetsInTransit (same id, so the same DrawnFleet): draw it
+		// from the Send click.
+		const { keyed, duplicateIds } = keyFleets([
+			...gameModel.mainPlayer.fleetsInTransit,
+			...Object.values(gameModel.mainPlayerOwnedPlanets).flatMap((p) => p.outgoingFleets)
+		]);
 		for (const id of duplicateIds) {
 			if (warnedDuplicateFleetIds.has(id)) continue;
 			warnedDuplicateFleetIds.add(id);
@@ -589,9 +595,11 @@
 	 * means the distance it can still move from where it is drawn before the
 	 * next tick (speed x MS_PER_TICK, less what it already moved this tick, x px
 	 * per parsec x zoom) is at least FLEET_MIN_MOVE_SCREEN_PX on screen; each
-	 * tick resets the drawn position, so a fleet that can't get that far within
-	 * one tick would never draw (see shouldRunFleetAnimation()). So it doesn't
-	 * run when no fleet is in transit, all await conflict resolution, no model
+	 * tick re-anchors the drawn position (see FleetMotion), so a fleet that can't
+	 * get that far within one tick would never draw (see shouldRunFleetAnimation()).
+	 * Fleets awaiting conflict resolution keep easing in (FleetMotion arrival
+	 * easing) and server corrections are eased out, so those count too. So it
+	 * doesn't run when no fleet is in transit or easing, no model
 	 * update came for MAX_EXTRAPOLATION_MS (game paused, server late), or every
 	 * fleet is too slow at this zoom to move on screen within a tick (Normal
 	 * speed, zoomed out). It stops itself from the frame callback, including for
@@ -615,7 +623,7 @@
 				drawnFleet.animate(now, minLayerPx);
 			}
 			// No fleet can move a visible distance again before the next tick,
-			// which redraws every fleet at its model position, so stopping loses nothing
+			// which redraws every fleet, so stopping loses nothing
 			if (!shouldRunFleetAnimation(drawnFleets.values(), now, minLayerPx)) {
 				fleetAnimation?.stop();
 			}

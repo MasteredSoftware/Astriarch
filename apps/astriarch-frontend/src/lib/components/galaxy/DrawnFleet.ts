@@ -2,6 +2,11 @@ import type { FleetData, PlayerData, ClientModelData, StarShipType } from 'astri
 import Konva from 'konva';
 import { DrawnTravelLine, TravelLineType } from './DrawnTravelLine';
 import { FleetMotion, fleetParsecsPerMs } from './fleetMotion';
+import {
+	expectedArrivalResolutionMs,
+	isLaunchPending,
+	launchLag
+} from '#lib/services/serverRoundTrip.ts';
 
 const FLEET_ICON_SIZE = 16;
 const ETA_TEXT_SIZE = 8;
@@ -36,6 +41,54 @@ export function isFleetInTransit(f: FleetData): boolean {
 	);
 }
 
+/**
+ * True while a fleet is drawn on the galaxy: in transit, or arrived at a planet the
+ * player doesn't own and awaiting the server's resolution. It stays drawn (easing
+ * in, see FleetMotion.setArrivalDelay()) until the resolution removes it, so it
+ * never looks landed before the planet's fate is known.
+ */
+export function isFleetDrawn(f: FleetData): boolean {
+	if (isFleetInTransit(f)) return true;
+	return (
+		!!f.awaitingConflictResolution &&
+		!!f.totalTravelDistance &&
+		f.totalTravelDistance > 0 &&
+		f.parsecsToDestination !== null &&
+		!!f.destinationHexMidPoint &&
+		!!f.travelingFromHexMidPoint
+	);
+}
+
+/**
+ * The id of the planet the fleet is headed to, or null if the destination planet
+ * isn't known. Scans the known planets, so DrawnFleet caches it.
+ */
+export function destinationPlanetId(fleet: FleetData, model: ClientModelData): number | null {
+	const dest = fleet.destinationHexMidPoint;
+	if (!dest || !model.clientPlanets) return null;
+	const planet = model.clientPlanets.find(
+		(p) =>
+			!!p.boundingHexMidPoint &&
+			Math.abs(p.boundingHexMidPoint.x - dest.x) < 0.5 &&
+			Math.abs(p.boundingHexMidPoint.y - dest.y) < 0.5
+	);
+	return planet ? planet.id : null;
+}
+
+/** True if planet `planetId` is the main player's; null if the planet isn't known. */
+function isPlanetOwned(planetId: number | null, model: ClientModelData): boolean | null {
+	return planetId === null ? null : planetId in (model.mainPlayerOwnedPlanets ?? {});
+}
+
+/**
+ * True if the fleet is headed to a planet the main player owns (the client lands
+ * it itself), false if to one it doesn't (the server resolves the arrival), and
+ * null if the destination planet isn't known.
+ */
+export function isDestinationOwned(fleet: FleetData, model: ClientModelData): boolean | null {
+	return isPlanetOwned(destinationPlanetId(fleet, model), model);
+}
+
 /** Whole turns ("years") left; at least 1 while the fleet is in transit. */
 export function turnsToDestination(parsecsToDestination: number, parsecsPerTurn = 1): number {
 	return Math.max(1, Math.ceil(parsecsToDestination / parsecsPerTurn));
@@ -62,6 +115,12 @@ export class DrawnFleet {
 	// engine's speed for its owner, so it lands where the next tick puts it.
 	private motion = new FleetMotion();
 	private drawnParsecs: number | null = null;
+	/**
+	 * The destination planet's id (see destinationPlanetId()), keyed by the destination
+	 * midpoint, so update() (every tick) doesn't scan the planets. Looked up again when
+	 * the destination changes or wasn't found.
+	 */
+	private destination: { key: string; id: number | null } | null = null;
 
 	constructor(fleetData: FleetData, gameModel: ClientModelData) {
 		this.group = new Konva.Group();
@@ -130,6 +189,9 @@ export class DrawnFleet {
 		const pathData = this.getShipIconPath(largestHullType);
 
 		this.fleetIcon = new Konva.Path({
+			// Named (with the fleet id) so e2e tests can find a fleet's icon on the stage
+			name: 'fleet-icon',
+			fleetId: this.fleetData.id,
 			data: pathData,
 			fill: '#00FFFF',
 			stroke: 'white',
@@ -173,30 +235,36 @@ export class DrawnFleet {
 		this.motion.record(
 			fleetData.parsecsToDestination,
 			fleetParsecsPerMs(clientGameModel.mainPlayer, clientGameModel.gameOptions.gameSpeed),
-			now
+			now,
+			fleetData.totalTravelDistance
 		);
-		// The model position after a tick or sync; the current extrapolated
-		// position when this update didn't move the fleet.
-		this.drawnParsecs = this.motion.parsecsAt(now);
+		// Start slower until the server confirms an optimistic launch (it launches later)
+		this.motion.setLaunchLead(isLaunchPending(fleetData.id) ? launchLag.ms : 0, now);
+		// A planet the player doesn't own: the server resolves the arrival, so ease in to
+		// reach the planet about when that resolution is expected.
+		const owned = isPlanetOwned(this.destinationPlanetId(clientGameModel), clientGameModel);
+		this.motion.setArrivalDelay(owned === false ? expectedArrivalResolutionMs() : 0, now);
+		// The model position after a tick or sync (eased near the end); the current
+		// extrapolated position when this update didn't move the fleet.
+		this.drawnParsecs = this.motion.drawnParsecsAt(now);
 
-		// Find the owner of this fleet by looking through fleetsInTransit
-		this.owner = null;
-
-		// Check main player first
-		for (const fleet of clientGameModel.mainPlayer.fleetsInTransit) {
-			if (fleet === this.fleetData) {
-				this.owner = clientGameModel.mainPlayer;
-				break;
-			}
-		}
-
-		// Then check other client players (future enhancement)
-		// Note: ClientPlayer structure might not include fleetsInTransit
-		// Most fleets will likely belong to the main player for now
+		// Only the main player's fleets (in transit or just launched) are drawn
+		this.owner = clientGameModel.mainPlayer;
 
 		this.updateFleetIcon();
 		this.updateTravelLine();
 		this.updateVisualElements();
+	}
+
+	/** The destination planet's id, looked up once per destination (see `destination`). */
+	private destinationPlanetId(clientGameModel: ClientModelData): number | null {
+		const dest = this.fleetData.destinationHexMidPoint;
+		if (!dest) return null;
+		const key = `${dest.x},${dest.y}`;
+		if (!this.destination || this.destination.key !== key || this.destination.id === null) {
+			this.destination = { key, id: destinationPlanetId(this.fleetData, clientGameModel) };
+		}
+		return this.destination.id;
 	}
 
 	/**
@@ -229,8 +297,9 @@ export class DrawnFleet {
 		this.fleetIcon.scaleY(scale);
 	}
 
+	/** In transit, or easing in while it awaits resolution (see isFleetDrawn()). */
 	private isInTransit(): boolean {
-		return isFleetInTransit(this.fleetData);
+		return isFleetDrawn(this.fleetData);
 	}
 
 	public updateTravelLine() {
@@ -238,7 +307,7 @@ export class DrawnFleet {
 		if (
 			!this.isInTransit() ||
 			!this.fleetData.totalTravelDistance ||
-			!this.fleetData.parsecsToDestination ||
+			this.fleetData.parsecsToDestination === null ||
 			!this.fleetData.destinationHexMidPoint ||
 			!this.fleetData.travelingFromHexMidPoint
 		) {
@@ -258,8 +327,12 @@ export class DrawnFleet {
 			this.group.add(this.travelLine.group);
 		}
 
-		// Calculate travel progress (from the extrapolated position, see animate())
-		const parsecsToDestination = this.drawnParsecs ?? this.fleetData.parsecsToDestination;
+		// Calculate travel progress (from the extrapolated position, see animate()),
+		// which FleetMotion keeps on the route
+		const parsecsToDestination = Math.min(
+			this.fleetData.totalTravelDistance,
+			Math.max(0, this.drawnParsecs ?? this.fleetData.parsecsToDestination)
+		);
 		const traveled =
 			(this.fleetData.totalTravelDistance - parsecsToDestination) /
 			this.fleetData.totalTravelDistance;
@@ -350,14 +423,14 @@ export class DrawnFleet {
 	 * True while animate() would still draw this fleet in a new place before the
 	 * next model tick: it can move (see canMove()), and the distance it can
 	 * still move from where it is drawn until that tick (MS_PER_TICK after the
-	 * last re-anchor, when update() resets the drawn position) is at least
+	 * last re-anchor, when update() re-anchors the drawn position) is at least
 	 * `minLayerPx` along its line. False at a slow game speed and a zoomed-out
 	 * view, where it would never draw, and for the rest of a tick once animate()
 	 * can't move it far enough again before the tick.
 	 */
 	public canMoveVisibly(now: number, minLayerPx: number): boolean {
 		if (!this.canMove(now)) return false;
-		const from = this.drawnParsecs ?? this.motion.parsecsAt(now);
+		const from = this.drawnParsecs ?? this.motion.drawnParsecsAt(now);
 		if (from === null) return false;
 		return this.motion.parsecsBeforeNextTick(from) * this.pxPerParsec() >= minLayerPx;
 	}
@@ -380,7 +453,7 @@ export class DrawnFleet {
 	 * `minLayerPx` along its line. Returns true if the fleet was moved.
 	 */
 	public animate(now: number, minLayerPx: number): boolean {
-		const parsecs = this.motion.parsecsAt(now);
+		const parsecs = this.motion.drawnParsecsAt(now);
 		const pxPerParsec = this.pxPerParsec();
 		if (!this.isInTransit() || parsecs === null || pxPerParsec === 0) {
 			return false;
@@ -395,14 +468,19 @@ export class DrawnFleet {
 	}
 
 	private calculateTurnsToDestination(): number {
-		if (!this.fleetData.parsecsToDestination || !this.owner) {
+		if (this.fleetData.parsecsToDestination === null || !this.owner) {
 			return 0;
 		}
 
 		// TODO: Get actual fleet speed from game engine
 		// For now, assume base speed of 1 parsec per turn
 		const fleetSpeed = 1;
-		return turnsToDestination(this.fleetData.parsecsToDestination, fleetSpeed);
+		// A fleet the server launches later than the client is briefly further out than its route
+		const parsecs = Math.min(
+			this.fleetData.parsecsToDestination,
+			this.fleetData.totalTravelDistance ?? Infinity
+		);
+		return turnsToDestination(parsecs, fleetSpeed);
 	}
 
 	private updateVisualElements() {

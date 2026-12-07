@@ -10,20 +10,20 @@ import { persistGame, saveGameWithConcurrencyProtection } from "../database/Docu
 import { eventPersistenceService } from "../services/EventPersistenceService";
 import * as engine from "astriarch-engine";
 import { getPlayerId } from "../utils/player-id-helper";
+import { acceptedLaunchCycle } from "../utils/clientCycleTolerance";
 import {
   GameModel,
   GameController as EngineGameController,
   PlayerType,
   GameCommand,
+  GameCommandType,
   ClientEvent,
   CommandProcessor,
   calculateRollingEventChecksum,
   advanceGameModelTime,
-  advanceGameModelTimeTo,
   type PlayerData,
   type GameEndConditions,
   type CommandResultError,
-  type SnapshotData,
 } from "astriarch-engine";
 
 export interface GameSettings {
@@ -632,16 +632,20 @@ export class GameController {
    * This method is used by both time advancement and command processing paths to avoid duplication.
    *
    * @param gameId - ID of the game
-   * @param options - Optional parameters for command processing
+   * @param options - Optional parameters for command processing; `receivedAt` is when the
+   *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle
    * @returns GameResult with events, destroyed players, and game end conditions
+   *
+   * Time always advances to the server's own clock: a client cycle ahead of it would move the
+   * game's clock forward for every player.
    */
   static async advanceGameStateWithOptionalCommand(
     gameId: string,
     options?: {
       sessionId?: string;
       command?: GameCommand;
+      receivedAt?: number;
     },
-    clientCycle?: number,
   ): Promise<
     GameResult & {
       events?: ClientEvent[];
@@ -687,41 +691,23 @@ export class GameController {
 
         // STEP 1: Advance game time (always happens)
         const gameModelData = GameModel.constructGridWithModelData(game.gameState as any);
+        const msPerCycle =
+          EngineGameController.GAME_SPEED_MS_PER_CYCLE[
+            gameModelData.modelData.gameOptions.gameSpeed as keyof typeof EngineGameController.GAME_SPEED_MS_PER_CYCLE
+          ] || EngineGameController.MS_PER_CYCLE_DEFAULT;
 
-        // If clientCycle is provided and is slightly ahead of server time,
-        // advance to at least the client's cycle to ensure fleet arrivals are resolved.
-        // Cap the allowed drift to prevent abuse (max 2 seconds worth of cycles ahead).
-        let timeAdvanceResult;
-        if (clientCycle !== undefined && clientCycle > 0) {
-          const serverSnapshot = EngineGameController.startModelSnapshot(gameModelData.modelData);
-          const cycleDiff = clientCycle - serverSnapshot.currentCycle;
-          const msPerCycle =
-            EngineGameController.GAME_SPEED_MS_PER_CYCLE[
-              gameModelData.modelData.gameOptions.gameSpeed as keyof typeof EngineGameController.GAME_SPEED_MS_PER_CYCLE
-            ] || EngineGameController.MS_PER_CYCLE_DEFAULT;
-          const maxAllowedCycleDrift = 2000 / msPerCycle; // 2 seconds of drift
+        // A SEND_SHIPS command launches at its client cycle when that is close enough to the
+        // server's cycle when the command arrived (taken before this advance, so the server's
+        // own processing time doesn't count against the client; see clientCycleTolerance.ts)
+        const commandClientCycle =
+          options?.command?.type === GameCommandType.SEND_SHIPS ? options.command.clientCycle : undefined;
+        const serverCycleAtReceipt =
+          typeof commandClientCycle === "number"
+            ? EngineGameController.startModelSnapshot(gameModelData.modelData, options?.receivedAt).currentCycle
+            : undefined;
 
-          if (cycleDiff > 0 && cycleDiff <= maxAllowedCycleDrift) {
-            // Client is slightly ahead - advance to client's cycle
-            const adjustedSnapshot: SnapshotData = {
-              newSnapshotTime: serverSnapshot.newSnapshotTime,
-              cyclesElapsed: serverSnapshot.cyclesElapsed + cycleDiff,
-              currentCycle: clientCycle,
-            };
-            logger.debug(`Advancing server to client cycle ${clientCycle} (drift: ${cycleDiff.toFixed(6)} cycles)`);
-            timeAdvanceResult = advanceGameModelTimeTo(gameModelData, adjustedSnapshot);
-          } else {
-            // Client cycle is behind server, or drift exceeds cap - use normal advancement
-            if (cycleDiff > maxAllowedCycleDrift) {
-              logger.warn(
-                `Client cycle drift too large (${cycleDiff.toFixed(4)} cycles, max ${maxAllowedCycleDrift.toFixed(4)}) - using server time`,
-              );
-            }
-            timeAdvanceResult = advanceGameModelTime(gameModelData);
-          }
-        } else {
-          timeAdvanceResult = advanceGameModelTime(gameModelData);
-        }
+        // Always to the server's own time; a client's cycle never moves the game's clock
+        const timeAdvanceResult = advanceGameModelTime(gameModelData);
 
         // Store time-based events
         const timeBasedEvents = timeAdvanceResult.events || [];
@@ -735,10 +721,20 @@ export class GameController {
         // STEP 2: Process command if provided
         if (options?.command) {
           // Process command with full ModelData (mutations will persist)
+          const launchCycle =
+            serverCycleAtReceipt === undefined
+              ? undefined
+              : acceptedLaunchCycle({
+                  clientCycle: commandClientCycle,
+                  serverCycleAtReceipt,
+                  serverCycleNow: gameModelData.modelData.currentCycle,
+                  msPerCycle,
+                });
           const commandResult = CommandProcessor.processCommand(
             gameModelData.modelData,
             gameModelData.grid,
             options.command,
+            launchCycle === undefined ? undefined : { launchCycle },
           );
 
           if (!commandResult.success) {
@@ -883,12 +879,15 @@ export class GameController {
    * @param sessionId - Session ID of the player issuing the command
    * @param gameId - ID of the game
    * @param command - The game command to process
+   * @param receivedAt - When the command arrived (server clock); a SEND_SHIPS command's
+   *   client cycle is accepted relative to the server's cycle then
    * @returns GameResult with events to broadcast and checksum
    */
   static async handleGameCommand(
     sessionId: string,
     gameId: string,
     command: GameCommand,
+    receivedAt?: number,
   ): Promise<
     GameResult & {
       events?: ClientEvent[];
@@ -897,7 +896,7 @@ export class GameController {
       gameEndConditions?: engine.GameEndConditions;
     }
   > {
-    return this.advanceGameStateWithOptionalCommand(gameId, { sessionId, command });
+    return this.advanceGameStateWithOptionalCommand(gameId, { sessionId, command, receivedAt });
   }
 
   // ==========================================

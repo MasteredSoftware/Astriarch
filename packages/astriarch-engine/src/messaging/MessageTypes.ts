@@ -103,11 +103,27 @@ export interface INoopPayload {
   message?: string;
 }
 
-export interface IPingPayload {
+/**
+ * Clock sync (NTP style). The client stamps `clientSentAt` on PING, ADVANCE_GAME_TIME
+ * and GAME_COMMAND requests just before sending them. The server answers (PONG, the
+ * ADVANCE_GAME_TIME response and COMMAND_ACK) with `serverReceivedAt` (when the request
+ * arrived), `serverSentAt` (when the answer was sent) and the request's `clientSentAt`.
+ * With the time the client received the answer, that gives the round trip without the
+ * server's processing time, and the server clock's offset from the client's.
+ * Server times are ms since the epoch. `clientSentAt` is on the client's own clock (not
+ * necessarily the epoch, and possibly fractional); the server echoes it as-is.
+ */
+export interface ClockSyncFields {
+  clientSentAt?: number;
+  serverReceivedAt?: number;
+  serverSentAt?: number;
+}
+
+export interface IPingPayload extends ClockSyncFields {
   timestamp?: number;
 }
 
-export interface IPongPayload {
+export interface IPongPayload extends ClockSyncFields {
   timestamp?: number;
 }
 

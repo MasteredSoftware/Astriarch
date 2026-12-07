@@ -434,10 +434,15 @@ describe('fleetsInTransitOf', () => {
 
 	it('resolves the destination planet from the destination hex midpoint', () => {
 		const cgm = withFleets([
-			{ id: 1, parsecsToDestination: 2, destinationHexMidPoint: { x: 110.25, y: 220.5 } }
+			{
+				id: 1,
+				parsecsToDestination: 2,
+				totalTravelDistance: 3,
+				destinationHexMidPoint: { x: 110.25, y: 220.5 }
+			}
 		]);
 		expect(fleetsInTransitOf(cgm)).toEqual([
-			{ id: 1, parsecsToDestination: 2, destinationPlanetId: 5 }
+			{ id: 1, parsecsToDestination: 2, totalTravelDistance: 3, destinationPlanetId: 5 }
 		]);
 	});
 

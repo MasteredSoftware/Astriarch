@@ -16,7 +16,7 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
+import { openLobby, waitForConnected, createGame, setGameName } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView, assertNoDesyncError, openFleetCommandView } from '../helpers/inGame';
 import { cleanupTestData, testGameName } from '../helpers/cleanup';
@@ -36,11 +36,7 @@ test('start game, verify no desync, fleet command UI is reachable', async ({ pag
 	await waitForConnected(page);
 	await createGame(page, 'TestPlayer1');
 
-	const gameNameInput = page.locator('[data-testid="game-name-input"]');
-	if (await gameNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await gameNameInput.fill(gameName);
-		await gameNameInput.blur();
-	}
+	await setGameName(page, gameName);
 
 	await setOpponentSlot(page, 1, OpponentType.NORMAL_COMPUTER);
 	await startGame(page);

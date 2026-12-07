@@ -10,7 +10,7 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
+import { openLobby, waitForConnected, createGame, setGameName } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView, assertNoDesyncError } from '../helpers/inGame';
 import { cleanupTestData, testGameName } from '../helpers/cleanup';
@@ -33,11 +33,7 @@ test('create game, set AI opponent, start game, reach in-game view', async ({ pa
 	await createGame(page, 'TestPlayer1');
 
 	// Set the game name via the input on the game-options screen.
-	const gameNameInput = page.locator('[data-testid="game-name-input"]');
-	if (await gameNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await gameNameInput.fill(gameName);
-		await gameNameInput.blur();
-	}
+	await setGameName(page, gameName);
 
 	// Configure at least one opponent as a computer player.
 	await setOpponentSlot(page, 1, OpponentType.NORMAL_COMPUTER);

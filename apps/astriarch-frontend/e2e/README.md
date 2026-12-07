@@ -52,7 +52,7 @@ Outside CI, `reuseExistingServer` is true, so Playwright reuses any backend alre
 
 ## Test Page Hook
 
-Setting `window.__ASTRIARCH_TEST__ = true` in an init script (before the app loads) makes `+layout.svelte` lazily load `src/lib/testing/testHooks.ts`, which installs `window.__astriarchTest` (types in `src/lib/testing/testHooksTypes.ts`). The chunk is built only when `import.meta.env.DEV` is true (`vite dev`, which the e2e config uses) or the build runs with `VITE_ASTRIARCH_TEST_HOOKS=true`; production builds leave it out entirely. It exposes owned planets, the selected planet, mobile ship ids, the Fleet Command destination, fleets in transit (each with its destination planet), task notifications, all starship ids, `requestStateSync()`, `startRecording()` / `stopRecording()`, `waitForMobileShipCount(planetId, count, timeoutMs)`, `waitForOwnedPlanet(planetId, timeoutMs)`, `waitForFleetsInTransitCount(count, timeoutMs)` and `waitForTaskNotification(type, planetId, timeoutMs)`. While recording, it subscribes to `clientGameModel` (no timers) and records each publish as a model sample paired with the Fleet Command DOM after Svelte flushed. All `waitFor*()` methods resolve from a `clientGameModel` subscription (no polling) and reject after a single timeout. Scenarios F and G use them for every model wait. The exception is the wait for `window.__astriarchTest` itself, which runs before the hook exists. The canvas and DOM waits (scenario F's home-planet selection on the canvas, and scenario G's error-page check after a crash) are not model waits.
+Setting `window.__ASTRIARCH_TEST__ = true` in an init script (before the app loads) makes `+layout.svelte` lazily load `src/lib/testing/testHooks.ts`, which installs `window.__astriarchTest` (types in `src/lib/testing/testHooksTypes.ts`). The chunk is built only when `import.meta.env.DEV` is true (`vite dev`, which the e2e config uses) or the build runs with `VITE_ASTRIARCH_TEST_HOOKS=true`; production builds leave it out entirely. It exposes owned planets, the selected planet, mobile ship ids, the Fleet Command destination, fleets in transit (each with its destination planet), task notifications, all starship ids, `requestStateSync()`, `serverClockOffsetMs()` (the measured server clock offset, or null before any sample), `startRecording()` / `stopRecording()`, `waitForMobileShipCount(planetId, count, timeoutMs)`, `waitForOwnedPlanet(planetId, timeoutMs)`, `waitForFleetsInTransitCount(count, timeoutMs)`, `waitForTaskNotification(type, planetId, timeoutMs)` and `waitForNextTick(timeoutMs)` (the next publish with a new `currentCycle`). Fleet samples include `totalTravelDistance`. While recording, it subscribes to `clientGameModel` (no timers) and records each publish as a model sample paired with the Fleet Command DOM after Svelte flushed. All `waitFor*()` methods resolve from a `clientGameModel` subscription (no polling) and reject after a single timeout. Scenarios F and G use them for every model wait. The exception is the wait for `window.__astriarchTest` itself, which runs before the hook exists. The canvas and DOM waits (scenario F's home-planet selection on the canvas, and scenario G's error-page check after a crash) are not model waits.
 
 Port 4173 is also Vite's default `vite preview` port. Outside CI, Playwright reuses a server already listening there, so a stray `vite preview` of a production build has no hook and scenario F fails at the hook wait. Stop it and rerun.
 
@@ -135,6 +135,46 @@ Production accrues on every clock advance, and the server advances while it hand
 
 The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `removeBuildQueueItem(planetId, index)` (the same command the Planet Overview remove button sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
 
+## Scenario J: Fleet Motion Across Server Round Trips
+
+`scenarios/scenario-j-fleet-motion-smoothness.spec.ts` sends the home planet's quick-start Scout (seed 20261125) to a nearby planet the player doesn't own and records every fleet-layer draw: a Konva `draw` listener on the `fleet` layer reads the icon named `fleet-icon` with the fleet's `fleetId` attribute. It also records every `clientGameModel` publish (`startRecording()`). Each variant delays every backend websocket frame by `oneWayMs` in each direction with `page.routeWebSocket`, so round trips are as long as on a real network:
+
+- `latency-250ms`: 250ms each way, Very Fast, nearest planet.
+- `no-added-latency`: the local round trip only.
+- `late-click`: no added delay. Send is clicked 150ms after a game tick, from the page (`waitForNextTick()`). The command carries the cycle of the tick before the click; the server launches the fleet at that cycle, and its `FLEET_LAUNCHED` arrives before the client's next tick.
+- `normal-speed-far`: 50ms each way, Normal speed, the third-nearest planet, Send clicked 120ms after a tick.
+- `client-clock-behind`: 20ms each way, with the page's clock 1.5s behind the server's (an init script overrides `Date` and `performance.timeOrigin`, as on a machine whose clock is off at page load). The client measures the offset and runs its game clock on the server's clock, so the server still launches at the client's cycle and the fleet lands normally.
+- `client-clock-ahead`: the same with the page's clock 1.5s ahead of the server's.
+- `client-clock-steps-back`: 20ms each way. After clock sync the page's `Date` steps 3s back (`performance.timeOrigin` stays, as when the OS corrects the clock), and Send is clicked at least 6 ticks and 1s later. The game clock runs on the monotonic clock, so it keeps running and the server launches at the client's cycle.
+
+In every variant the Send click and its timestamp are taken in the page (after waiting for the button to be enabled).
+
+Progress is measured along the route (0 at the home planet's centre, 1 at the destination's). Failures read:
+
+- `TAKEOFF DELAY`: the fleet was not drawn moving (past 0.02% of its route) within 300ms of the Send click. The fleet used to wait at the planet until the client's clock reached the server's launch cycle.
+- `TAKEOFF STALL`: in the first 3s after the click, the fleet was drawn at under 25% of its speed for more than 250ms.
+
+- `LAUNCH JUMP`: the fleet moved back more than 0.2% of its route between two draws. The server's `FLEET_LAUNCHED` used to reset the optimistic fleet to the start of its route.
+- `SPEED SPIKE`: the fleet moved forward more than twice its speed (plus 0.5% of the route) between two draws.
+- `LANDING GAP`: the fleet stopped being drawn before the server's conflict resolution removed it from the model. A fleet awaiting resolution used to disappear on arrival, a round trip before the planet changed hands.
+- `EARLY VANISH`: the fleet was last drawn short of 95% of its route when the resolution came.
+- `SERVER TIMELINE`: after `FLEET_LAUNCHED`, the client's model was more than 30ms of flight off the server's timeline (the fleet left at `launchCycle` at 1 parsec per cycle). A client ahead of the server reaches the planet first and asks for a resolution the server can't give yet. This happened when the server launched after the client's cycle (the `late-click` case).
+- `LANDING DELAY`: the server resolved the arrival more than a round trip plus 700ms after the client's model reached the planet. With synced clocks the time advance sent when the client's fleet arrives resolves it.
+- `CLOCK SYNC` (skewed variants): before the click, the client's measured server clock offset (`serverClockOffsetMs()`) was more than 100ms off the page clock's skew.
+- `CLOCK STEP` (`client-clock-steps-back`): after the page's `Date` stepped, the measured offset was more than 100ms off the skew.
+- `LAUNCH LAG`: the server's `launchCycle` was more than 5ms (of game time) after the `SEND_SHIPS` command's `clientCycle`.
+
+How the client avoids these:
+
+- The fleet is drawn from the Send click: `GalaxyCanvas` draws the planets' outgoing fleets too, where a sent fleet waits for the next tick.
+- `FLEET_LAUNCHED` carries `launchCycle`, and the client places the fleet by the cycles since then (`EventApplicator`), instead of putting it back at the start. If the server launched after the client's cycle, the model is behind the start of the route until the client's clock catches up.
+- The client's game clock runs on the server's clock (`src/lib/services/serverClock.ts`), measured against the page's monotonic clock (`performance.timeOrigin + performance.now()`), so a change to the computer's clock during a game doesn't reach it. Pings, time advances and commands are answered with the server's receive and send times, and the client estimates the clock offset from those round trips (NTP style, server processing excluded). The first measurement and any forward correction are applied at once; a backward correction is slewed at up to 5% slow (held still if over 1s), so the clock never runs backwards. A sample whose error bounds don't overlap the current estimate (a clock stepped) clears the older samples.
+- The server launches a fleet at the command's `clientCycle` when that is at most 500ms behind the server's cycle when the command arrived, and never later than its current cycle (`apps/astriarch-backend/src/utils/clientCycleTolerance.ts`). With synced clocks, client and server launch at the same cycle. `ADVANCE_GAME_TIME` always advances the game to the server's own time.
+- If the server still launches later (a connection slower than that bound), `FleetMotion.setLaunchLead()` draws the fleet starting at half speed, by the measured launch lag (`launchLag` in `src/lib/services/serverRoundTrip.ts`, 0 until a lag is measured), until that event arrives. Any difference left over is eased out. A fleet drawn ahead of its model (including a model behind the start of the route) keeps moving at half speed until the model catches up, so it takes off at once and never moves back.
+- A fleet headed to a planet the player doesn't own stays drawn while it awaits resolution. `FleetMotion.setArrivalDelay()` slows it over the end of the flight so it reaches the planet about when the resolution is expected (`expectedArrivalResolutionMs()` in `src/lib/services/serverRoundTrip.ts`: a running average of arrival resolutions, each measured from the time advance request that resolved it, or the command round trip until one was measured). If the resolution is late, the fleet keeps creeping in. While an arrival is unresolved, the game tick asks the server again after 1s, 2s and 4s, then at most every 8s (`src/lib/stores/arrivalRetry.ts`), as a safety net for a clock correction that is still slewing or a lost answer.
+
+Each test attaches `fleet-motion-timeline-<variant>.json`, which holds the draws (with progress), the model samples, the delayed frames with their delivery times and cycles (`clientCycle`, `currentCycle`, `launchCycle`), and the client console lines about launches and arrivals.
+
 ## data-testid Contract
 
 The scenarios rely on these stable selectors:
@@ -158,6 +198,7 @@ The scenarios rely on these stable selectors:
 - `notification-error`
 - `view-fleet-command` (with `data-selected-planet-id`, the planet Fleet Command is showing)
 - `ship-card` (with `data-ship-id`, one per rendered ship in Fleet Command)
+- Konva node name `fleet-icon` (with the `fleetId` attribute) on the galaxy canvas `fleet` layer, one per drawn fleet
 - `task-item` (with `data-task-type` and `data-planet-id`, one per rendered task notification)
 
 When changing UI components, preserve these ids or update helpers/scenarios in the same change.

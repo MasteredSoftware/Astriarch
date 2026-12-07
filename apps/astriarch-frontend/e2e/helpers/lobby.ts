@@ -34,21 +34,31 @@ export async function waitForConnected(page: Page): Promise<void> {
 
 /** Create a new game and wait for the game-options screen. Returns the page. */
 export async function createGame(page: Page, playerName: string): Promise<void> {
-	// Set player name via the name input in the lobby header area if visible.
-	const nameInput = page.locator('[data-testid="lobby-player-name-input"]');
-	if (await nameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await nameInput.fill(playerName);
-	}
-
 	await page.click('[data-testid="create-game-btn"]');
 	await page.waitForSelector('[data-testid="view-game-options"]', { timeout: DEFAULT_TIMEOUT });
+	await setPlayerName(page, playerName);
+}
 
-	// Fill the player name inside game options if it's there.
-	const optionsNameInput = page.locator('[data-testid="player-name-input"]');
-	if (await optionsNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await optionsNameInput.fill(playerName);
-		await optionsNameInput.blur();
-	}
+/**
+ * Fill the player name on the game-options screen. The input is always rendered
+ * there, but may not be yet when the screen appears, so wait for it.
+ */
+async function setPlayerName(page: Page, playerName: string): Promise<void> {
+	const input = page.locator('[data-testid="player-name-input"]');
+	await input.waitFor({ timeout: DEFAULT_TIMEOUT });
+	await input.fill(playerName);
+	await input.blur();
+}
+
+/**
+ * Name the game on the game-options screen. Waits for the input, which isn't
+ * rendered yet when createGame returns.
+ */
+export async function setGameName(page: Page, name: string): Promise<void> {
+	const input = page.locator('[data-testid="game-name-input"]');
+	await input.waitFor({ timeout: DEFAULT_TIMEOUT });
+	await input.fill(name);
+	await input.blur();
 }
 
 /** Select a game from the lobby list by partial name and wait for the details panel. */
@@ -60,21 +70,9 @@ export async function selectGameByName(page: Page, partialName: string): Promise
 
 /** Click Join Game in the details panel. */
 export async function joinGame(page: Page, playerName: string): Promise<void> {
-	const optionsNameInput = page.locator('[data-testid="player-name-input"]');
-
-	// Fill name if the name input is visible in the details panel
-	const detailsNameInput = page.locator('[data-testid="lobby-player-name-input"]');
-	if (await detailsNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await detailsNameInput.fill(playerName);
-	}
-
 	await page.click('[data-testid="join-game-btn"]');
 	await page.waitForSelector('[data-testid="view-game-options"]', { timeout: DEFAULT_TIMEOUT });
-
-	if (await optionsNameInput.isVisible({ timeout: 2000 }).catch(() => false)) {
-		await optionsNameInput.fill(playerName);
-		await optionsNameInput.blur();
-	}
+	await setPlayerName(page, playerName);
 }
 
 /** Click Resume Game in the details panel and wait for the in-game view. */
