@@ -61,6 +61,7 @@ export interface IConnectedClient {
   sessionId: string;
   gameId?: string;
   playerId?: string;
+  /** When the client's last message arrived (the 30s sweep's liveness check). */
   lastPing: Date;
   upgradeReq?: any; // For backward compatibility with cookie parsing
   /** The tail of this client's message queue: its messages are handled one at a time, in arrival order (#93). */
@@ -176,6 +177,8 @@ export class WebSocketServer {
       logger.warn(`Received message from unknown client: ${clientId}`);
       return Promise.resolve();
     }
+    // On arrival: any frame shows the peer is there, even one waiting behind a slow message
+    client.lastPing = new Date(receivedAt);
 
     client.inbox = client.inbox
       .then(() => this.handleMessage(clientId, data, receivedAt))
@@ -203,9 +206,6 @@ export class WebSocketServer {
       };
 
       logger.info(`${getMessageTypeName(message.type)} Message received from ${client.sessionId}:`, data.toString());
-
-      // Update last ping
-      client.lastPing = new Date();
 
       await this.processMessage(client, message, receivedAt);
     } catch (error) {

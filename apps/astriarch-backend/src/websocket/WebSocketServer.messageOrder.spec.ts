@@ -192,6 +192,34 @@ describe("WebSocketServer message order", () => {
     });
   });
 
+  it("refreshes lastPing on arrival, not when the message's turn comes", async () => {
+    const d1 = deferred();
+    vi.spyOn(GameController, "updateGameOptions").mockImplementation(async (data) => {
+      await d1.promise;
+      return optionsResult(data);
+    });
+    const ws = connect();
+    const [client] = [...(server as any).clients.values()];
+
+    emit(ws, MESSAGE_TYPE.CHANGE_GAME_OPTIONS, optionsChange("A"));
+    await flush();
+    vi.setSystemTime(T0 + 40_000);
+    emit(ws, MESSAGE_TYPE.PING, { clientSentAt: 5 });
+    await flush();
+
+    // Still waiting behind the slow message, but the client is alive
+    expect(client.lastPing.getTime()).toBe(T0 + 40_000);
+
+    // Any frame counts, even one that can't be parsed
+    vi.setSystemTime(T0 + 41_000);
+    ws.emit("message", "{");
+    await flush();
+    expect(client.lastPing.getTime()).toBe(T0 + 41_000);
+
+    d1.resolve();
+    await flush();
+  });
+
   it("a message whose handling fails doesn't hold up the next", async () => {
     const error = new Error("boom");
     const handleMessage = (server as any).handleMessage.bind(server);
