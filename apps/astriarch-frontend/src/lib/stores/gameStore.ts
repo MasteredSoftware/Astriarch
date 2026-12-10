@@ -294,6 +294,11 @@ export const gameActions = {
 		gameSpeedSwitches.clear();
 	},
 
+	/** How many speed changes are queued, waiting for their switch point. For tests and diagnostics. */
+	pendingGameSpeedSwitchCount(): number {
+		return gameSpeedSwitches.size;
+	},
+
 	/** Drops the queued speed changes a replacement model (taken at `snapshotTime`) already includes. */
 	dropGameSpeedSwitchesThrough(snapshotTime: number) {
 		gameSpeedSwitches.dropThrough(snapshotTime);
