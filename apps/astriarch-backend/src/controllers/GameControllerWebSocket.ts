@@ -511,6 +511,12 @@ export class GameController {
       return { success: false, error: "Game ID is required" };
     }
 
+    // A speed change must come from a player in the game: the membership check is skipped
+    // without a sessionId
+    if (!sessionId) {
+      return { success: false, error: "Session ID is required" };
+    }
+
     // Validate the speed value using the GameSpeed enum
     if (!Object.values(engine.GameSpeed).includes(newSpeed)) {
       return { success: false, error: "Invalid game speed value" };

@@ -136,4 +136,57 @@ describe("GameController.adjustGameSpeed", () => {
     expect(result.success).toBe(false);
     expect(saveGameWithConcurrencyProtection).not.toHaveBeenCalled();
   });
+
+  it("rejects an empty sessionId without saving", async () => {
+    buildModel(engine.GameSpeed.FAST);
+    vi.setSystemTime(START_TIME + CHANGE_AFTER_MS);
+
+    const result = await GameController.adjustGameSpeed("", { gameId: GAME_ID, newSpeed: engine.GameSpeed.NORMAL });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Session ID is required");
+    expect(saveGameWithConcurrencyProtection).not.toHaveBeenCalled();
+    expect(modelData.gameOptions.gameSpeed).toBe(engine.GameSpeed.FAST);
+  });
+
+  it("on a concurrency retry, the switch point and saved speed come from the second attempt", async () => {
+    buildModel(engine.GameSpeed.FAST);
+    const firstAt = START_TIME + CHANGE_AFTER_MS;
+    const secondAt = firstAt + 700;
+    vi.setSystemTime(firstAt);
+    const original = JSON.parse(JSON.stringify(modelData)) as engine.ModelData;
+    vi.mocked(saveGameWithConcurrencyProtection).mockImplementation((async (
+      _model: unknown,
+      _gameId: string,
+      transform: (doc: unknown) => Promise<Record<string, unknown>>,
+    ) => {
+      const doc = () => ({
+        status,
+        players: [{ sessionId: SESSION_ID, name: "Host" }],
+        gameOptions: { gameSpeed: original.gameOptions.gameSpeed },
+        gameState: JSON.parse(JSON.stringify(original)),
+      });
+      // First attempt is discarded (a concurrent write), then the clock moves on and it retries
+      await transform(doc());
+      vi.setSystemTime(secondAt);
+      const game = doc();
+      const update = await transform(game);
+      saves.push(update);
+      return { ...game, ...update };
+    }) as any);
+
+    const result = await GameController.adjustGameSpeed(SESSION_ID, {
+      gameId: GAME_ID,
+      newSpeed: engine.GameSpeed.NORMAL,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.gameData!.lastSnapshotTime).toBe(secondAt);
+    expect(result.gameData!.currentCycle).toBeCloseTo(
+      START_CYCLE + (secondAt - START_TIME) / msPerCycle(engine.GameSpeed.FAST),
+      12,
+    );
+    expect(saves).toHaveLength(1);
+    expect(saves[0]["gameOptions.gameSpeed"]).toBe(engine.GameSpeed.NORMAL);
+  });
 });
