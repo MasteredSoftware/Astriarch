@@ -828,8 +828,8 @@ class WebSocketService {
 						if (message.payload.gameState) {
 							// The server sends a ClientModelData (player-specific view of the game)
 							const clientGameState = message.payload.gameState as ClientModelData;
-							// Keep switches the resumed model doesn't include yet (sent after it was read)
-							gameActions.dropGameSpeedSwitchesThrough(clientGameState.lastSnapshotTime);
+							// A new game: switches queued for an earlier game don't apply to it
+							gameActions.clearGameSpeedSwitches();
 							clientGameModel.set(clientGameState);
 
 							isGameRunning.set(true);
@@ -885,7 +885,8 @@ class WebSocketService {
 
 						// Update the main game stores for multiplayer
 						const clientGameState = payload.clientGameModel as ClientModelData;
-						gameActions.clearGameSpeedSwitches();
+						// Keep switches the resumed model doesn't include yet (sent after it was read)
+						gameActions.dropGameSpeedSwitchesThrough(clientGameState.lastSnapshotTime);
 						clientGameModel.set(clientGameState);
 
 						// Don't automatically set game as running - wait for server to tell us
