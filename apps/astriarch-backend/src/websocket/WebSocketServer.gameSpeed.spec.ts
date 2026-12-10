@@ -58,11 +58,9 @@ describe("WebSocketServer game speed adjustment", () => {
       currentCycle: SWITCH_CYCLE,
       gameData: { lastSnapshotTime: SWITCHED_AT, currentCycle: SWITCH_CYCLE },
     } as any);
-    const broadcast = vi
-      .spyOn(server as any, "broadcastToAffectedPlayers")
-      .mockImplementation(async () => {
-        order.push("broadcast:events");
-      });
+    const broadcast = vi.spyOn(server as any, "broadcastToAffectedPlayers").mockImplementation(async () => {
+      order.push("broadcast:events");
+    });
 
     await (server as any).receiveMessage(
       "c1",
@@ -80,8 +78,6 @@ describe("WebSocketServer game speed adjustment", () => {
       switchCycle: SWITCH_CYCLE,
     });
     expect(order.indexOf("broadcast:events")).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf("broadcast:events")).toBeLessThan(
-      order.indexOf(`send:${MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT}`),
-    );
+    expect(order.indexOf("broadcast:events")).toBeLessThan(order.indexOf(`send:${MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT}`));
   });
 });
