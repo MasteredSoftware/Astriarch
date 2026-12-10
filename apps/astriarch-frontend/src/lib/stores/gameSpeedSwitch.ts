@@ -1,5 +1,6 @@
 import {
 	advanceClientGameModelTime,
+	GameController,
 	type ClientModelData,
 	type FleetData,
 	type GameSpeed,
@@ -12,6 +13,8 @@ type ClientNotification = ReturnType<typeof advanceClientGameModelTime>['notific
 export interface SpeedSwitch {
 	newSpeed: GameSpeed;
 	switchedAt: number;
+	/** The game's cycle at `switchedAt`, from the server. Used to re-anchor a late switch. */
+	switchCycle?: number;
 }
 
 export interface AdvanceResult {
@@ -31,9 +34,12 @@ type Advance = (cgm: ClientModelData, grid: Grid, now: number) => AdvanceResult;
  * would then land ahead of or behind the server's.
  *
  * If the client's model is already past the switch point when the change arrives (it ticked
- * at the old speed while the message was on its way), the new speed applies from its current
- * time: the error is that overlap (the server's processing time plus half a round trip, and
- * at most one tick) at the difference between the two speeds.
+ * at the old speed while the message was on its way), the model's time is re-anchored: the
+ * server was at `switchCycle` at `switchedAt`, so the model's `lastSnapshotTime` becomes
+ * `switchedAt + (currentCycle - switchCycle) * msPerCycle(new speed)`, the time at which the
+ * server's clock reached the model's cycle at the new speed. Slowing down holds the model until
+ * the server's clock catches up; speeding up lets the next advance catch up. Without a
+ * `switchCycle` (an older server) the new speed applies from the model's own time.
  */
 export class GameSpeedSwitches {
 	private pending: SpeedSwitch[] = [];
@@ -47,6 +53,11 @@ export class GameSpeedSwitches {
 	/** Drops every queued change (a new game, or the model was replaced by one with its speed). */
 	clear(): void {
 		this.pending = [];
+	}
+
+	/** Drops the queued changes whose switch point is at or before `snapshotTime` (a model that already includes them). */
+	dropThrough(snapshotTime: number): void {
+		this.pending = this.pending.filter((change) => change.switchedAt > snapshotTime);
 	}
 
 	get size(): number {
@@ -80,7 +91,15 @@ export class GameSpeedSwitches {
 				fleetsArrivingOnUnownedPlanets.push(...before.fleetsArrivingOnUnownedPlanets);
 				notifications.push(...before.notifications);
 			}
+			const wasPastSwitch = model.lastSnapshotTime >= change.switchedAt;
 			model.gameOptions = { ...model.gameOptions, gameSpeed: change.newSpeed };
+			if (wasPastSwitch && change.switchCycle !== undefined) {
+				const msPerCycle =
+					GameController.GAME_SPEED_MS_PER_CYCLE[change.newSpeed] ||
+					GameController.MS_PER_CYCLE_DEFAULT;
+				model.lastSnapshotTime =
+					change.switchedAt + (model.currentCycle - change.switchCycle) * msPerCycle;
+			}
 		}
 
 		const after = advance(model, grid, now);

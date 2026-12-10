@@ -275,22 +275,28 @@ export const gameActions = {
 	/**
 	 * A speed change from the server. The game switches speed at server time `switchedAt`:
 	 * the game tick advances at the old speed up to it, then at the new speed (see
-	 * gameSpeedSwitch.ts). Without a switch point, or while the game loop is stopped, the new
-	 * speed applies at once.
+	 * gameSpeedSwitch.ts). The change is queued even while the game loop is stopped: the model
+	 * keeps its old time, so applying the speed at once would count the paused gap at the new
+	 * speed. Without a switch point the new speed applies at once.
 	 */
-	applyServerGameSpeed(newSpeed: GameSpeed, switchedAt?: number) {
+	applyServerGameSpeed(newSpeed: GameSpeed, switchedAt?: number, switchCycle?: number) {
 		const cgm = get(clientGameModel);
 		if (!cgm) return;
-		if (switchedAt !== undefined && get(isGameRunning)) {
-			gameSpeedSwitches.add({ newSpeed, switchedAt });
+		if (switchedAt !== undefined) {
+			gameSpeedSwitches.add({ newSpeed, switchedAt, switchCycle });
 			return;
 		}
 		clientGameModel.set({ ...cgm, gameOptions: { ...cgm.gameOptions, gameSpeed: newSpeed } });
 	},
 
-	/** Drops speed changes still waiting for their switch point (a new or resumed game). */
+	/** Drops speed changes still waiting for their switch point (a new game). */
 	clearGameSpeedSwitches() {
 		gameSpeedSwitches.clear();
+	},
+
+	/** Drops the queued speed changes a replacement model (taken at `snapshotTime`) already includes. */
+	dropGameSpeedSwitchesThrough(snapshotTime: number) {
+		gameSpeedSwitches.dropThrough(snapshotTime);
 	},
 
 	/**

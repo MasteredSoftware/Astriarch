@@ -828,7 +828,8 @@ class WebSocketService {
 						if (message.payload.gameState) {
 							// The server sends a ClientModelData (player-specific view of the game)
 							const clientGameState = message.payload.gameState as ClientModelData;
-							gameActions.clearGameSpeedSwitches();
+							// Keep switches the resumed model doesn't include yet (sent after it was read)
+							gameActions.dropGameSpeedSwitchesThrough(clientGameState.lastSnapshotTime);
 							clientGameModel.set(clientGameState);
 
 							isGameRunning.set(true);
@@ -1191,10 +1192,10 @@ class WebSocketService {
 
 			case MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT:
 				if (isGameSpeedAdjustment(message)) {
-					const { newSpeed, playerId, switchedAt } = message.payload;
+					const { newSpeed, playerId, switchedAt, switchCycle } = message.payload;
 
 					// The game switches speed at the server's switch point, not on arrival
-					gameActions.applyServerGameSpeed(newSpeed, switchedAt);
+					gameActions.applyServerGameSpeed(newSpeed, switchedAt, switchCycle);
 
 					// Optional: Show notification about who changed the speed
 					if (playerId) {

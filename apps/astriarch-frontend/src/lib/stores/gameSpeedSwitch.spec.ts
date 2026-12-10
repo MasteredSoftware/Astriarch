@@ -73,7 +73,46 @@ describe('GameSpeedSwitches', () => {
 		expect(switches.size).toBe(1);
 	});
 
-	it('a model already past the switch point switches from its own time', () => {
+	it.each([
+		['slowing down (holds the model)', GameSpeed.FASTEST, GameSpeed.SLOWEST],
+		['speeding up', GameSpeed.SLOWEST, GameSpeed.FASTEST]
+	])('%s: a model past the switch point re-anchors to the server clock', (_n, from, to) => {
+		const calls: { to: number; speed: GameSpeed }[] = [];
+		const switchedAt = T0 + 5000;
+		const switchCycle = START_CYCLE;
+		// The model ticked 250ms past the switch point at the old speed
+		const cgm = model(from, switchedAt + 250);
+		cgm.currentCycle = switchCycle + 250 / msPerCycle(from);
+		const switches = new GameSpeedSwitches();
+		switches.add({ newSpeed: to, switchedAt, switchCycle });
+
+		const modelCycle = cgm.currentCycle;
+		const anchor = switchedAt + (modelCycle - switchCycle) * msPerCycle(to);
+		const now = Math.max(anchor, switchedAt + 250) + 3000;
+		switches.advance(cgm, grid, now, fakeAdvance(calls));
+
+		expect(cgm.gameOptions.gameSpeed).toBe(to);
+		expect(calls).toEqual([{ to: now, speed: to }]);
+		expect(cgm.currentCycle).toBeCloseTo(switchCycle + (now - switchedAt) / msPerCycle(to), 6);
+		expect(switches.size).toBe(0);
+	});
+
+	it('slowing down holds the model until the server clock catches up', () => {
+		const calls: { to: number; speed: GameSpeed }[] = [];
+		const switchedAt = T0 + 5000;
+		const cgm = model(GameSpeed.FASTEST, switchedAt + 250);
+		cgm.currentCycle = START_CYCLE + 250 / msPerCycle(GameSpeed.FASTEST);
+		const switches = new GameSpeedSwitches();
+		switches.add({ newSpeed: GameSpeed.SLOWEST, switchedAt, switchCycle: START_CYCLE });
+		const cycleBefore = cgm.currentCycle;
+
+		switches.advance(cgm, grid, switchedAt + 300, fakeAdvance(calls));
+
+		expect(cgm.lastSnapshotTime).toBeGreaterThan(switchedAt + 300);
+		expect(cgm.currentCycle).toBeCloseTo(cycleBefore, 12);
+	});
+
+	it('without a switchCycle, a model past the switch point switches from its own time', () => {
 		const calls: { to: number; speed: GameSpeed }[] = [];
 		const cgm = model(GameSpeed.FAST, T0 + 5100);
 		const switches = new GameSpeedSwitches();
@@ -83,6 +122,31 @@ describe('GameSpeedSwitches', () => {
 
 		expect(calls).toEqual([{ to: T0 + 5200, speed: GameSpeed.NORMAL }]);
 		expect(switches.size).toBe(0);
+	});
+
+	it('several late changes: the last re-anchor wins', () => {
+		const cgm = model(GameSpeed.NORMAL, T0 + 5000);
+		const switches = new GameSpeedSwitches();
+		switches.add({ newSpeed: GameSpeed.FAST, switchedAt: T0 + 1000, switchCycle: START_CYCLE - 1 });
+		switches.add({
+			newSpeed: GameSpeed.SLOW,
+			switchedAt: T0 + 2000,
+			switchCycle: START_CYCLE - 0.5
+		});
+
+		switches.advance(cgm, grid, T0 + 5000, fakeAdvance([]));
+
+		expect(cgm.gameOptions.gameSpeed).toBe(GameSpeed.SLOW);
+		expect(cgm.lastSnapshotTime).toBeCloseTo(T0 + 2000 + 0.5 * msPerCycle(GameSpeed.SLOW), 6);
+	});
+
+	it('dropThrough() drops switches at or before the time and keeps later ones', () => {
+		const switches = new GameSpeedSwitches();
+		switches.add({ newSpeed: GameSpeed.FAST, switchedAt: T0 + 1000 });
+		switches.add({ newSpeed: GameSpeed.SLOW, switchedAt: T0 + 2000 });
+		switches.add({ newSpeed: GameSpeed.NORMAL, switchedAt: T0 + 3000 });
+		switches.dropThrough(T0 + 2000);
+		expect(switches.size).toBe(1);
 	});
 
 	it('applies several queued changes in switch-time order', () => {
