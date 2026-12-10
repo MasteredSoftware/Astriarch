@@ -34,11 +34,29 @@
 		};
 	});
 
+	// The speed the slider was dragged to and the server hasn't confirmed yet. The slider shows it
+	// instead of snapping back to the confirmed speed while the request is in flight.
+	let requestedSpeed = $state<number | null>(null);
+
+	// Cleared once the confirmed speed matches it, or when the panel closes (a rejected request)
+	$effect(() => {
+		if (!showSpeedPanel || requestedSpeed === $currentGameSpeedNumber) {
+			requestedSpeed = null;
+		}
+	});
+
+	// Dragging only moves the thumb; the request is sent on release (change), not on every step
+	function handleSpeedInput(event: Event) {
+		requestedSpeed = parseInt((event.target as HTMLInputElement).value);
+	}
+
 	function handleSpeedChange(event: Event) {
-		const target = event.target as HTMLInputElement;
-		const newSpeed = parseInt(target.value);
-		// Use the centralized game action
-		gameActions.setGameSpeed(newSpeed);
+		const newSpeed = parseInt((event.target as HTMLInputElement).value);
+		requestedSpeed = newSpeed;
+		if (newSpeed !== $currentGameSpeedNumber) {
+			// Use the centralized game action
+			gameActions.setGameSpeed(newSpeed);
+		}
 	}
 </script>
 
@@ -70,8 +88,9 @@
 						min="1"
 						max="5"
 						step="1"
-						value={$currentGameSpeedNumber}
-						oninput={handleSpeedChange}
+						value={requestedSpeed ?? $currentGameSpeedNumber}
+						oninput={handleSpeedInput}
+						onchange={handleSpeedChange}
 						class="speed-slider"
 					/>
 					<div class="speed-marks">
