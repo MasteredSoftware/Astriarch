@@ -64,6 +64,11 @@ export class GameSpeedSwitches {
 		return this.pending.length;
 	}
 
+	/** The speed of the newest queued change (the speed the game is heading to), if any. */
+	get newestSpeed(): GameSpeed | undefined {
+		return this.pending.at(-1)?.newSpeed;
+	}
+
 	/**
 	 * Advances `cgm` to `now`, switching speed at each queued change it passes. Changes after
 	 * `now` stay queued. Returns the combined result of the advances.

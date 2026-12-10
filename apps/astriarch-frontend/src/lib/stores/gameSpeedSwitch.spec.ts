@@ -171,4 +171,14 @@ describe('GameSpeedSwitches', () => {
 		switches.clear();
 		expect(switches.size).toBe(0);
 	});
+
+	it('newestSpeed is the speed of the latest queued change by switch time', () => {
+		const switches = new GameSpeedSwitches();
+		expect(switches.newestSpeed).toBeUndefined();
+		switches.add({ newSpeed: GameSpeed.FASTEST, switchedAt: T0 + 3000 });
+		switches.add({ newSpeed: GameSpeed.FAST, switchedAt: T0 + 1000 });
+		expect(switches.newestSpeed).toBe(GameSpeed.FASTEST);
+		switches.advance(model(GameSpeed.NORMAL), grid, T0 + 4000, fakeAdvance([]));
+		expect(switches.newestSpeed).toBeUndefined();
+	});
 });

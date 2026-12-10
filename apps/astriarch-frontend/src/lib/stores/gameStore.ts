@@ -282,16 +282,26 @@ export const gameActions = {
 	applyServerGameSpeed(newSpeed: GameSpeed, switchedAt?: number, switchCycle?: number) {
 		const cgm = get(clientGameModel);
 		if (!cgm) return;
+		// This answer matches the speed this client asked for: the request is answered
+		if (get(requestedGameSpeed) === newSpeed) requestedGameSpeed.set(null);
 		if (switchedAt !== undefined) {
 			gameSpeedSwitches.add({ newSpeed, switchedAt, switchCycle });
+			gameSpeedQueueChanged.update((n) => n + 1);
 			return;
 		}
 		clientGameModel.set({ ...cgm, gameOptions: { ...cgm.gameOptions, gameSpeed: newSpeed } });
 	},
 
-	/** Drops speed changes still waiting for their switch point (a new game). */
+	/** Drops speed changes still waiting for their switch point, and the requested speed (a new game). */
 	clearGameSpeedSwitches() {
 		gameSpeedSwitches.clear();
+		gameSpeedQueueChanged.update((n) => n + 1);
+		requestedGameSpeed.set(null);
+	},
+
+	/** Forgets the speed this client asked for (the speed panel closed). */
+	clearRequestedGameSpeed() {
+		requestedGameSpeed.set(null);
 	},
 
 	/** How many speed changes are queued, waiting for their switch point. For tests and diagnostics. */
@@ -302,6 +312,7 @@ export const gameActions = {
 	/** Drops the queued speed changes a replacement model (taken at `snapshotTime`) already includes. */
 	dropGameSpeedSwitchesThrough(snapshotTime: number) {
 		gameSpeedSwitches.dropThrough(snapshotTime);
+		gameSpeedQueueChanged.update((n) => n + 1);
 	},
 
 	/**
@@ -327,6 +338,7 @@ export const gameActions = {
 
 		// The server switches speed and broadcasts it to every player (this one included)
 		webSocketService.setGameSpeed(gameSpeedEnum);
+		requestedGameSpeed.set(newSpeed);
 	}
 };
 
@@ -359,6 +371,25 @@ const arrivalRetry = new ArrivalRetrySchedule();
 // Speed changes from the server, applied by the game tick at their switch point
 const gameSpeedSwitches = new GameSpeedSwitches();
 
+/**
+ * The last speed this client asked for that no server answer has matched yet. Cleared in
+ * applyServerGameSpeed (once per answer, so answers are never coalesced), when the speed panel
+ * closes, and on a new game.
+ */
+export const requestedGameSpeed = writable<number | null>(null);
+
+// Bumped whenever the queue changes (the queue is not a store), so scheduledGameSpeed updates
+const gameSpeedQueueChanged = writable(0);
+
+/**
+ * The speed the game is heading to: the newest queued switch, else the model's speed. Unlike
+ * currentGameSpeed it already reflects an answer the game tick has not applied yet.
+ */
+export const scheduledGameSpeed = derived(
+	[currentGameSpeed, gameSpeedQueueChanged],
+	([$speed]) => gameSpeedSwitches.newestSpeed ?? $speed
+);
+
 /** One game clock tick. Returns false to stop the loop. */
 function gameTick(): boolean {
 	perfCount('gameLoop.tick');
@@ -377,7 +408,9 @@ function gameTick(): boolean {
 		// On the server's clock, so the client's cycle matches the server's (see serverClock.ts).
 		// The engine never moves the model back: after a state sync ahead of this clock it holds.
 		// A speed change from the server switches at its switch point (see gameSpeedSwitch.ts).
+		const queuedBefore = gameSpeedSwitches.size;
 		const result = gameSpeedSwitches.advance(cgm, grid, serverClock.now());
+		if (gameSpeedSwitches.size !== queuedBefore) gameSpeedQueueChanged.update((n) => n + 1);
 		perfEnd('engine.advanceClientGameModelTime', advanceStart);
 		clientGameModel.set(result.clientGameModel);
 

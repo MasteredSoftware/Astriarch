@@ -1,7 +1,12 @@
 <script lang="ts">
 	import TopOverviewButton from './TopOverviewButton.svelte';
-	import { currentGameSpeedNumber, gameActions } from '#lib/stores/gameStore.ts';
-	import { nextPendingSpeed, speedToSend } from './gameSpeedRequest.ts';
+	import {
+		currentGameSpeedNumber,
+		requestedGameSpeed,
+		scheduledGameSpeed,
+		gameActions
+	} from '#lib/stores/gameStore.ts';
+	import { speedToSend } from './gameSpeedRequest.ts';
 
 	interface Props {
 		disabled?: boolean;
@@ -37,24 +42,13 @@
 
 	// The speed the thumb was dragged to and not yet released. Cleared on release.
 	let dragSpeed = $state<number | null>(null);
-	// The last speed sent that the server hasn't confirmed yet. The thumb shows it instead of
-	// snapping back to the confirmed speed, and a release is checked against it so a quick change
-	// back is still sent.
-	let pendingSpeed = $state<number | null>(null);
-	// The confirmed speed at the previous effect run (plain: it must not trigger the effect)
-	let previousConfirmed = $currentGameSpeedNumber;
-
-	// Cleared once the confirmed speed changes to it, or when the panel closes (a rejected request)
+	// When the panel closes, drop the drag and the requested speed (a rejected request is never
+	// answered, so this is what clears it)
 	$effect(() => {
-		const confirmed = $currentGameSpeedNumber;
-		pendingSpeed = nextPendingSpeed({
-			pending: pendingSpeed,
-			previousConfirmed,
-			confirmed,
-			panelOpen: showSpeedPanel
-		});
-		previousConfirmed = confirmed;
-		if (!showSpeedPanel) dragSpeed = null;
+		if (!showSpeedPanel) {
+			dragSpeed = null;
+			gameActions.clearRequestedGameSpeed();
+		}
 	});
 
 	// Dragging only moves the thumb; the request is sent on release (change), not on every step
@@ -65,10 +59,9 @@
 	function handleSpeedChange(event: Event) {
 		const newSpeed = parseInt((event.target as HTMLInputElement).value);
 		dragSpeed = null;
-		const toSend = speedToSend(newSpeed, pendingSpeed, $currentGameSpeedNumber);
+		const toSend = speedToSend(newSpeed, $requestedGameSpeed, $scheduledGameSpeed);
 		if (toSend !== null) {
-			pendingSpeed = toSend;
-			// Use the centralized game action
+			// Use the centralized game action (it records the requested speed)
 			gameActions.setGameSpeed(toSend);
 		}
 	}
@@ -102,7 +95,7 @@
 						min="1"
 						max="5"
 						step="1"
-						value={dragSpeed ?? pendingSpeed ?? $currentGameSpeedNumber}
+						value={dragSpeed ?? $requestedGameSpeed ?? $scheduledGameSpeed}
 						oninput={handleSpeedInput}
 						onchange={handleSpeedChange}
 						class="speed-slider"

@@ -2,9 +2,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
 import { GameSpeed, type ClientModelData } from 'astriarch-engine';
 
-vi.mock('#lib/services/websocket.ts', () => ({ webSocketService: { requestStateSync: vi.fn() } }));
+vi.mock('#lib/services/websocket.ts', () => ({
+	webSocketService: { requestStateSync: vi.fn(), setGameSpeed: vi.fn() }
+}));
 
-import { clientGameModel, isGameRunning, gameActions } from './gameStore.ts';
+import {
+	clientGameModel,
+	isGameRunning,
+	gameActions,
+	requestedGameSpeed,
+	scheduledGameSpeed
+} from './gameStore.ts';
 
 function setModel(speed: GameSpeed) {
 	clientGameModel.set({
@@ -43,5 +51,67 @@ describe('gameActions.applyServerGameSpeed', () => {
 		gameActions.applyServerGameSpeed(GameSpeed.FAST);
 		expect(get(clientGameModel)?.gameOptions.gameSpeed).toBe(GameSpeed.FAST);
 		expect(gameActions.pendingGameSpeedSwitchCount()).toBe(0);
+	});
+});
+
+describe('requested and scheduled game speed', () => {
+	const T = 1_800_000_000_000;
+	// A live subscriber, like the speed panel's: without one, get() recomputes the derived
+	// store from scratch and would hide a missing queue-change bump
+	let unsubscribe: () => void;
+	let seen: number;
+
+	beforeEach(() => {
+		unsubscribe = scheduledGameSpeed.subscribe((v) => (seen = v));
+		vi.useFakeTimers();
+		gameActions.pauseGame();
+		gameActions.clearGameSpeedSwitches();
+		setModel(GameSpeed.NORMAL);
+	});
+
+	afterEach(() => {
+		unsubscribe();
+		gameActions.pauseGame();
+		vi.useRealTimers();
+	});
+
+	it('clears the request on each matching answer, even when 2 and 3 answer before any tick', () => {
+		gameActions.setGameSpeed(2);
+		gameActions.setGameSpeed(3);
+		expect(get(requestedGameSpeed)).toBe(3);
+		gameActions.applyServerGameSpeed(GameSpeed.SLOW, T + 1000, 1);
+		expect(get(requestedGameSpeed)).toBe(3);
+		gameActions.applyServerGameSpeed(GameSpeed.NORMAL, T + 2000, 1);
+		expect(get(requestedGameSpeed)).toBeNull();
+		expect(seen).toBe(GameSpeed.NORMAL);
+		// The model never ticked, so it is still at its own speed
+		expect(get(clientGameModel)?.gameOptions.gameSpeed).toBe(GameSpeed.NORMAL);
+		gameActions.applyServerGameSpeed(GameSpeed.FASTEST, T + 3000, 1);
+		expect(seen).toBe(GameSpeed.FASTEST);
+		expect(get(requestedGameSpeed)).toBeNull();
+	});
+
+	it('the scheduled speed follows an answer before the tick applies it (no snap back)', () => {
+		gameActions.setGameSpeed(1);
+		gameActions.applyServerGameSpeed(GameSpeed.SLOWEST, T + 1000, 1);
+		expect(get(requestedGameSpeed)).toBeNull();
+		expect(seen).toBe(GameSpeed.SLOWEST);
+		expect(get(clientGameModel)?.gameOptions.gameSpeed).toBe(GameSpeed.NORMAL);
+	});
+
+	it('clearGameSpeedSwitches resets both', () => {
+		gameActions.setGameSpeed(1);
+		gameActions.applyServerGameSpeed(GameSpeed.FAST, T + 1000, 1);
+		expect(seen).toBe(GameSpeed.FAST);
+		gameActions.clearGameSpeedSwitches();
+		expect(get(requestedGameSpeed)).toBeNull();
+		expect(seen).toBe(GameSpeed.NORMAL);
+	});
+
+	it('clearRequestedGameSpeed drops the request', () => {
+		gameActions.setGameSpeed(4);
+		expect(get(requestedGameSpeed)).toBe(4);
+		gameActions.clearRequestedGameSpeed();
+		expect(get(requestedGameSpeed)).toBeNull();
 	});
 });
