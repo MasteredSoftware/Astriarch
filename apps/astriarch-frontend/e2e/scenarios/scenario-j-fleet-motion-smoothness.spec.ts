@@ -39,6 +39,13 @@
  *   LANDING DELAY — the server resolves the arrival within a round trip (plus
  *                   LANDING_DELAY_SLACK_MS) of the client's model reaching the planet; in
  *                   speed-change-in-flight, also after the game speed changes mid-flight.
+ *   SERVER CYCLE  — in speed-change-in-flight, once SPEED_SWITCH_SETTLE_MS have passed since
+ *                   the server's switch point, the client's cycle matches the server's
+ *                   (switchCycle plus the time since switchedAt at the new speed, within
+ *                   TIMELINE_TOLERANCE_MS): a client that ticked past the switch point must
+ *                   re-anchor to the server's clock instead of staying off it for good.
+ * The game speed changes at the server's switchedAt (from the GAME_SPEED_ADJUSTMENT payload,
+ * converted with the client's measured clock offset), not when the message arrives.
  * The timeline is attached as `fleet-motion-timeline-<variant>.json`.
  */
 
@@ -114,6 +121,12 @@ const STALL_MIN_RATE = 0.25;
  * CLOCK STEP uses it too, after the page's Date steps.
  */
 const CLOCK_SYNC_TOLERANCE_MS = 100;
+/**
+ * SERVER CYCLE: after a speed change, the client may be off the server's cycle until its
+ * message arrives and the clock re-anchors (a round trip, a tick and the hold after a
+ * slowdown). Samples this long after the switch point are checked.
+ */
+const SPEED_SWITCH_SETTLE_MS = 1500;
 /**
  * LAUNCH LAG: the server's launchCycle may be at most this much (ms of game time) after the
  * SEND_SHIPS command's clientCycle. With synced clocks the server launches at the client's cycle.
@@ -290,6 +303,8 @@ interface FrameLog {
 	command?: string;
 	/** Cycles the frame carries: clientCycle (requests), currentCycle and launchCycle (events). */
 	cycles?: Record<string, number>;
+	/** A GAME_SPEED_ADJUSTMENT frame's switch point: the server's time and cycle. */
+	speedSwitch?: { switchedAt: number; switchCycle: number };
 }
 
 /**
@@ -310,6 +325,8 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 					currentCycle?: number;
 					command?: { type?: string; clientCycle?: number };
 					events?: { data?: { launchCycle?: number } }[];
+					switchedAt?: number;
+					switchCycle?: number;
 			  }
 			| undefined;
 		const cycles: Record<string, number> = {};
@@ -320,7 +337,13 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 			?.launchCycle;
 		if (typeof launchCycle === 'number') cycles.launchCycle = launchCycle;
 		const command = typeof p?.command?.type === 'string' ? p.command.type : undefined;
-		log.push({ wallMs: Date.now(), dir, type: msg.type, events, command, cycles });
+		const speedSwitch =
+			msg.type === 'GAME_SPEED_ADJUSTMENT' &&
+			typeof p?.switchedAt === 'number' &&
+			typeof p?.switchCycle === 'number'
+				? { switchedAt: p.switchedAt, switchCycle: p.switchCycle }
+				: undefined;
+		log.push({ wallMs: Date.now(), dir, type: msg.type, events, command, cycles, speedSwitch });
 	};
 	const later = (fn: () => void) => (oneWayMs > 0 ? setTimeout(fn, oneWayMs) : fn());
 	await page.routeWebSocket(
@@ -548,7 +571,8 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 	// A fleet without propulsion research flies 1 parsec per cycle
 	const travelMs = (fleet.totalTravelDistance ?? 1) * v.speed.msPerCycle;
 	// Change the game speed mid-flight, afterLaunchMs after FLEET_LAUNCHED reached the page
-	let speedChangedMs: number | null = null;
+	let speedSwitchedMs: number | null = null;
+	let speedSwitch: { switchedAt: number; switchCycle: number } | null = null;
 	if (v.speedChange) {
 		const launchFrame = () =>
 			frames.find(
@@ -574,11 +598,18 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				timeout: 10_000
 			})
 			.toBe(true);
-		speedChangedMs = speedFrame()!.wallMs;
+		speedSwitch = speedFrame()!.speedSwitch ?? null;
+		expect(
+			speedSwitch,
+			'the GAME_SPEED_ADJUSTMENT carries switchedAt and switchCycle'
+		).not.toBeNull();
+		// The server's switch point on the real clock: the server's time minus the client's
+		// measured offset is page time, which `real` takes to the real clock
+		speedSwitchedMs = real(speedSwitch!.switchedAt - (clockOffsetMs ?? 0));
 	}
-	/** Ms per cycle at real time `ms` (the speed changes when the server's answer arrives). */
+	/** Ms per cycle at real time `ms` (the speed changes at the server's switch point). */
 	const msPerCycleAt = (ms: number) =>
-		v.speedChange && speedChangedMs !== null && ms >= speedChangedMs
+		v.speedChange && speedSwitchedMs !== null && ms >= speedSwitchedMs
 			? v.speedChange.to.msPerCycle
 			: v.speed.msPerCycle;
 	if (v.checkLanding) {
@@ -641,7 +672,8 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 				sendClickMs,
 				clockOffsetMs,
 				steppedOffsetMs,
-				speedChangedMs,
+				speedSwitchedMs,
+				speedSwitch,
 				launchedMs,
 				resolvedMs,
 				arrivedMs,
@@ -795,6 +827,30 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 			failures.push(
 				`SERVER TIMELINE: the client's fleet was ${Math.round(Math.abs(worst.offMs))}ms ` +
 					`${worst.offMs > 0 ? 'ahead of' : 'behind'} the server's (launchCycle ${launchCycle}, ` +
+					`at cycle ${worst.cycle.toFixed(5)})`
+			);
+		}
+	}
+
+	// SERVER CYCLE: after a speed change, the client's cycle follows the server's
+	if (v.speedChange && speedSwitch && speedSwitchedMs !== null) {
+		let worst: { offMs: number; cycle: number } | null = null;
+		for (const s of samples) {
+			if (s.cycle === null || s.wallMs < speedSwitchedMs + SPEED_SWITCH_SETTLE_MS) continue;
+			// The publish that applies the server's resolution isn't a tick: it carries the
+			// previous tick's cycle
+			if (resolvedMs !== null && s.wallMs >= resolvedMs) continue;
+			// The sample's time on the server's clock, as the client measures it
+			const serverMs = s.wallMs + (clockOffsetMs ?? 0);
+			const expectedCycle =
+				speedSwitch.switchCycle + (serverMs - speedSwitch.switchedAt) / v.speedChange.to.msPerCycle;
+			const offMs = (s.cycle - expectedCycle) * v.speedChange.to.msPerCycle;
+			if (!worst || Math.abs(offMs) > Math.abs(worst.offMs)) worst = { offMs, cycle: s.cycle };
+		}
+		if (worst && Math.abs(worst.offMs) > TIMELINE_TOLERANCE_MS) {
+			failures.push(
+				`SERVER CYCLE: after the speed change the client's cycle was ${Math.round(Math.abs(worst.offMs))}ms ` +
+					`${worst.offMs > 0 ? 'ahead of' : 'behind'} the server's (switchCycle ${speedSwitch.switchCycle}, ` +
 					`at cycle ${worst.cycle.toFixed(5)})`
 			);
 		}
