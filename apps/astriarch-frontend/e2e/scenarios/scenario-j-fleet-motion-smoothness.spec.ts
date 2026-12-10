@@ -43,7 +43,10 @@
  *                   the server's switch point, the client's cycle matches the server's
  *                   (switchCycle plus the time since switchedAt at the new speed, within
  *                   TIMELINE_TOLERANCE_MS): a client that ticked past the switch point must
- *                   re-anchor to the server's clock instead of staying off it for good.
+ *                   re-anchor to the server's clock instead of staying off it for good. The
+ *                   variant holds the speed frame (speedFrameHoldMs, longer than a tick) so a
+ *                   tick always lands past the switch point, which makes the check
+ *                   deterministic rather than depending on where a tick falls.
  * The game speed changes at the server's switchedAt (from the GAME_SPEED_ADJUSTMENT payload,
  * converted with the client's measured clock offset), not when the message arrives.
  * The timeline is attached as `fleet-motion-timeline-<variant>.json`.
@@ -123,8 +126,11 @@ const STALL_MIN_RATE = 0.25;
 const CLOCK_SYNC_TOLERANCE_MS = 100;
 /**
  * SERVER CYCLE: after a speed change, the client may be off the server's cycle until its
- * message arrives and the clock re-anchors (a round trip, a tick and the hold after a
- * slowdown). Samples this long after the switch point are checked.
+ * message arrives and the clock re-anchors (a round trip, the speed frame's hold, a tick and
+ * the hold after a slowdown). Samples this long after the switch point are checked. The
+ * re-anchor hold is about lateness x (newMsPerCycle / oldMsPerCycle - 1): at 2x (speed 5 to 4)
+ * and a lateness of about 350ms that is about 350ms, so it fits. A larger slowdown or a longer
+ * speedFrameHoldMs must scale this by the speed ratio.
  */
 const SPEED_SWITCH_SETTLE_MS = 1500;
 /**
@@ -146,6 +152,13 @@ interface Variant {
 	name: string;
 	/** Added delay for every backend websocket frame, each direction. */
 	oneWayMs: number;
+	/**
+	 * Extra time the page receives a GAME_SPEED_ADJUSTMENT frame later (the frames behind it
+	 * wait too, so the order is kept). Longer than a client tick (MS_PER_TICK, 200ms), so a tick
+	 * always lands between the server's switchedAt and the message's arrival: the client is
+	 * then past the switch point and must re-anchor, which SERVER CYCLE checks.
+	 */
+	speedFrameHoldMs?: number;
 	speed: { option: string; msPerCycle: number };
 	/** The destination: 0 = the nearest planet the player doesn't own, 1 = the next one, ... */
 	destinationRank: number;
@@ -274,6 +287,7 @@ const VARIANTS: Variant[] = [
 	{
 		name: 'speed-change-in-flight',
 		oneWayMs: 20,
+		speedFrameHoldMs: 300,
 		speed: VERY_FAST,
 		destinationRank: 0,
 		sendAfterTickMs: null,
@@ -308,10 +322,17 @@ interface FrameLog {
 }
 
 /**
- * Delays every frame between the page and the backend by `oneWayMs` (order is kept: each
- * direction is one FIFO of equal delays) and logs it when it is delivered.
+ * Delays every frame between the page and the backend by `oneWayMs` and logs it when it is
+ * delivered. Order is kept: each direction is one FIFO. With `speedFrameHoldMs`, a
+ * GAME_SPEED_ADJUSTMENT frame to the page is held that much longer, and the frames behind it
+ * are delivered after it.
  */
-async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): Promise<void> {
+async function routeWithLatency(
+	page: Page,
+	oneWayMs: number,
+	log: FrameLog[],
+	speedFrameHoldMs = 0
+): Promise<void> {
 	const record = (dir: FrameLog['dir'], raw: string | Buffer) => {
 		const msg = parseFrame(raw);
 		if (!msg) return;
@@ -346,6 +367,15 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 		log.push({ wallMs: Date.now(), dir, type: msg.type, events, command, cycles, speedSwitch });
 	};
 	const later = (fn: () => void) => (oneWayMs > 0 ? setTimeout(fn, oneWayMs) : fn());
+	// To the page with a held speed frame: deliver each frame at max(its own time, the previous
+	// frame's), so nothing overtakes the held one (timers due at the same time fire in order)
+	let lastDeliveryAt = 0;
+	const laterToPage = (raw: string | Buffer, fn: () => void) => {
+		const now = Date.now();
+		const hold = parseFrame(raw)?.type === 'GAME_SPEED_ADJUSTMENT' ? speedFrameHoldMs : 0;
+		lastDeliveryAt = Math.max(now + oneWayMs + hold, lastDeliveryAt);
+		setTimeout(fn, lastDeliveryAt - now);
+	};
 	await page.routeWebSocket(
 		(url) => url.port === BACKEND_PORT,
 		(ws: WebSocketRoute) => {
@@ -356,11 +386,12 @@ async function routeWithLatency(page: Page, oneWayMs: number, log: FrameLog[]): 
 					server.send(m);
 				})
 			);
+			const toPage = (m: string | Buffer) => () => {
+				record('to-page', m);
+				ws.send(m);
+			};
 			server.onMessage((m) =>
-				later(() => {
-					record('to-page', m);
-					ws.send(m);
-				})
+				speedFrameHoldMs > 0 ? laterToPage(m, toPage(m)) : later(toPage(m))
 			);
 		}
 	);
@@ -495,7 +526,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 	// Page timestamps (draws, model samples) on the real clock, like the frames and console. All
 	// of them are taken after the step, if any.
 	const real = (pageMs: number) => pageMs - v.clientClockSkewMs - v.clientClockStepMs;
-	await routeWithLatency(page, v.oneWayMs, frames);
+	await routeWithLatency(page, v.oneWayMs, frames, v.speedFrameHoldMs);
 
 	// --- Start a pinned game ------------------------------------------------------------
 	await openLobby(page);
