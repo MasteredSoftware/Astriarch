@@ -6,26 +6,31 @@ import {
 	type Grid,
 	type IMessage
 } from 'astriarch-engine';
+import type { Writable } from 'svelte/store';
 import type { GameSpeedSwitches } from '#lib/stores/gameSpeedSwitch.ts';
 
 // websocket.ts and gameStore.ts import each other. The game stores are stood in, except the
 // speed-switch queue: gameActions delegates to one real GameSpeedSwitches, so these specs check
-// what the START_GAME and RESUME_GAME handlers do to the queue.
+// what the START_GAME and RESUME_GAME handlers do to the queue. The applyServerGameSpeed
+// stand-in mirrors the real early return when there is no model, and the queuing.
 vi.mock('#lib/stores/gameStore.ts', async () => {
 	const { GameSpeedSwitches } = await vi.importActual<
 		typeof import('#lib/stores/gameSpeedSwitch.ts')
 	>('#lib/stores/gameSpeedSwitch.ts');
-	const { writable } = await import('svelte/store');
+	const { writable, get } = await import('svelte/store');
 	const switches = new GameSpeedSwitches();
+	const clientGameModel = writable<unknown>(null);
 	return {
 		__speedSwitches: switches,
-		clientGameModel: writable(null),
+		clientGameModel,
 		isGameRunning: writable(false),
 		gameGrid: writable(null),
 		gameActions: {
-			// Mirrors the real applyServerGameSpeed: a change with a switch point is queued
+			// Mirrors the real applyServerGameSpeed: no model, no change; a change with a switch
+			// point is queued
 			applyServerGameSpeed: vi.fn(
 				(newSpeed: GameSpeed, switchedAt?: number, switchCycle?: number) => {
+					if (!get(clientGameModel)) return;
 					if (switchedAt !== undefined) switches.add({ newSpeed, switchedAt, switchCycle });
 				}
 			),
@@ -107,6 +112,7 @@ async function connected() {
 	multiplayerGameStore.setGameId('g1');
 	const store = (await import('#lib/stores/gameStore.ts')) as unknown as {
 		__speedSwitches: GameSpeedSwitches;
+		clientGameModel: Writable<unknown>;
 		gameActions: {
 			clearGameSpeedSwitches: ReturnType<typeof vi.fn>;
 			dropGameSpeedSwitchesThrough: ReturnType<typeof vi.fn>;
@@ -116,6 +122,7 @@ async function connected() {
 		service: webSocketService as Service,
 		ws,
 		switches: store.__speedSwitches,
+		clientGameModel: store.clientGameModel,
 		actions: store.gameActions
 	};
 }
@@ -172,7 +179,9 @@ async function sendSpeedChange(ws: FakeWebSocket) {
 
 describe('WebSocketService speed switches on resume and start', () => {
 	it('RESUME_GAME keeps a switch the resumed model was read before, and it applies on the next tick', async () => {
-		const { ws, switches, actions } = await connected();
+		const { ws, switches, actions, clientGameModel } = await connected();
+		// A reconnect without a page reload: the model exists before the resume
+		clientGameModel.set(model(SWITCHED_AT - 2000));
 		await sendSpeedChange(ws);
 		expect(switches.size).toBe(1);
 
@@ -189,7 +198,9 @@ describe('WebSocketService speed switches on resume and start', () => {
 	});
 
 	it('RESUME_GAME drops a switch the resumed model already includes', async () => {
-		const { ws, switches } = await connected();
+		const { ws, switches, clientGameModel } = await connected();
+		// A reconnect without a page reload: the model exists before the resume
+		clientGameModel.set(model(SWITCHED_AT - 2000));
 		await sendSpeedChange(ws);
 
 		ws.answer(MESSAGE_TYPE.RESUME_GAME, {
@@ -201,7 +212,9 @@ describe('WebSocketService speed switches on resume and start', () => {
 	});
 
 	it('START_GAME clears the queue, even for a switch after the new game snapshot', async () => {
-		const { ws, switches, actions } = await connected();
+		const { ws, switches, actions, clientGameModel } = await connected();
+		// A reconnect without a page reload: the model exists before the resume
+		clientGameModel.set(model(SWITCHED_AT - 2000));
 		await sendSpeedChange(ws);
 		expect(switches.size).toBe(1);
 
