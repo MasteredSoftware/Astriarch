@@ -981,16 +981,23 @@ export class WebSocketServer {
 
       const result = await GameController.adjustGameSpeed(client.sessionId, payload);
 
-      if (!result.success) {
+      if (!result.success || !result.gameData) {
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: result.error }));
         return;
       }
 
-      // Broadcast the new speed to all players in the game (including the requester)
-      const speedUpdateMessage = new Message(MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT, {
+      // Events from advancing to the switch point (at the old speed) go out first
+      await this.handleGameStateUpdateResult(client.gameId, result);
+
+      // Broadcast the new speed and where it starts to all players in the game (including the
+      // requester), so every client switches at the same point
+      const speedUpdatePayload: IGameSpeedAdjustmentPayload = {
         newSpeed,
         playerId: client.playerId,
-      });
+        switchedAt: result.gameData.lastSnapshotTime,
+        switchCycle: result.gameData.currentCycle,
+      };
+      const speedUpdateMessage = new Message(MESSAGE_TYPE.GAME_SPEED_ADJUSTMENT, speedUpdatePayload);
 
       // Send to the requester
       this.sendToClient(clientId, speedUpdateMessage);

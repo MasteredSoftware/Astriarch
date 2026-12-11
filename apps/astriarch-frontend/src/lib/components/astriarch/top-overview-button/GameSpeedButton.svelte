@@ -1,6 +1,12 @@
 <script lang="ts">
 	import TopOverviewButton from './TopOverviewButton.svelte';
-	import { currentGameSpeedNumber, gameActions } from '#lib/stores/gameStore.ts';
+	import {
+		currentGameSpeedNumber,
+		requestedGameSpeed,
+		scheduledGameSpeed,
+		gameActions
+	} from '#lib/stores/gameStore.ts';
+	import { speedToSend } from './gameSpeedRequest.ts';
 
 	interface Props {
 		disabled?: boolean;
@@ -34,11 +40,30 @@
 		};
 	});
 
+	// The speed the thumb was dragged to and not yet released. Cleared on release.
+	let dragSpeed = $state<number | null>(null);
+	// When the panel closes, drop the drag and the requested speed (a rejected request is never
+	// answered, so this is what clears it)
+	$effect(() => {
+		if (!showSpeedPanel) {
+			dragSpeed = null;
+			gameActions.clearRequestedGameSpeed();
+		}
+	});
+
+	// Dragging only moves the thumb; the request is sent on release (change), not on every step
+	function handleSpeedInput(event: Event) {
+		dragSpeed = parseInt((event.target as HTMLInputElement).value);
+	}
+
 	function handleSpeedChange(event: Event) {
-		const target = event.target as HTMLInputElement;
-		const newSpeed = parseInt(target.value);
-		// Use the centralized game action
-		gameActions.setGameSpeed(newSpeed);
+		const newSpeed = parseInt((event.target as HTMLInputElement).value);
+		dragSpeed = null;
+		const toSend = speedToSend(newSpeed, $requestedGameSpeed, $scheduledGameSpeed);
+		if (toSend !== null) {
+			// Use the centralized game action (it records the requested speed)
+			gameActions.setGameSpeed(toSend);
+		}
 	}
 </script>
 
@@ -70,8 +95,9 @@
 						min="1"
 						max="5"
 						step="1"
-						value={$currentGameSpeedNumber}
-						oninput={handleSpeedChange}
+						value={dragSpeed ?? $requestedGameSpeed ?? $scheduledGameSpeed}
+						oninput={handleSpeedInput}
+						onchange={handleSpeedChange}
 						class="speed-slider"
 					/>
 					<div class="speed-marks">
