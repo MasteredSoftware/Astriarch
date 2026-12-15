@@ -65,6 +65,17 @@ function isGameNotFound(error: unknown): boolean {
 }
 
 /** A game's players as plain objects, for an update that replaces the whole array. */
+/**
+ * Whether the game is paused: some non-destroyed human is not connected (in the game's room).
+ * Clients pause on exactly this condition, so the server treats time in it as not played.
+ */
+export function hasDisconnectedHuman(
+  players: IPlayer[] | undefined,
+  connectedSessionIds: ReadonlySet<string>,
+): boolean {
+  return (players || []).some((p) => !p.isAI && !p.destroyed && !(p.sessionId && connectedSessionIds.has(p.sessionId)));
+}
+
 function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
   return (players || []).map((p) => {
     const sub = p as IPlayer & { toObject?: () => IPlayer };
@@ -625,17 +636,23 @@ export class GameController {
   /**
    * Resigns a session's player at the server's current time. The game first advances to that
    * time (as for any command), then the player resigns, and the game state and the player's
-   * record are saved together. The result carries the advance's events to broadcast and
+   * record are saved together. While the game is paused (some non-destroyed human is not in
+   * `connectedSessionIds`) the clock moves to now without advancing, so the paused time isn't played out. The result carries the advance's events to broadcast and
    * `resignedPlayer` (the player as resigned, for their score).
    */
   static async resignPlayer(
     sessionId: string,
     gameId: string,
+    connectedSessionIds: ReadonlySet<string>,
   ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>>> {
     if (!sessionId) {
       return { success: false, error: "Session ID is required" };
     }
-    const result = await GameController.advanceGameStateWithOptionalCommand(gameId, { sessionId, resign: true });
+    const result = await GameController.advanceGameStateWithOptionalCommand(gameId, {
+      sessionId,
+      resign: true,
+      connectedSessionIds,
+    });
     if (result.success) {
       logger.info(
         `Player ${result.resignedPlayer?.name} (${result.resignedPlayer?.id}) resigned from game ${gameId} at cycle ${result.currentCycle}`,
@@ -646,8 +663,8 @@ export class GameController {
 
   /**
    * Moves an in-progress game's snapshot time to now without advancing it, so the time it sat
-   * paused (no human connected) isn't played out at the next advance. Only for a paused game:
-   * while anyone plays, the next advance must cover the time since the last snapshot.
+   * paused (some non-destroyed human was not connected) isn't played out at the next advance.
+   * Only for a paused game: while everyone plays, the next advance must cover the time since the last snapshot.
    */
   static async resetGameSnapshotTime(gameId: string): Promise<boolean> {
     let reset = false;
@@ -764,6 +781,7 @@ export class GameController {
       receivedAt?: number;
       gameSpeed?: engine.GameSpeed;
       resign?: boolean;
+      connectedSessionIds?: ReadonlySet<string>;
     },
   ): Promise<
     GameResult & {
@@ -800,7 +818,7 @@ export class GameController {
               code: "INVALID_PLAYER" as any,
               possibleDesync: false,
             };
-            return {}; // No changes
+            return null; // No changes
           }
           playerName = dbPlayer.name;
         }
@@ -811,7 +829,7 @@ export class GameController {
             code: "INVALID_OPERATION" as any,
             possibleDesync: false,
           };
-          return {}; // No changes
+          return null; // No changes
         }
 
         if (game.status !== "in_progress") {
@@ -820,7 +838,7 @@ export class GameController {
             code: "INVALID_OPERATION" as any,
             possibleDesync: false,
           };
-          return {}; // No changes
+          return null; // No changes
         }
 
         // STEP 1: Advance game time (always happens)
@@ -840,14 +858,25 @@ export class GameController {
             ? EngineGameController.startModelSnapshot(gameModelData.modelData, options?.receivedAt).currentCycle
             : undefined;
 
-        // Always to the server's own time; a client's cycle never moves the game's clock
-        const timeAdvanceResult = advanceGameModelTime(gameModelData);
-
-        // Store time-based events
-        const timeBasedEvents = timeAdvanceResult.events || [];
-        destroyedPlayers = timeAdvanceResult.destroyedPlayers;
-        gameEndConditions = timeAdvanceResult.gameEndConditions;
-        aiCommandResults = timeAdvanceResult.aiCommandResults || [];
+        // Always to the server's own time; a client's cycle never moves the game's clock.
+        // A resign while the game is paused only moves the clock, so the paused time isn't played out.
+        const resignWhilePaused =
+          !!options?.resign &&
+          !!options.connectedSessionIds &&
+          hasDisconnectedHuman(game.players, options.connectedSessionIds);
+        let timeBasedEvents: ClientEvent[] = [];
+        destroyedPlayers = [];
+        gameEndConditions = { gameEnded: false, winningPlayer: null, allHumansDestroyed: false };
+        aiCommandResults = [];
+        if (resignWhilePaused) {
+          engine.resetGameSnapshotTime(gameModelData);
+        } else {
+          const timeAdvanceResult = advanceGameModelTime(gameModelData);
+          timeBasedEvents = timeAdvanceResult.events || [];
+          destroyedPlayers = timeAdvanceResult.destroyedPlayers;
+          gameEndConditions = timeAdvanceResult.gameEndConditions;
+          aiCommandResults = timeAdvanceResult.aiCommandResults || [];
+        }
 
         // Start with time-based events
         allEvents = [...timeBasedEvents];
@@ -883,7 +912,7 @@ export class GameController {
               code: "PROCESSING_FAILED" as any,
               possibleDesync: false,
             };
-            return {}; // No changes
+            return null; // No changes
           }
 
           // Add command events to the list
@@ -894,14 +923,21 @@ export class GameController {
         // STEP 2b: Resign the player at the time just advanced to; their record changes in the same save
         let players: IPlayer[] | undefined;
         if (options?.resign && dbPlayer) {
-          const enginePlayer = gameModelData.modelData.players.find((p: PlayerData) => p.id === dbPlayer.Id);
+          let enginePlayer = gameModelData.modelData.players.find((p: PlayerData) => p.id === dbPlayer.Id);
+          if (!enginePlayer) {
+            // Destroyed by this very advance: resign them once, not also as destroyed
+            enginePlayer = destroyedPlayers.find((p: PlayerData) => p.id === dbPlayer.Id);
+            if (enginePlayer) {
+              destroyedPlayers = destroyedPlayers.filter((p: PlayerData) => p.id !== dbPlayer.Id);
+            }
+          }
           if (!enginePlayer) {
             commandError = {
               message: "Player not found in game state",
               code: "INVALID_PLAYER" as any,
               possibleDesync: false,
             };
-            return {}; // No changes
+            return null; // No changes
           }
           engine.Player.resignPlayer(enginePlayer);
           resignedPlayer = enginePlayer;
@@ -935,7 +971,7 @@ export class GameController {
           lastActivity: new Date(),
           ...(options?.gameSpeed !== undefined && { "gameOptions.gameSpeed": options.gameSpeed }),
           ...(players && { players }),
-          ...(timeAdvanceResult.gameEndConditions.gameEnded && { status: "completed" as const }),
+          ...(gameEndConditions.gameEnded && { status: "completed" as const }),
         };
       });
 

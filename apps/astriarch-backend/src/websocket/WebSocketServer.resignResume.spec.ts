@@ -90,9 +90,20 @@ describe("WebSocketServer resume and resign (#99)", () => {
     await (server as any).handleResumeGame(clientId, { type: MESSAGE_TYPE.RESUME_GAME, payload: { gameId: GAME_ID } });
   }
 
-  it("a player resuming while another plays leaves the game's clock alone", async () => {
+  it("a player resuming while another human waits, paused, drops the paused time", async () => {
     connect("c1", "s1", GAME_ID, "player1");
     connect("c2", "s2");
+
+    await resume("c2");
+
+    expect(GameController.resetGameSnapshotTime).toHaveBeenCalledWith(GAME_ID);
+    expect(GameController.resumeGame).toHaveBeenCalled();
+    expect(sent("c1").map((m) => m.type)).toContain(MESSAGE_TYPE.GAME_RESUMED);
+  });
+
+  it("a duplicate resume while every human is connected leaves the clock alone", async () => {
+    connect("c1", "s1", GAME_ID, "player1");
+    connect("c2", "s2", GAME_ID, "player2");
 
     await resume("c2");
 
@@ -139,7 +150,7 @@ describe("WebSocketServer resume and resign (#99)", () => {
 
     await (server as any).handleExitResign("c2", { type: MESSAGE_TYPE.EXIT_RESIGN, payload: {} });
 
-    expect(GameController.resignPlayer).toHaveBeenCalledWith("s2", GAME_ID);
+    expect(GameController.resignPlayer).toHaveBeenCalledWith("s2", GAME_ID, new Set(["s1", "s2"]));
     expect(sent("c2").map((m) => m.type)).toEqual([MESSAGE_TYPE.GAME_OVER]);
     expect(sent("c2")[0].payload.score).toBe(42);
     // The events go out once the resigning player has left the room
@@ -149,6 +160,17 @@ describe("WebSocketServer resume and resign (#99)", () => {
     expect(eliminated).toHaveLength(1);
     expect(eliminated[0].payload).toMatchObject({ playerId: "player2", reason: "resigned" });
     expect((server as any).clients.get("c2").gameId).toBeUndefined();
+  });
+
+  it("a resign during a pause passes only the connected sessions", async () => {
+    connect("c1", "s1");
+    connect("c2", "s2", GAME_ID, "player2");
+    vi.spyOn(GameController, "resignPlayer").mockResolvedValue({ success: false, error: "stop here" });
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+
+    await (server as any).handleExitResign("c2", { type: MESSAGE_TYPE.EXIT_RESIGN, payload: {} });
+
+    expect(GameController.resignPlayer).toHaveBeenCalledWith("s2", GAME_ID, new Set(["s2"]));
   });
 
   it("a failed resign tells the player and changes nothing else", async () => {

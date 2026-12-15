@@ -9,7 +9,7 @@ import { Session, Game, IGame } from "../models";
 import { ServerGameModel } from "../models/Game";
 import { ChatMessageModel, IChatMessage } from "../models/ChatMessage";
 import { HighScoreModel } from "../models/HighScore";
-import { GameController } from "../controllers/GameControllerWebSocket";
+import { GameController, hasDisconnectedHuman } from "../controllers/GameControllerWebSocket";
 import { v4 as uuidv4 } from "uuid";
 import {
   MESSAGE_TYPE,
@@ -767,9 +767,13 @@ export class WebSocketServer {
       }
 
       const game = await Game.findById(gameId);
-      if (game && game.status === "in_progress" && !this.isAnyOtherHumanConnected(game, client.sessionId)) {
-        // The game sat paused with nobody connected: drop that time rather than play it out at
-        // the next advance. While anyone else plays, the next advance covers the time instead.
+      if (
+        game &&
+        game.status === "in_progress" &&
+        hasDisconnectedHuman(game.players, this.gameRooms.get(gameId) ?? new Set<string>())
+      ) {
+        // The game was paused (some non-destroyed human was not connected, and the connected
+        // clients stop advancing): drop that time rather than play it out at the next advance.
         await this.resetGameSnapshotTime(gameId);
       }
 
@@ -1328,8 +1332,13 @@ export class WebSocketServer {
 
     const gameId = client.gameId;
     try {
-      // Advances the game to now, then resigns the player, in one protected save
-      const result = await GameController.resignPlayer(client.sessionId, gameId);
+      // Advances the game to now (or only moves the clock to now while it is paused), then
+      // resigns the player, in one protected save
+      const result = await GameController.resignPlayer(
+        client.sessionId,
+        gameId,
+        new Set(this.gameRooms.get(gameId) ?? []),
+      );
       if (!result.success || !result.resignedPlayer || !result.gameData) {
         logger.error(`Exit/resign failed in game ${gameId} for session ${client.sessionId}: ${result.error}`);
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Failed to exit game" }));
@@ -1651,24 +1660,13 @@ export class WebSocketServer {
     const gameRoom = this.gameRooms.get(game.id);
     if (!gameRoom) return false;
 
-    // Only check for active (non-destroyed) human players
-    const humanPlayers = game.players?.filter((p) => !p.isAI && !p.destroyed) || [];
-    return humanPlayers.every((player) => player.sessionId && gameRoom.has(player.sessionId));
-  }
-
-  /** Whether a human player other than this session is in the game's room (playing it now). */
-  private isAnyOtherHumanConnected(game: IGame, sessionId: string): boolean {
-    const gameRoom = this.gameRooms.get(game.id);
-    if (!gameRoom) return false;
-    return (game.players || []).some(
-      (p) => !p.isAI && !p.destroyed && p.sessionId && p.sessionId !== sessionId && gameRoom.has(p.sessionId),
-    );
+    return !hasDisconnectedHuman(game.players, gameRoom);
   }
 
   private async resetGameSnapshotTime(gameId: string): Promise<void> {
     try {
       if (await GameController.resetGameSnapshotTime(gameId)) {
-        logger.info(`Reset snapshot time for game ${gameId}: it was paused with no player connected`);
+        logger.info(`Reset snapshot time for game ${gameId}: it was paused`);
       }
     } catch (error) {
       logger.error("Error resetting game snapshot time:", error);

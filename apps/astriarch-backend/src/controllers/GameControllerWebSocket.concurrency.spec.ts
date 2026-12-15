@@ -26,6 +26,8 @@ const GUEST = "guest-session";
 const OPEN = -1;
 const CLOSED = -2;
 const EASY = 1;
+/** Both humans connected: the game is running, not paused. */
+const BOTH: ReadonlySet<string> = new Set([HOST, GUEST]);
 
 let stored: Record<string, any>;
 /** Every update that was written, in order. */
@@ -313,7 +315,7 @@ describe("game saves that race each other", () => {
       installCollection(startedGame());
 
       const [resign, advance] = await Promise.all([
-        GameController.resignPlayer(GUEST, GAME_ID),
+        GameController.resignPlayer(GUEST, GAME_ID, BOTH),
         GameController.advanceGameStateWithOptionalCommand(GAME_ID),
       ]);
 
@@ -336,7 +338,7 @@ describe("game saves that race each other", () => {
       installCollection(startedGame());
       const before = (stored.gameState as engine.ModelData).lastSnapshotTime;
 
-      const result = await GameController.resignPlayer(GUEST, GAME_ID);
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, BOTH);
 
       expect(result.success).toBe(true);
       expect(result.resignedPlayer!.id).toBe("player2");
@@ -345,15 +347,90 @@ describe("game saves that race each other", () => {
       expect(writes[0].players).toBeDefined();
     });
 
+    it("a resign while every human is connected advances the game", async () => {
+      installCollection(startedGame());
+      const before = (stored.gameState as engine.ModelData).currentCycle;
+
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, BOTH);
+
+      expect(result.success).toBe(true);
+      expect((stored.gameState as engine.ModelData).currentCycle).toBeGreaterThan(before);
+    });
+
+    it("a resign during a pause moves the clock to now without advancing", async () => {
+      installCollection(startedGame());
+      const before = plain(stored.gameState as engine.ModelData);
+      const startedAt = Date.now();
+
+      // The host is missing, so the game is paused
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, new Set([GUEST]));
+
+      expect(result.success).toBe(true);
+      expect(result.events ?? []).toHaveLength(0);
+      expect(writes).toHaveLength(1);
+      const after = stored.gameState as engine.ModelData;
+      expect(after.currentCycle).toBe(before.currentCycle);
+      expect(after.lastSnapshotTime).toBeGreaterThanOrEqual(startedAt);
+      expect(after.players.find((p) => p.id === "player2")!.destroyed).toBe(true);
+      expect(stored.players.find((p: any) => p.sessionId === GUEST).destroyed).toBe(true);
+    });
+
+    it("a resign whose own advance destroys the player resigns them once", async () => {
+      const game = startedGame();
+      const guest = (game.gameState as engine.ModelData).players.find((p) => p.id === "player2")!;
+      guest.ownedPlanetIds = [];
+      guest.fleetsInTransit = [];
+      installCollection(game);
+
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, BOTH);
+
+      expect(result.success).toBe(true);
+      expect(result.resignedPlayer!.id).toBe("player2");
+      expect((result.destroyedPlayers ?? []).map((p) => p.id)).not.toContain("player2");
+      expect(stored.players.find((p: any) => p.sessionId === GUEST).destroyed).toBe(true);
+      expect(writes).toHaveLength(1);
+    });
+
+    it("a resign by a player destroyed in an earlier advance is refused and writes nothing", async () => {
+      const game = startedGame();
+      const modelData = game.gameState as engine.ModelData;
+      const guestIndex = modelData.players.findIndex((p) => p.id === "player2");
+      const [guest] = modelData.players.splice(guestIndex, 1);
+      modelData.playersDestroyed = [...(modelData.playersDestroyed ?? []), guest];
+      installCollection(game);
+      const nonce = stored.nonce;
+
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, BOTH);
+
+      expect(result.success).toBe(false);
+      expect(writes).toHaveLength(0);
+      expect(stored.nonce).toBe(nonce);
+    });
+
+    it("a refused command writes nothing", async () => {
+      installCollection(startedGame());
+      const nonce = stored.nonce;
+
+      const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, {
+        sessionId: "stranger",
+        command: { type: "NOOP" } as any,
+      });
+
+      expect(result.success).toBe(false);
+      expect(writes).toHaveLength(0);
+      expect(stored.nonce).toBe(nonce);
+    });
+
     it("a player who is already destroyed can't resign again", async () => {
       const game = startedGame();
       game.players[1].destroyed = true;
       installCollection(game);
 
-      const result = await GameController.resignPlayer(GUEST, GAME_ID);
+      const result = await GameController.resignPlayer(GUEST, GAME_ID, BOTH);
 
       expect(result.success).toBe(false);
       expect(result.error).toBe("Player has already been destroyed");
+      expect(writes).toHaveLength(0);
     });
 
     it("the snapshot reset moves the game's clock to now without advancing it", async () => {
