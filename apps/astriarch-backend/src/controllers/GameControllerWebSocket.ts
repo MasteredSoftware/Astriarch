@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { ServerGameModel, IGame, IPlayer } from "../models/Game";
 import { SessionModel } from "../models/Session";
 import { GameEvent } from "../models/GameEvent";
@@ -6,7 +7,7 @@ import { SequenceCounter } from "../models/SequenceCounter";
 import { getBackendConfig } from "../config/environment";
 import { logger } from "../utils/logger";
 import { buildStartingGameModel } from "../utils/buildGameModel";
-import { persistGame, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { persist, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
 import { eventPersistenceService } from "../services/EventPersistenceService";
 import * as engine from "astriarch-engine";
 import { getPlayerId } from "../utils/player-id-helper";
@@ -56,6 +57,19 @@ function mapOpponentTypeToPlayerType(opponentType: number): PlayerType {
     default:
       return PlayerType.Computer_Normal; // Default fallback
   }
+}
+
+/** saveGameWithConcurrencyProtection's error for a game id that has no document. */
+function isGameNotFound(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Game not found");
+}
+
+/** A game's players as plain objects, for an update that replaces the whole array. */
+function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
+  return (players || []).map((p) => {
+    const sub = p as IPlayer & { toObject?: () => IPlayer };
+    return sub.toObject ? sub.toObject() : { ...p };
+  });
 }
 export interface JoinGameData {
   gameId: string;
@@ -179,9 +193,11 @@ export class GameController {
         status: "waiting_for_players",
         createdAt: new Date(),
         lastActivity: new Date(),
+        // Every later save checks and changes it (saveGameWithConcurrencyProtection)
+        nonce: new mongoose.Types.ObjectId(),
       });
 
-      await persistGame(game);
+      await persist(game, ["gameState", "gameOptions"]);
       logger.info(`Game "${gameData.name}" created by ${gameData.players[0]?.name}:`, game._id);
       return game;
     } catch (error) {
@@ -195,50 +211,63 @@ export class GameController {
    */
   static async joinGame(data: JoinGameData): Promise<GameResult> {
     try {
-      const game = await ServerGameModel.findById(data.gameId);
-      if (!game) {
-        return { success: false, error: "Game not found" };
-      }
+      let failure: string | null = null;
+      let playerPosition = 0;
+      let playerId = "";
+      let joined = false;
 
-      // Check if player already in game
-      const existingPlayer = game.players?.find((p) => p.sessionId === data.sessionId);
-      if (existingPlayer) {
+      // The slot is chosen from the game as saved: a join racing another join, a lobby change
+      // or the start retries on the fresh game rather than overwriting it
+      const game = await saveGameWithConcurrencyProtection(ServerGameModel, data.gameId, async (game) => {
+        failure = null;
+        joined = false;
+
+        // Already in the game: nothing to save
+        const existingPlayer = game.players?.find((p) => p.sessionId === data.sessionId);
+        if (existingPlayer) {
+          playerPosition = existingPlayer.position;
+          playerId = existingPlayer.Id;
+          return null;
+        }
+
+        if (game.status !== "waiting_for_players") {
+          failure = "Game has already started";
+          return null;
+        }
+
+        if (game.players && game.players.length >= (game.gameOptions?.systemsToGenerate || 4)) {
+          failure = "Game is full";
+          return null;
+        }
+
+        playerPosition = game.players ? game.players.length : 0;
+        playerId = getPlayerId(playerPosition);
+        joined = true;
+
         return {
-          success: true,
-          game,
-          playerPosition: existingPlayer.position,
-          playerId: existingPlayer.Id,
+          players: [
+            ...plainPlayers(game.players),
+            {
+              name: data.playerName,
+              sessionId: data.sessionId,
+              position: playerPosition,
+              Id: playerId,
+              isActive: true,
+              isAI: false,
+              destroyed: false,
+            },
+          ],
+          lastActivity: new Date(),
         };
+      });
+
+      if (failure) {
+        return { success: false, error: failure };
       }
 
-      // Check if game is full
-      if (game.players && game.players.length >= (game.gameOptions?.systemsToGenerate || 4)) {
-        return { success: false, error: "Game is full" };
+      if (joined) {
+        logger.info(`${data.playerName} joined game ${data.gameId} as player ${playerPosition}`);
       }
-
-      // Add player to game
-      const playerPosition = game.players ? game.players.length : 0;
-      const playerId = getPlayerId(playerPosition);
-
-      const newPlayer = {
-        name: data.playerName,
-        sessionId: data.sessionId,
-        position: playerPosition,
-        Id: playerId,
-        isActive: true,
-        isAI: false,
-        destroyed: false,
-      };
-
-      if (!game.players) {
-        game.players = [];
-      }
-      game.players.push(newPlayer);
-      game.lastActivity = new Date();
-
-      await persistGame(game);
-
-      logger.info(`${data.playerName} joined game ${data.gameId} as player ${playerPosition}`);
       return {
         success: true,
         game,
@@ -246,6 +275,9 @@ export class GameController {
         playerId,
       };
     } catch (error) {
+      if (isGameNotFound(error)) {
+        return { success: false, error: "Game not found" };
+      }
       logger.error("Error joining game:", error);
       return { success: false, error: "Failed to join game" };
     }
@@ -256,100 +288,123 @@ export class GameController {
    */
   static async startGame(data: StartGameData): Promise<GameResult> {
     try {
-      // Find game by gameId from the payload
-      const game = await ServerGameModel.findById(data.gameId);
-      if (!game) {
-        return { success: false, error: "Game not found" };
-      }
+      let failure: string | null = null;
+      let playerCounts = { human: 0, computer: 0 };
 
-      // Verify the session is associated with this game
-      const player = game.players?.find((p) => p.sessionId === data.sessionId);
-      if (!player) {
-        return { success: false, error: "Player not found in this game" };
-      }
+      // Built from the lobby as saved: a join or an option change racing the start either lands
+      // before it (and is in the game) or retries on the started game (and is refused)
+      const game = await saveGameWithConcurrencyProtection(ServerGameModel, data.gameId, async (game) => {
+        failure = null;
 
-      // Add computer players based on opponentOptions
-      const gameOptions = game.gameOptions;
-      const allPlayers = [...(game.players || [])]; // Start with existing human players
+        // Verify the session is associated with this game
+        const player = game.players?.find((p) => p.sessionId === data.sessionId);
+        if (!player) {
+          failure = "Player not found in this game";
+          return null;
+        }
 
-      if (gameOptions?.opponentOptions) {
-        let computerNumber = 1;
+        if (game.status !== "waiting_for_players") {
+          failure = "Game has already started";
+          return null;
+        }
 
-        for (let i = 0; i < gameOptions.opponentOptions.length; i++) {
-          const opponentOption = gameOptions.opponentOptions[i];
-          const playerType = opponentOption.type;
+        // Add computer players based on opponentOptions
+        const gameOptions = game.gameOptions;
+        const allPlayers = plainPlayers(game.players); // Start with existing human players
 
-          if (playerType > 0) {
-            // Computer player (1=Easy, 2=Normal, 3=Hard, 4=Expert)
-            const computerPlayer = {
-              name: `Computer ${computerNumber++}`,
-              sessionId: undefined, // Computer players don't have sessions
-              position: i + 1, // Positions start from 1 (host is 0)
-              Id: getPlayerId(i + 1),
-              isActive: true,
-              isAI: true,
-              destroyed: false,
-            };
-            allPlayers.push(computerPlayer);
+        if (gameOptions?.opponentOptions) {
+          let computerNumber = 1;
+
+          for (let i = 0; i < gameOptions.opponentOptions.length; i++) {
+            const opponentOption = gameOptions.opponentOptions[i];
+            const playerType = opponentOption.type;
+
+            if (playerType > 0) {
+              // Computer player (1=Easy, 2=Normal, 3=Hard, 4=Expert)
+              const computerPlayer = {
+                name: `Computer ${computerNumber++}`,
+                sessionId: undefined, // Computer players don't have sessions
+                position: i + 1, // Positions start from 1 (host is 0)
+                Id: getPlayerId(i + 1),
+                isActive: true,
+                isAI: true,
+                destroyed: false,
+              };
+              allPlayers.push(computerPlayer);
+            }
+            // playerType === 0 means Human player (should already be in the game)
+            // playerType === -1 means Open slot (no player added)
+            // playerType === -2 means Closed slot (no player added)
           }
-          // playerType === 0 means Human player (should already be in the game)
-          // playerType === -1 means Open slot (no player added)
-          // playerType === -2 means Closed slot (no player added)
         }
-      }
 
-      // Validate we have enough players to start
-      if (allPlayers.length < 2) {
-        return { success: false, error: "Not enough players to start game" };
-      }
-
-      // Create the engine players array
-      const enginePlayers: engine.PlayerData[] = [];
-      for (const dbPlayer of allPlayers) {
-        if (dbPlayer.isAI) {
-          // Create computer player with appropriate AI level
-          const aiLevel = gameOptions?.opponentOptions?.[dbPlayer.position - 1]?.type || 2; // Default to Normal
-          const playerType = mapOpponentTypeToPlayerType(aiLevel);
-          enginePlayers.push(
-            engine.Player.constructPlayer(
-              dbPlayer.Id,
-              playerType, // AI difficulty level maps to PlayerType enum
-              dbPlayer.name,
-              engine.playerColors[dbPlayer.position] || engine.playerColors[0],
-            ),
-          );
-        } else {
-          // Create human player
-          enginePlayers.push(
-            engine.Player.constructPlayer(
-              dbPlayer.Id,
-              engine.PlayerType.Human,
-              dbPlayer.name,
-              engine.playerColors[dbPlayer.position] || engine.playerColors[0],
-            ),
-          );
+        // Validate we have enough players to start
+        if (allPlayers.length < 2) {
+          failure = "Not enough players to start game";
+          return null;
         }
+
+        // Create the engine players array
+        const enginePlayers: engine.PlayerData[] = [];
+        for (const dbPlayer of allPlayers) {
+          if (dbPlayer.isAI) {
+            // Create computer player with appropriate AI level
+            const aiLevel = gameOptions?.opponentOptions?.[dbPlayer.position - 1]?.type || 2; // Default to Normal
+            const playerType = mapOpponentTypeToPlayerType(aiLevel);
+            enginePlayers.push(
+              engine.Player.constructPlayer(
+                dbPlayer.Id,
+                playerType, // AI difficulty level maps to PlayerType enum
+                dbPlayer.name,
+                engine.playerColors[dbPlayer.position] || engine.playerColors[0],
+              ),
+            );
+          } else {
+            // Create human player
+            enginePlayers.push(
+              engine.Player.constructPlayer(
+                dbPlayer.Id,
+                engine.PlayerType.Human,
+                dbPlayer.name,
+                engine.playerColors[dbPlayer.position] || engine.playerColors[0],
+              ),
+            );
+          }
+        }
+
+        // Create the game model with all players (seeded in NODE_ENV=test when a
+        // test galaxy seed is set, so benchmarks get a reproducible galaxy).
+        const gameModel = buildStartingGameModel(enginePlayers, gameOptions);
+
+        playerCounts = {
+          human: allPlayers.filter((p) => !p.isAI).length,
+          computer: allPlayers.filter((p) => p.isAI).length,
+        };
+
+        // The complete player list and game state, in one save
+        return {
+          players: allPlayers,
+          gameState: gameModel.modelData,
+          status: "in_progress" as const,
+          lastActivity: new Date(),
+        };
+      });
+
+      if (failure) {
+        return { success: false, error: failure };
       }
-
-      // Create the game model with all players (seeded in NODE_ENV=test when a
-      // test galaxy seed is set, so benchmarks get a reproducible galaxy).
-      const gameModel = buildStartingGameModel(enginePlayers, gameOptions);
-
-      // Update the game with the complete player list and game state
-      game.players = allPlayers;
-      game.gameState = gameModel.modelData;
-      game.status = "in_progress";
-      game.lastActivity = new Date();
-      await persistGame(game);
 
       logger.info(
-        `Game ${game._id} started with ${allPlayers.length} players (${allPlayers.filter((p) => !p.isAI).length} human, ${allPlayers.filter((p) => p.isAI).length} computer)`,
+        `Game ${game._id} started with ${playerCounts.human + playerCounts.computer} players (${playerCounts.human} human, ${playerCounts.computer} computer)`,
       );
       return {
         success: true,
         game,
       };
     } catch (error) {
+      if (isGameNotFound(error)) {
+        return { success: false, error: "Game not found" };
+      }
       logger.error("Error starting game:", error);
       return { success: false, error: "Failed to start game" };
     }
@@ -393,47 +448,68 @@ export class GameController {
   }): Promise<GameResult> {
     try {
       const { sessionId, gameId, gameOptions, playerName } = data;
+      let failure: string | null = null;
 
-      // Find the game
-      const game = await ServerGameModel.findById(gameId);
-      if (!game) {
-        return { success: false, error: "Game not found" };
+      // Merged into the options as saved, so a join or rename at the same moment isn't undone
+      const game = await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
+        failure = null;
+
+        // Check if the player is the host (first player)
+        const player = game.players?.find((p) => p.sessionId === sessionId);
+        if (!player) {
+          failure = "Player not found in game";
+          return null;
+        }
+
+        // Only the host (position 0) can change game options
+        if (player.position !== 0) {
+          failure = "Only the game host can change options";
+          return null;
+        }
+
+        const mergedOptions: IGame["gameOptions"] = {
+          ...game.gameOptions,
+          ...gameOptions,
+        };
+        // A slot a human has joined shows that player's name; the host's copy of it may predate
+        // a rename (changePlayerName), so it comes from the player's record instead
+        if (Array.isArray(mergedOptions.opponentOptions)) {
+          mergedOptions.opponentOptions = mergedOptions.opponentOptions.map((option, i) => {
+            const joined = game.players?.find((p) => !p.isAI && p.position === i + 1);
+            return joined && option ? { ...option, name: joined.name } : option;
+          });
+        }
+        const update: Partial<IGame> = {
+          gameOptions: mergedOptions,
+          lastActivity: new Date(),
+        };
+
+        // Update game name if provided
+        if (gameOptions.name) {
+          update.name = gameOptions.name;
+        }
+
+        // Update main player name if provided
+        if (playerName) {
+          update.players = plainPlayers(game.players).map((p) =>
+            p.sessionId === sessionId ? { ...p, name: playerName } : p,
+          );
+          update.hostPlayerName = playerName;
+        }
+
+        return update;
+      });
+
+      if (failure) {
+        return { success: false, error: failure };
       }
-
-      // Check if the player is the host (first player)
-      const player = game.players?.find((p) => p.sessionId === sessionId);
-      if (!player) {
-        return { success: false, error: "Player not found in game" };
-      }
-
-      // Only the host (position 0) can change game options
-      if (player.position !== 0) {
-        return { success: false, error: "Only the game host can change options" };
-      }
-
-      // Update game options
-      game.gameOptions = {
-        ...game.gameOptions,
-        ...gameOptions,
-      };
-
-      // Update game name if provided
-      if (gameOptions.name) {
-        game.name = gameOptions.name;
-      }
-
-      // Update main player name if provided
-      if (playerName && player) {
-        player.name = playerName;
-        game.hostPlayerName = playerName;
-      }
-
-      game.lastActivity = new Date();
-      await persistGame(game);
 
       logger.info(`Game options updated for game ${gameId}`);
       return { success: true, game };
     } catch (error) {
+      if (isGameNotFound(error)) {
+        return { success: false, error: "Game not found" };
+      }
       logger.error("Error updating game options:", error);
       return { success: false, error: "Failed to update game options" };
     }
@@ -449,43 +525,55 @@ export class GameController {
 
       // Limit name to 20 characters like the old game
       const trimmedName = playerName.substring(0, 20);
+      let failure: string | null = null;
+      let position = 0;
 
-      // Find the game
-      const game = await ServerGameModel.findById(gameId);
-      if (!game) {
-        return { success: false, error: "Game not found" };
-      }
+      // Applied to the game as saved, so a host's option change at the same moment isn't undone
+      const game = await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
+        failure = null;
 
-      // Find the player making the request
-      const player = game.players?.find((p) => p.sessionId === sessionId);
-      if (!player) {
-        return { success: false, error: "Player not found in game" };
-      }
-
-      // Update the player's name
-      player.name = trimmedName;
-
-      // Update the corresponding game options based on player position
-      if (player.position === 0) {
-        // Host player - update mainPlayerName and hostPlayerName
-        game.gameOptions.mainPlayerName = trimmedName;
-        game.hostPlayerName = trimmedName;
-      } else {
-        // Non-host player - update the corresponding opponentOptions entry
-        const opponentIndex = player.position - 1;
-        if (game.gameOptions.opponentOptions && game.gameOptions.opponentOptions[opponentIndex]) {
-          game.gameOptions.opponentOptions[opponentIndex].name = trimmedName;
+        // Find the player making the request
+        const player = game.players?.find((p) => p.sessionId === sessionId);
+        if (!player) {
+          failure = "Player not found in game";
+          return null;
         }
+        position = player.position;
+
+        const players = plainPlayers(game.players).map((p) =>
+          p.sessionId === sessionId ? { ...p, name: trimmedName } : p,
+        );
+        const gameOptions = { ...game.gameOptions };
+        const update: Partial<IGame> = { players, gameOptions, lastActivity: new Date() };
+
+        // Update the corresponding game options based on player position
+        if (player.position === 0) {
+          // Host player - update mainPlayerName and hostPlayerName
+          gameOptions.mainPlayerName = trimmedName;
+          update.hostPlayerName = trimmedName;
+        } else {
+          // Non-host player - update the corresponding opponentOptions entry
+          const opponentIndex = player.position - 1;
+          if (gameOptions.opponentOptions && gameOptions.opponentOptions[opponentIndex]) {
+            gameOptions.opponentOptions = gameOptions.opponentOptions.map((o, i) =>
+              i === opponentIndex ? { ...o, name: trimmedName } : o,
+            );
+          }
+        }
+
+        return update;
+      });
+
+      if (failure) {
+        return { success: false, error: failure };
       }
 
-      game.lastActivity = new Date();
-      await persistGame(game);
-
-      logger.info(
-        `Player name changed to "${trimmedName}" for player at position ${player.position} in game ${gameId}`,
-      );
+      logger.info(`Player name changed to "${trimmedName}" for player at position ${position} in game ${gameId}`);
       return { success: true, game };
     } catch (error) {
+      if (isGameNotFound(error)) {
+        return { success: false, error: "Game not found" };
+      }
       logger.error("Error changing player name:", error);
       return { success: false, error: "Failed to change player name" };
     }
@@ -532,6 +620,48 @@ export class GameController {
       );
     }
     return result;
+  }
+
+  /**
+   * Resigns a session's player at the server's current time. The game first advances to that
+   * time (as for any command), then the player resigns, and the game state and the player's
+   * record are saved together. The result carries the advance's events to broadcast and
+   * `resignedPlayer` (the player as resigned, for their score).
+   */
+  static async resignPlayer(
+    sessionId: string,
+    gameId: string,
+  ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>>> {
+    if (!sessionId) {
+      return { success: false, error: "Session ID is required" };
+    }
+    const result = await GameController.advanceGameStateWithOptionalCommand(gameId, { sessionId, resign: true });
+    if (result.success) {
+      logger.info(
+        `Player ${result.resignedPlayer?.name} (${result.resignedPlayer?.id}) resigned from game ${gameId} at cycle ${result.currentCycle}`,
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Moves an in-progress game's snapshot time to now without advancing it, so the time it sat
+   * paused (no human connected) isn't played out at the next advance. Only for a paused game:
+   * while anyone plays, the next advance must cover the time since the last snapshot.
+   */
+  static async resetGameSnapshotTime(gameId: string): Promise<boolean> {
+    let reset = false;
+    await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
+      reset = false;
+      if (game.status !== "in_progress") {
+        return null;
+      }
+      const gameModelData = GameModel.constructGridWithModelData(game.gameState as engine.ModelData);
+      engine.resetGameSnapshotTime(gameModelData);
+      reset = true;
+      return { gameState: gameModelData.modelData };
+    });
+    return reset;
   }
 
   // ==========================================
@@ -619,7 +749,8 @@ export class GameController {
    * @param gameId - ID of the game
    * @param options - Optional parameters for command processing; `receivedAt` is when the
    *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle;
-   *   `gameSpeed` switches the game to that speed once time has advanced (at the old speed)
+   *   `gameSpeed` switches the game to that speed once time has advanced (at the old speed);
+   *   `resign` resigns the session's player once time has advanced
    * @returns GameResult with events, destroyed players, and game end conditions
    *
    * Time always advances to the server's own clock: a client cycle ahead of it would move the
@@ -632,6 +763,7 @@ export class GameController {
       command?: GameCommand;
       receivedAt?: number;
       gameSpeed?: engine.GameSpeed;
+      resign?: boolean;
     },
   ): Promise<
     GameResult & {
@@ -639,6 +771,7 @@ export class GameController {
       currentCycle?: number;
       destroyedPlayers?: engine.PlayerData[];
       gameEndConditions?: engine.GameEndConditions;
+      resignedPlayer?: engine.PlayerData;
     }
   > {
     try {
@@ -650,13 +783,18 @@ export class GameController {
       let destroyedPlayers: PlayerData[] = [];
       let gameEndConditions: GameEndConditions = { gameEnded: false, winningPlayer: null, allHumansDestroyed: false };
       let aiCommandResults: engine.AICommandResult[] = [];
+      let resignedPlayer: PlayerData | undefined;
 
       // Use concurrency protection to safely update game state
       const updatedGame = await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
-        // If a command or speed change is being processed, validate the player
-        if ((options?.command || options?.gameSpeed !== undefined) && options?.sessionId) {
-          const player = game.players?.find((p) => p.sessionId === options.sessionId);
-          if (!player) {
+        // A retry starts over on the fresh game
+        commandError = null;
+        resignedPlayer = undefined;
+
+        // If a command, speed change or resignation is being processed, validate the player
+        const dbPlayer = options?.sessionId ? game.players?.find((p) => p.sessionId === options.sessionId) : undefined;
+        if ((options?.command || options?.gameSpeed !== undefined || options?.resign) && options?.sessionId) {
+          if (!dbPlayer) {
             commandError = {
               message: "Player not found in game",
               code: "INVALID_PLAYER" as any,
@@ -664,7 +802,16 @@ export class GameController {
             };
             return {}; // No changes
           }
-          playerName = player.name;
+          playerName = dbPlayer.name;
+        }
+
+        if (options?.resign && (!dbPlayer || dbPlayer.destroyed)) {
+          commandError = {
+            message: dbPlayer ? "Player has already been destroyed" : "Session ID is required",
+            code: "INVALID_OPERATION" as any,
+            possibleDesync: false,
+          };
+          return {}; // No changes
         }
 
         if (game.status !== "in_progress") {
@@ -744,6 +891,25 @@ export class GameController {
           allEvents = [...allEvents, ...commandEvents];
         }
 
+        // STEP 2b: Resign the player at the time just advanced to; their record changes in the same save
+        let players: IPlayer[] | undefined;
+        if (options?.resign && dbPlayer) {
+          const enginePlayer = gameModelData.modelData.players.find((p: PlayerData) => p.id === dbPlayer.Id);
+          if (!enginePlayer) {
+            commandError = {
+              message: "Player not found in game state",
+              code: "INVALID_PLAYER" as any,
+              possibleDesync: false,
+            };
+            return {}; // No changes
+          }
+          engine.Player.resignPlayer(enginePlayer);
+          resignedPlayer = enginePlayer;
+          players = plainPlayers(game.players).map((p) =>
+            p.sessionId === options.sessionId ? { ...p, destroyed: true } : p,
+          );
+        }
+
         // STEP 3: Calculate and store rolling event checksums for all affected players
         const affectedPlayerIds = new Set<string>();
         for (const event of allEvents) {
@@ -768,6 +934,7 @@ export class GameController {
           gameState: gameModelData.modelData,
           lastActivity: new Date(),
           ...(options?.gameSpeed !== undefined && { "gameOptions.gameSpeed": options.gameSpeed }),
+          ...(players && { players }),
           ...(timeAdvanceResult.gameEndConditions.gameEnded && { status: "completed" as const }),
         };
       });
@@ -856,6 +1023,7 @@ export class GameController {
         currentCycle: modelData!.currentCycle || 0,
         destroyedPlayers,
         gameEndConditions,
+        resignedPlayer,
       };
     } catch (error) {
       const errorContext = options?.command ? `command ${options.command.type}` : "time advancement";

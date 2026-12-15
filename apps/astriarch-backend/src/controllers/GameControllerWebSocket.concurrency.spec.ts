@@ -1,0 +1,393 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import mongoose from "mongoose";
+import * as engine from "astriarch-engine";
+
+vi.mock("../services/EventPersistenceService", () => ({
+  eventPersistenceService: { persistCommandAndEvents: vi.fn(), persistEvents: vi.fn() },
+}));
+
+import { GameController } from "./GameControllerWebSocket";
+import { ServerGameModel } from "../models/Game";
+import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { buildStartingGameModel } from "../utils/buildGameModel";
+import { setTestGalaxySeed } from "../utils/testGalaxySeed";
+import { logger } from "../utils/logger";
+
+/**
+ * Saves that race each other through the real saveGameWithConcurrencyProtection, against an
+ * in-memory game collection: findById hydrates a copy of the stored game, and updateOne applies
+ * an update only when its filter's nonce matches the stored one (null matching none), as MongoDB
+ * does. Calls started together all read before any of them writes.
+ */
+
+const GAME_ID = new mongoose.Types.ObjectId().toString();
+const HOST = "host-session";
+const GUEST = "guest-session";
+const OPEN = -1;
+const CLOSED = -2;
+const EASY = 1;
+
+let stored: Record<string, any>;
+/** Every update that was written, in order. */
+let writes: Record<string, any>[];
+/** updateOne calls refused for a stale nonce. */
+let conflicts: number;
+
+function nonceMatches(filterNonce: unknown, storedNonce: unknown): boolean {
+  if (filterNonce === null || filterNonce === undefined) return storedNonce === null || storedNonce === undefined;
+  return storedNonce !== null && storedNonce !== undefined && String(filterNonce) === String(storedNonce);
+}
+
+function setPath(target: Record<string, any>, path: string, value: unknown): void {
+  const keys = path.split(".");
+  let node = target;
+  for (const key of keys.slice(0, -1)) {
+    node[key] = node[key] ?? {};
+    node = node[key];
+  }
+  node[keys[keys.length - 1]] = value;
+}
+
+function plain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function installCollection(initial: Record<string, any>): void {
+  stored = plain(initial);
+  writes = [];
+  conflicts = 0;
+  vi.spyOn(ServerGameModel, "findById").mockImplementation(((id: string) =>
+    Promise.resolve(id === GAME_ID && stored ? ServerGameModel.hydrate(plain(stored)) : null)) as any);
+  vi.spyOn(ServerGameModel, "updateOne").mockImplementation(((filter: any, update: any) => ({
+    exec: async () => {
+      if (String(filter._id) !== GAME_ID || !nonceMatches(filter.nonce, stored.nonce)) {
+        conflicts++;
+        return { matchedCount: 0, modifiedCount: 0 };
+      }
+      const written = plain(update);
+      for (const [path, value] of Object.entries(written)) setPath(stored, path, value);
+      writes.push(written);
+      return { matchedCount: 1, modifiedCount: 1 };
+    },
+  })) as any);
+}
+
+function lobby(overrides: Record<string, any> = {}): Record<string, any> {
+  return {
+    _id: GAME_ID,
+    name: "Lobby",
+    hostPlayerName: "Host",
+    status: "waiting_for_players",
+    gameState: { placeholder: true },
+    players: [
+      { name: "Host", sessionId: HOST, position: 0, Id: "player1", isActive: true, isAI: false, destroyed: false },
+    ],
+    gameOptions: {
+      ...engine.getDefaultServerGameOptions({}),
+      systemsToGenerate: 4,
+      planetsPerSystem: 4,
+      galaxySize: engine.GalaxySizeOption.SMALL,
+      quickStart: true,
+      mainPlayerName: "Host",
+      opponentOptions: [
+        { name: "", type: OPEN },
+        { name: "", type: CLOSED },
+        { name: "", type: CLOSED },
+      ],
+    },
+    nonce: new mongoose.Types.ObjectId().toString(),
+    ...overrides,
+  };
+}
+
+/** A started game: the host and a guest (both human) and one computer player. */
+function startedGame(): Record<string, any> {
+  const players = [
+    engine.Player.constructPlayer("player1", engine.PlayerType.Human, "Host", engine.playerColors[0]),
+    engine.Player.constructPlayer("player2", engine.PlayerType.Human, "Guest", engine.playerColors[1]),
+    engine.Player.constructPlayer("player3", engine.PlayerType.Computer_Easy, "Computer 1", engine.playerColors[2]),
+  ];
+  const gameModel = buildStartingGameModel(players, {
+    systemsToGenerate: 3,
+    planetsPerSystem: 4,
+    galaxySize: engine.GalaxySizeOption.SMALL,
+    distributePlanetsEvenly: true,
+    quickStart: true,
+    gameSpeed: engine.GameSpeed.NORMAL,
+  });
+  // The last snapshot a few seconds back, so an advance has time to cover
+  gameModel.modelData.lastSnapshotTime = Date.now() - 5000;
+  return lobby({
+    status: "in_progress",
+    gameState: gameModel.modelData,
+    players: [
+      { name: "Host", sessionId: HOST, position: 0, Id: "player1", isActive: true, isAI: false, destroyed: false },
+      { name: "Guest", sessionId: GUEST, position: 1, Id: "player2", isActive: true, isAI: false, destroyed: false },
+      { name: "Computer 1", position: 2, Id: "player3", isActive: true, isAI: true, destroyed: false },
+    ],
+  });
+}
+
+describe("game saves that race each other", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+
+  beforeEach(() => {
+    process.env.NODE_ENV = "test";
+    setTestGalaxySeed(20261214);
+    vi.spyOn(logger, "info").mockImplementation(() => {});
+    vi.spyOn(logger, "debug").mockImplementation(() => {});
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+    setTestGalaxySeed(null);
+    vi.restoreAllMocks();
+  });
+
+  describe("lobby (#95)", () => {
+    it("a join at the same moment as the host's option change keeps both", async () => {
+      installCollection(lobby());
+      const newOptions = plain(stored.gameOptions);
+      newOptions.opponentOptions[1] = { name: "", type: EASY };
+
+      const [options, join] = await Promise.all([
+        GameController.updateGameOptions({ sessionId: HOST, gameId: GAME_ID, gameOptions: newOptions }),
+        GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" }),
+      ]);
+
+      expect(options.success).toBe(true);
+      expect(join.success).toBe(true);
+      expect(conflicts).toBeGreaterThan(0);
+      expect(stored.gameOptions.opponentOptions[1].type).toBe(EASY);
+      expect(stored.players.map((p: any) => p.sessionId)).toEqual([HOST, GUEST]);
+      // The join's answer is the game as saved, with the guest in it
+      expect(join.game!.players.map((p) => p.sessionId)).toEqual([HOST, GUEST]);
+    });
+
+    it("a rename at the same moment as the host's option change keeps both", async () => {
+      installCollection(
+        lobby({
+          players: [
+            ...lobby().players,
+            {
+              name: "Guest",
+              sessionId: GUEST,
+              position: 1,
+              Id: "player2",
+              isActive: true,
+              isAI: false,
+              destroyed: false,
+            },
+          ],
+        }),
+      );
+      const newOptions = plain(stored.gameOptions);
+      newOptions.opponentOptions[2] = { name: "", type: EASY };
+
+      const [options, rename] = await Promise.all([
+        GameController.updateGameOptions({ sessionId: HOST, gameId: GAME_ID, gameOptions: newOptions }),
+        GameController.changePlayerName({ sessionId: GUEST, gameId: GAME_ID, playerName: "Renamed" }),
+      ]);
+
+      expect(options.success).toBe(true);
+      expect(rename.success).toBe(true);
+      expect(conflicts).toBeGreaterThan(0);
+      expect(stored.gameOptions.opponentOptions[2].type).toBe(EASY);
+      expect(stored.gameOptions.opponentOptions[0].name).toBe("Renamed");
+      expect(stored.players[1].name).toBe("Renamed");
+    });
+
+    it("the host's options, sent with a joined player's old name, keep the player's new name", async () => {
+      installCollection(
+        lobby({
+          players: [
+            ...lobby().players,
+            {
+              name: "Guest",
+              sessionId: GUEST,
+              position: 1,
+              Id: "player2",
+              isActive: true,
+              isAI: false,
+              destroyed: false,
+            },
+          ],
+        }),
+      );
+      // The host's form shows the guest's name from before the rename
+      const hostsCopy = plain(stored.gameOptions);
+      hostsCopy.opponentOptions[0].name = "Guest";
+      hostsCopy.opponentOptions[1] = { name: "", type: EASY };
+
+      await GameController.changePlayerName({ sessionId: GUEST, gameId: GAME_ID, playerName: "Renamed" });
+      const result = await GameController.updateGameOptions({
+        sessionId: HOST,
+        gameId: GAME_ID,
+        gameOptions: hostsCopy,
+      });
+
+      expect(result.success).toBe(true);
+      expect(stored.gameOptions.opponentOptions[0].name).toBe("Renamed");
+      expect(stored.gameOptions.opponentOptions[1].type).toBe(EASY);
+    });
+
+    it("two joins at the same moment take different slots", async () => {
+      installCollection(lobby());
+
+      const [a, b] = await Promise.all([
+        GameController.joinGame({ gameId: GAME_ID, sessionId: "a", playerName: "A" }),
+        GameController.joinGame({ gameId: GAME_ID, sessionId: "b", playerName: "B" }),
+      ]);
+
+      expect(a.success && b.success).toBe(true);
+      expect(new Set([a.playerPosition, b.playerPosition])).toEqual(new Set([1, 2]));
+      expect(stored.players.map((p: any) => p.position)).toEqual([0, 1, 2]);
+    });
+
+    it("a join racing the start is either in the started game or refused", async () => {
+      // Slot 1 open for the guest, slot 2 a computer
+      installCollection(
+        lobby({
+          gameOptions: {
+            ...lobby().gameOptions,
+            opponentOptions: [
+              { name: "", type: OPEN },
+              { name: "", type: EASY },
+              { name: "", type: CLOSED },
+            ],
+          },
+        }),
+      );
+
+      const [start, join] = await Promise.all([
+        GameController.startGame({ gameId: GAME_ID, sessionId: HOST }),
+        GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" }),
+      ]);
+
+      expect(start.success).toBe(true);
+      expect(stored.status).toBe("in_progress");
+      const engineIds = (stored.gameState as engine.ModelData).players.map((p) => p.id);
+      const dbIds = stored.players.map((p: any) => p.Id);
+      // Never a player record without a player in the game, or the reverse
+      expect([...dbIds].sort()).toEqual([...engineIds].sort());
+      if (join.success) {
+        expect(stored.players.some((p: any) => p.sessionId === GUEST)).toBe(true);
+      } else {
+        expect(join.error).toBe("Game has already started");
+      }
+    });
+
+    it("a second start is refused rather than building a new galaxy", async () => {
+      installCollection(
+        lobby({ gameOptions: { ...lobby().gameOptions, opponentOptions: [{ name: "", type: EASY }] } }),
+      );
+
+      const first = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+      const gameState = plain(stored.gameState);
+      const second = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+
+      expect(first.success).toBe(true);
+      expect(second).toEqual({ success: false, error: "Game has already started" });
+      expect(stored.gameState).toEqual(gameState);
+    });
+
+    it("a refused change writes nothing", async () => {
+      installCollection(lobby());
+      const before = plain(stored);
+
+      const result = await GameController.updateGameOptions({
+        sessionId: "stranger",
+        gameId: GAME_ID,
+        gameOptions: {},
+      });
+
+      expect(result).toEqual({ success: false, error: "Player not found in game" });
+      expect(writes).toHaveLength(0);
+      expect(stored).toEqual(before);
+    });
+  });
+
+  describe("resign and resume (#99)", () => {
+    it("a resign racing a time advance loses neither", async () => {
+      installCollection(startedGame());
+
+      const [resign, advance] = await Promise.all([
+        GameController.resignPlayer(GUEST, GAME_ID),
+        GameController.advanceGameStateWithOptionalCommand(GAME_ID),
+      ]);
+
+      expect(resign.success).toBe(true);
+      expect(advance.success).toBe(true);
+      expect(conflicts).toBeGreaterThan(0);
+      const modelData = stored.gameState as engine.ModelData;
+      const guest = modelData.players.find((p) => p.id === "player2")!;
+      // The resignation is in the game state and in the player's record, saved together
+      expect(guest.destroyed).toBe(true);
+      expect(guest.ownedPlanetIds).toEqual([]);
+      expect(stored.players.find((p: any) => p.sessionId === GUEST).destroyed).toBe(true);
+      // And the game state is the later of the two saves, not an older copy
+      expect(modelData.lastSnapshotTime).toBe(
+        Math.max(resign.gameData!.lastSnapshotTime, advance.gameData!.lastSnapshotTime),
+      );
+    });
+
+    it("a resign advances the game to now first", async () => {
+      installCollection(startedGame());
+      const before = (stored.gameState as engine.ModelData).lastSnapshotTime;
+
+      const result = await GameController.resignPlayer(GUEST, GAME_ID);
+
+      expect(result.success).toBe(true);
+      expect(result.resignedPlayer!.id).toBe("player2");
+      expect(writes).toHaveLength(1);
+      expect((stored.gameState as engine.ModelData).lastSnapshotTime).toBeGreaterThan(before);
+      expect(writes[0].players).toBeDefined();
+    });
+
+    it("a player who is already destroyed can't resign again", async () => {
+      const game = startedGame();
+      game.players[1].destroyed = true;
+      installCollection(game);
+
+      const result = await GameController.resignPlayer(GUEST, GAME_ID);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Player has already been destroyed");
+    });
+
+    it("the snapshot reset moves the game's clock to now without advancing it", async () => {
+      installCollection(startedGame());
+      const before = plain(stored.gameState as engine.ModelData);
+
+      const reset = await GameController.resetGameSnapshotTime(GAME_ID);
+
+      const after = stored.gameState as engine.ModelData;
+      expect(reset).toBe(true);
+      expect(after.lastSnapshotTime).toBeGreaterThan(before.lastSnapshotTime);
+      expect(after.currentCycle).toBe(before.currentCycle);
+    });
+
+    it("the snapshot reset leaves a game that isn't in progress alone", async () => {
+      installCollection(lobby());
+
+      expect(await GameController.resetGameSnapshotTime(GAME_ID)).toBe(false);
+      expect(writes).toHaveLength(0);
+    });
+  });
+
+  describe("saveGameWithConcurrencyProtection", () => {
+    it("protects a game saved before nonces existed: of two first saves, neither is lost", async () => {
+      installCollection(lobby({ nonce: undefined }));
+
+      await Promise.all([
+        saveGameWithConcurrencyProtection(ServerGameModel, GAME_ID, async (game) => ({ name: `${game.name}+a` })),
+        saveGameWithConcurrencyProtection(ServerGameModel, GAME_ID, async (game) => ({ name: `${game.name}+b` })),
+      ]);
+
+      expect(conflicts).toBe(1);
+      expect(["Lobby+a+b", "Lobby+b+a"]).toContain(stored.name);
+      expect(stored.nonce).toBeDefined();
+    });
+  });
+});

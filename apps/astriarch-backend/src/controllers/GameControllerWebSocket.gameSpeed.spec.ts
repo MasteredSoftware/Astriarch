@@ -3,14 +3,13 @@ import * as engine from "astriarch-engine";
 
 vi.mock("../database/DocumentPersistence", () => ({
   saveGameWithConcurrencyProtection: vi.fn(),
-  persistGame: vi.fn(),
 }));
 vi.mock("../services/EventPersistenceService", () => ({
   eventPersistenceService: { persistCommandAndEvents: vi.fn(), persistEvents: vi.fn() },
 }));
 
 import { GameController } from "./GameControllerWebSocket";
-import { persistGame, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
 import { buildStartingGameModel } from "../utils/buildGameModel";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
 import { logger } from "../utils/logger";
@@ -103,7 +102,6 @@ describe("GameController.adjustGameSpeed", () => {
     expect(result.gameData!.currentCycle).toBeCloseTo(cycleAtChange, 12);
     expect(result.gameData!.gameOptions.gameSpeed).toBe(to);
     // Through the concurrency-protected save, with the game's own options in step
-    expect(persistGame).not.toHaveBeenCalled();
     expect(saves).toHaveLength(1);
     expect(saves[0]["gameOptions.gameSpeed"]).toBe(to);
 
