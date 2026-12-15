@@ -64,7 +64,6 @@ function isGameNotFound(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith("Game not found");
 }
 
-/** A game's players as plain objects, for an update that replaces the whole array. */
 /**
  * Whether the game is paused: some non-destroyed human is not connected (in the game's room).
  * Clients pause on exactly this condition, so the server treats time in it as not played.
@@ -76,6 +75,7 @@ export function hasDisconnectedHuman(
   return (players || []).some((p) => !p.isAI && !p.destroyed && !(p.sessionId && connectedSessionIds.has(p.sessionId)));
 }
 
+/** A game's players as plain objects, for an update that replaces the whole array. */
 function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
   return (players || []).map((p) => {
     const sub = p as IPlayer & { toObject?: () => IPlayer };
