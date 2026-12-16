@@ -16,6 +16,7 @@ import {
   GameModel,
   GameController as EngineGameController,
   PlayerType,
+  OpponentOptionType,
   GameCommand,
   GameCommandType,
   ClientEvent,
@@ -82,6 +83,21 @@ function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
     return sub.toObject ? sub.toObject() : { ...p };
   });
 }
+/**
+ * The index of the first Open opponent slot no player holds yet (slot i is position i + 1),
+ * or null when there is none.
+ */
+function firstOpenSlotIndex(gameOptions: IGame["gameOptions"] | undefined, players: IPlayer[] | undefined): number | null {
+  const slots = gameOptions?.opponentOptions;
+  if (!Array.isArray(slots)) return null;
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i]?.type === OpponentOptionType.OPEN && !(players || []).some((p) => p.position === i + 1)) {
+      return i;
+    }
+  }
+  return null;
+}
+
 export interface JoinGameData {
   gameId: string;
   sessionId: string;
@@ -251,11 +267,29 @@ export class GameController {
           return null;
         }
 
-        playerPosition = game.players ? game.players.length : 0;
+        let gameOptionsUpdate: IGame["gameOptions"] | undefined;
+        if (Array.isArray(game.gameOptions?.opponentOptions)) {
+          const slotIndex = firstOpenSlotIndex(game.gameOptions, game.players);
+          if (slotIndex === null) {
+            failure = "Game is full";
+            return null;
+          }
+          playerPosition = slotIndex + 1;
+          const base = (game.gameOptions as any).toObject ? (game.gameOptions as any).toObject() : game.gameOptions;
+          gameOptionsUpdate = {
+            ...base,
+            opponentOptions: game.gameOptions.opponentOptions.map((slot, i) =>
+              i === slotIndex ? { ...slot, type: OpponentOptionType.HUMAN, name: data.playerName } : slot,
+            ),
+          };
+        } else {
+          playerPosition = game.players ? game.players.length : 0;
+        }
         playerId = getPlayerId(playerPosition);
         joined = true;
 
         return {
+          ...(gameOptionsUpdate && { gameOptions: gameOptionsUpdate }),
           players: [
             ...plainPlayers(game.players),
             {
@@ -331,6 +365,8 @@ export class GameController {
             const playerType = opponentOption.type;
 
             if (playerType > 0) {
+              // A human already holds this position (lobbies stored before the join fix): keep them
+              if (allPlayers.some((p) => !p.isAI && p.position === i + 1)) continue;
               // Computer player (1=Easy, 2=Normal, 3=Hard, 4=Expert)
               const computerPlayer = {
                 name: `Computer ${computerNumber++}`,
@@ -482,12 +518,12 @@ export class GameController {
           ...game.gameOptions,
           ...gameOptions,
         };
-        // A slot a human has joined shows that player's name; the host's copy of it may predate
-        // a rename (changePlayerName), so it comes from the player's record instead
+        // A slot a human has joined stays HUMAN and shows that player's name; the host's copy of it
+        // may predate the join or a rename (changePlayerName), so both come from the player's record
         if (Array.isArray(mergedOptions.opponentOptions)) {
           mergedOptions.opponentOptions = mergedOptions.opponentOptions.map((option, i) => {
             const joined = game.players?.find((p) => !p.isAI && p.position === i + 1);
-            return joined && option ? { ...option, name: joined.name } : option;
+            return joined && option ? { ...option, type: OpponentOptionType.HUMAN, name: joined.name } : option;
           });
         }
         const update: Partial<IGame> = {
@@ -921,6 +957,7 @@ export class GameController {
         }
 
         // STEP 2b: Resign the player at the time just advanced to; their record changes in the same save
+        // (as do the records of any players destroyed by the advance, below)
         let players: IPlayer[] | undefined;
         if (options?.resign && dbPlayer) {
           let enginePlayer = gameModelData.modelData.players.find((p: PlayerData) => p.id === dbPlayer.Id);
@@ -943,6 +980,14 @@ export class GameController {
           resignedPlayer = enginePlayer;
           players = plainPlayers(game.players).map((p) =>
             p.sessionId === options.sessionId ? { ...p, destroyed: true } : p,
+          );
+        }
+
+        // Players destroyed by this advance are marked in the same save as the new game state
+        const destroyedIds = new Set(destroyedPlayers.map((p: PlayerData) => p.id));
+        if (destroyedIds.size > 0) {
+          players = (players ?? plainPlayers(game.players)).map((p) =>
+            destroyedIds.has(p.Id) ? { ...p, destroyed: true } : p,
           );
         }
 
