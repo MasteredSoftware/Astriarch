@@ -19,6 +19,11 @@ describe('getMaxPlayers', () => {
 		expect(getMaxPlayers({ gameOptions })).toBe(2);
 	});
 
+	it('counts only the slots in play in a two-system game', () => {
+		const gameOptions = getDefaultServerGameOptions({ systemsToGenerate: 2 });
+		expect(getMaxPlayers({ gameOptions })).toBe(2);
+	});
+
 	it('falls back to 4 when opponentOptions is missing', () => {
 		const gameOptions = {
 			...getDefaultServerGameOptions({}),
@@ -48,8 +53,9 @@ describe('getOpenSeats', () => {
 	const guestAt = (position: number) => ({ name: 'Guest', position });
 	const gameOf = (
 		gameOptions: IGame['gameOptions'],
-		players: { name: string; position: number }[]
-	) => ({ gameOptions, players }) as unknown as Pick<IGame, 'gameOptions' | 'players'>;
+		players: { name: string; position: number }[],
+		status: IGame['status'] = 'waiting_for_players'
+	) => ({ gameOptions, players, status }) as unknown as Pick<IGame, 'gameOptions' | 'players' | 'status'>;
 
 	it('gives 1 for default options with only the host', () => {
 		expect(getOpenSeats(gameOf(getDefaultServerGameOptions({}), [host]))).toBe(1);
@@ -92,5 +98,15 @@ describe('getOpenSeats', () => {
 			opponentOptions: undefined
 		} as unknown as IGame['gameOptions'];
 		expect(getOpenSeats(gameOf(gameOptions, [host]))).toBe(3);
+	});
+
+	it('gives 0 for a started game with an unjoined Open slot, so seats equal players', () => {
+		const game = gameOf(getDefaultServerGameOptions({}), [host], 'in_progress');
+		expect(getOpenSeats(game)).toBe(0);
+		expect(getHumanSeats(game)).toBe(1);
+	});
+
+	it('gives 0 for a completed game', () => {
+		expect(getOpenSeats(gameOf(getDefaultServerGameOptions({}), [host], 'completed'))).toBe(0);
 	});
 });

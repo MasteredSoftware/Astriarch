@@ -86,7 +86,7 @@ export interface IGame {
   players: IPlayer[];
   hostPlayerName?: string; // Optional to maintain compatibility
   gameOptions?: ServerGameOptions;
-  status: 'waiting' | 'in_progress' | 'completed';
+  status: 'waiting_for_players' | 'in_progress' | 'completed';
   createdAt: Date;
   lastActivity: Date;
 }

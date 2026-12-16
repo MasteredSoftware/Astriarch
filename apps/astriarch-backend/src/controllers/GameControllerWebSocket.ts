@@ -772,7 +772,7 @@ export class GameController {
       _id: gameDoc._id.toString(),
       name: gameDoc.name || "Unnamed Game",
       hostPlayerName: gameDoc.hostPlayerName, // Include host information
-      status: gameDoc.status || "waiting",
+      status: gameDoc.status || "waiting_for_players",
       players: [] as any[], // Will be populated below without sessionId
       gameOptions: gameDoc.gameOptions || {
         systemsToGenerate: 4,

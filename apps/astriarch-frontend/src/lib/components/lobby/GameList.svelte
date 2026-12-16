@@ -25,18 +25,18 @@
 	}
 
 	function isWaiting(game: IGame): boolean {
-		return game.status === 'waiting';
+		return game.status === 'waiting_for_players';
 	}
 
 	function getStatusDisplay(game: IGame): string {
-		if (game.status === 'waiting') return 'Waiting for Players';
+		if (game.status === 'waiting_for_players') return 'Waiting for Players';
 		if (game.status === 'in_progress') return 'In Progress';
 		if (game.status === 'completed') return 'Completed';
 		return 'Unknown';
 	}
 
 	function getStatusColor(game: IGame): string {
-		if (game.status === 'waiting') return '#10B981'; // green
+		if (game.status === 'waiting_for_players') return '#10B981'; // green
 		if (game.status === 'in_progress') return '#F59E0B'; // yellow
 		if (game.status === 'completed') return '#6B7280'; // gray
 		return '#6B7280';

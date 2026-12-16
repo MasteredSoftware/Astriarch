@@ -33,41 +33,27 @@
 	}
 
 	function getStatusDisplay(game: IGame): string {
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		if (status === 'waiting' || status === 'waiting_for_players') return 'Waiting for Players';
-		if (status === 'in_progress') return 'In Progress';
-		if (status === 'completed') return 'Completed';
+		if (game.status === 'waiting_for_players') return 'Waiting for Players';
+		if (game.status === 'in_progress') return 'In Progress';
+		if (game.status === 'completed') return 'Completed';
 		return 'Unknown';
 	}
 
 	function getStatusColor(game: IGame): string {
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		if (status === 'waiting' || status === 'waiting_for_players') return '#10B981';
-		if (status === 'in_progress') return '#F59E0B';
-		if (status === 'completed') return '#6B7280';
+		if (game.status === 'waiting_for_players') return '#10B981';
+		if (game.status === 'in_progress') return '#F59E0B';
 		return '#6B7280';
 	}
 
 	function canJoinGame(game: IGame): boolean {
-		// Can join if the game is waiting for players
-		// The server already filters to only show games we can join
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		return (
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			status === 'waiting' || status === 'waiting_for_players' || (game as any).started === false
-		);
+		// Can join if the game is waiting for players (matches the server's join rule)
+		return game.status === 'waiting_for_players';
 	}
 
 	function canResumeGame(game: IGame): boolean {
 		// Can resume if the game is in progress
 		// The server already filters to only show games where we're a player
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		return status === 'in_progress' || (game as any).started === true;
+		return game.status === 'in_progress';
 	}
 </script>
 

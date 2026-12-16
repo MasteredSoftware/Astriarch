@@ -139,7 +139,18 @@ test('a join is refused when every non-closed slot is a computer', async ({
 		OpponentType.CLOSED
 	]);
 
-	await clickJoin(playerTwo.page, gameName);
+	// The lobby list marks the game full and the details panel shows the full note.
+	const guest = playerTwo.page;
+	await openLobby(guest);
+	await waitForConnected(guest);
+	const item = guest.locator('[data-testid^="game-item-"]', { hasText: gameName });
+	await expect(item).toBeVisible({ timeout: TIMEOUT });
+	await expect(item).toContainText('Waiting for Players');
+	await expect(item).toContainText('1/1');
+	await expect(item).toContainText('(Full)');
+	await item.click();
+	await expect(guest.locator('[data-testid="game-full-note"]')).toBeVisible({ timeout: TIMEOUT });
+	await guest.click('[data-testid="join-game-btn"]');
 
 	await expect(
 		playerTwo.page.locator('[data-testid="notification-error"]', { hasText: 'Game is full' })
