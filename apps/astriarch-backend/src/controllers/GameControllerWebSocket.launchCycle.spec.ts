@@ -3,7 +3,6 @@ import * as engine from "astriarch-engine";
 
 vi.mock("../database/DocumentPersistence", () => ({
   saveGameWithConcurrencyProtection: vi.fn(),
-  persistGame: vi.fn(),
 }));
 vi.mock("../services/EventPersistenceService", () => ({
   eventPersistenceService: { persistCommandAndEvents: vi.fn(), persistEvents: vi.fn() },

@@ -130,7 +130,7 @@ describe("WebSocketServer message order", () => {
 
   it("a START_GAME right after option changes reads the last change (#93)", async () => {
     // An in-memory game at the GameController boundary: each options update reads the stored
-    // options, waits (findById and persistGame), then saves its whole merged copy
+    // options, waits (the database), then saves its whole merged copy
     let stored: any = { name: "g", opponentOptions: [{ type: OPEN }] };
     const waits = [deferred(), deferred()];
     let call = 0;

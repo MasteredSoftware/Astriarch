@@ -32,13 +32,6 @@ export class DocumentPersistence {
   }
 
   /**
-   * Save a Game document (convenience method)
-   */
-  static async saveGame(gameDocument: Document): Promise<Document> {
-    return DocumentPersistence.saveDocument(gameDocument, ["gameState", "gameOptions"]);
-  }
-
-  /**
    * Auto-detect Mixed type fields from the document's schema
    */
   private static detectMixedFields(document: Document): string[] {
@@ -116,15 +109,22 @@ export class DocumentPersistence {
    * This method uses the nonce field to protect against concurrent edits on the game document.
    * Pattern from: http://docs.mongodb.org/ecosystem/use-cases/metadata-and-asset-management/
    *
+   * Every write to an existing game document must go through here: a save that doesn't change
+   * the nonce lets a protected save that read the game before it overwrite it unnoticed.
+   *
+   * The transform runs again, on a fresh read, after a conflict: it must only compute the
+   * update from the document it is given, with side effects (messages, logs of the outcome)
+   * left until this resolves. It returns null to write nothing (the read document is returned).
+   *
    * @param gameId The game document ID
-   * @param transformFunction Function that receives the game doc and returns the data to update
+   * @param transformFunction Function that receives the game doc and returns the data to update, or null
    * @param maxRetries Maximum number of retry attempts (default: 10)
    * @returns The updated game document
    */
   static async saveGameWithConcurrencyProtection<T extends Document>(
     model: Model<T>,
     gameId: string,
-    transformFunction: (doc: T) => Promise<Partial<T>>,
+    transformFunction: (doc: T) => Promise<Partial<T> | null>,
     maxRetries: number = 10,
   ): Promise<T> {
     let retries = 0;
@@ -141,16 +141,18 @@ export class DocumentPersistence {
 
       // Execute the transform function to get update data
       const updateData = await transformFunction(doc);
+      if (updateData === null) {
+        return doc;
+      }
 
       // Generate a new nonce for this update
       const newNonce = new mongoose.Types.ObjectId();
       (updateData as any).nonce = newNonce;
 
-      // Conditional update: only update if nonce matches
-      const filter: any = { _id: gameId };
-      if (currentNonce) {
-        filter.nonce = currentNonce; // Only update if nonce hasn't changed
-      }
+      // Conditional update: only update if nonce matches. A game saved before nonces existed has
+      // none yet: then only if it still has none (null matches a missing field), so two such
+      // first saves can't both succeed.
+      const filter: any = { _id: gameId, nonce: currentNonce ?? null };
 
       const result = await model.updateOne(filter, updateData).exec();
 
@@ -192,5 +194,4 @@ export class DocumentPersistence {
  * Convenience export for common usage patterns
  */
 export const persist = DocumentPersistence.saveDocument;
-export const persistGame = DocumentPersistence.saveGame;
 export const saveGameWithConcurrencyProtection = DocumentPersistence.saveGameWithConcurrencyProtection;

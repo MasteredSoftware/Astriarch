@@ -3,14 +3,13 @@ import * as engine from "astriarch-engine";
 
 vi.mock("../database/DocumentPersistence", () => ({
   saveGameWithConcurrencyProtection: vi.fn(),
-  persistGame: vi.fn(),
 }));
 vi.mock("../services/EventPersistenceService", () => ({
   eventPersistenceService: { persistCommandAndEvents: vi.fn(), persistEvents: vi.fn() },
 }));
 
 import { GameController } from "./GameControllerWebSocket";
-import { persistGame, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
 import { buildStartingGameModel } from "../utils/buildGameModel";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
 import { logger } from "../utils/logger";
@@ -63,7 +62,7 @@ describe("GameController.adjustGameSpeed", () => {
     vi.mocked(saveGameWithConcurrencyProtection).mockImplementation((async (
       _model: unknown,
       _gameId: string,
-      transform: (doc: unknown) => Promise<Record<string, unknown>>,
+      transform: (doc: unknown) => Promise<Record<string, unknown> | null>,
     ) => {
       const game = {
         status,
@@ -72,6 +71,8 @@ describe("GameController.adjustGameSpeed", () => {
         gameState: modelData,
       };
       const update = await transform(game);
+      // null means refuse: nothing is written
+      if (!update) return game;
       saves.push(update);
       if (update.gameState) modelData = update.gameState as engine.ModelData;
       return { ...game, ...update };
@@ -103,7 +104,6 @@ describe("GameController.adjustGameSpeed", () => {
     expect(result.gameData!.currentCycle).toBeCloseTo(cycleAtChange, 12);
     expect(result.gameData!.gameOptions.gameSpeed).toBe(to);
     // Through the concurrency-protected save, with the game's own options in step
-    expect(persistGame).not.toHaveBeenCalled();
     expect(saves).toHaveLength(1);
     expect(saves[0]["gameOptions.gameSpeed"]).toBe(to);
 
@@ -126,6 +126,7 @@ describe("GameController.adjustGameSpeed", () => {
     expect(result.success).toBe(false);
     expect(modelData.gameOptions.gameSpeed).toBe(engine.GameSpeed.FAST);
     expect(modelData.lastSnapshotTime).toBe(START_TIME);
+    expect(saves).toHaveLength(0);
   });
 
   it("rejects an invalid speed without touching the game", async () => {
@@ -158,7 +159,7 @@ describe("GameController.adjustGameSpeed", () => {
     vi.mocked(saveGameWithConcurrencyProtection).mockImplementation((async (
       _model: unknown,
       _gameId: string,
-      transform: (doc: unknown) => Promise<Record<string, unknown>>,
+      transform: (doc: unknown) => Promise<Record<string, unknown> | null>,
     ) => {
       const doc = () => ({
         status,
@@ -171,6 +172,7 @@ describe("GameController.adjustGameSpeed", () => {
       vi.setSystemTime(secondAt);
       const game = doc();
       const update = await transform(game);
+      if (!update) return game;
       saves.push(update);
       return { ...game, ...update };
     }) as any);

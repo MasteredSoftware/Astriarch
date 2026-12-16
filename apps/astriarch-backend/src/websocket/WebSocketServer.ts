@@ -9,8 +9,7 @@ import { Session, Game, IGame } from "../models";
 import { ServerGameModel } from "../models/Game";
 import { ChatMessageModel, IChatMessage } from "../models/ChatMessage";
 import { HighScoreModel } from "../models/HighScore";
-import { GameController } from "../controllers/GameControllerWebSocket";
-import { persistGame, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { GameController, hasDisconnectedHuman } from "../controllers/GameControllerWebSocket";
 import { v4 as uuidv4 } from "uuid";
 import {
   MESSAGE_TYPE,
@@ -37,7 +36,6 @@ import {
   type IPlayerEliminatedPayload,
   constructClientGameModel,
   advanceGameModelTime,
-  resetGameSnapshotTime,
   GameModel,
   GameSpeed,
   ModelData,
@@ -768,16 +766,21 @@ export class WebSocketServer {
         return;
       }
 
-      // Always check if all human players are connected before resuming any in-progress game
       const game = await Game.findById(gameId);
       if (game && game.status === "in_progress") {
-        // Reset the snapshot time to prevent time jumps when resuming
-        // This should happen for the first player to resume, not just when all are connected
-        await this.resetGameSnapshotTime(game);
-
-        const allHumansConnected = await this.areAllHumanPlayersConnected(game);
-        // If not all humans are connected, we still allow the player to join
-        // but the game will remain in a paused state
+        const room = this.gameRooms.get(gameId) ?? new Set<string>();
+        const paused = hasDisconnectedHuman(game.players, room);
+        // The resumer's own old socket stays in the room until the ping sweep removes it, so
+        // only a different human in the room counts as someone advancing the game
+        const otherHumanInRoom = (game.players || []).some(
+          (p) => !p.isAI && !p.destroyed && !!p.sessionId && p.sessionId !== client.sessionId && room.has(p.sessionId),
+        );
+        if (paused || !otherHumanInRoom) {
+          // The game was paused (some non-destroyed human was not connected, and the connected
+          // clients stop advancing) or nobody else was advancing it: drop that time rather than
+          // play it out at the next advance.
+          await this.resetGameSnapshotTime(gameId);
+        }
       }
 
       const result = await GameController.resumeGame({
@@ -1333,41 +1336,26 @@ export class WebSocketServer {
       return;
     }
 
+    const gameId = client.gameId;
     try {
-      const game = await Game.findById(client.gameId);
-      if (!game || game.status !== "in_progress") {
-        logger.error(`Game ${client.gameId} not found or not in progress for exit/resign`);
+      // Advances the game to now (or only moves the clock to now while it is paused), then
+      // resigns the player, in one protected save
+      const result = await GameController.resignPlayer(
+        client.sessionId,
+        gameId,
+        new Set(this.gameRooms.get(gameId) ?? []),
+      );
+      if (!result.success || !result.resignedPlayer || !result.gameData) {
+        logger.error(`Exit/resign failed in game ${gameId} for session ${client.sessionId}: ${result.error}`);
+        this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Failed to exit game" }));
         return;
       }
+      const player = result.resignedPlayer;
 
-      // Find the player
-      const dbPlayer = game.players?.find((p) => p.sessionId === client.sessionId);
-      if (!dbPlayer) {
-        logger.error(`Player not found in game ${game.id} for session ${client.sessionId}`);
-        return;
-      }
-
-      logger.info(`Player ${dbPlayer.name} (${dbPlayer.Id}) is resigning from game ${game.id}`);
-
-      // Use engine to resign player - this marks them as destroyed and clears their owned planets/fleets
-      const gameModelData = GameModel.constructGridWithModelData(game.gameState as ModelData);
-      const player = gameModelData.modelData.players.find((p: PlayerData) => p.id === client.playerId);
-      if (!player) {
-        return;
-      }
-      Player.resignPlayer(player);
-
-      // Mark the database player record as destroyed
-      dbPlayer.destroyed = true;
-
-      // Save the updated game state
-      game.gameState = gameModelData.modelData;
-      await persistGame(game);
-
-      const score = EngineGameController.calculateEndGamePoints(game.gameState as ModelData, player, false);
+      const score = EngineGameController.calculateEndGamePoints(result.gameData, player, false);
 
       // Persist high score entry for the resigning player
-      this.saveHighScoreEntry(player.name, player.id, score, game.id, false);
+      this.saveHighScoreEntry(player.name, player.id, score, gameId, false);
 
       // Send GAME_OVER message to the resigning player
       const payload = {
@@ -1378,31 +1366,12 @@ export class WebSocketServer {
       };
       this.sendToClient(clientId, new Message(MESSAGE_TYPE.GAME_OVER, payload));
 
-      // Notify all other players about the resignation
-      const gameRoom = this.gameRooms.get(game.id);
-      if (gameRoom) {
-        const playerEliminatedPayload: IPlayerEliminatedPayload = {
-          playerName: player.name,
-          playerId: player.id,
-          gameId: game.id,
-          reason: "resigned",
-        };
-
-        for (const sessionId of gameRoom) {
-          if (sessionId !== client.sessionId) {
-            const otherClientId = this.getClientIdBySessionId(sessionId);
-            if (otherClientId) {
-              this.sendToClient(otherClientId, new Message(MESSAGE_TYPE.PLAYER_ELIMINATED, playerEliminatedPayload));
-            }
-          }
-        }
-      }
-
-      // Remove client from game room
+      // Remove client from game room, so what follows goes to the other players only
+      const gameRoom = this.gameRooms.get(gameId);
       if (gameRoom) {
         gameRoom.delete(client.sessionId);
         if (gameRoom.size === 0) {
-          this.gameRooms.delete(game.id);
+          this.gameRooms.delete(gameId);
         }
       }
 
@@ -1410,7 +1379,28 @@ export class WebSocketServer {
       client.gameId = undefined;
       client.playerId = undefined;
 
-      logger.info(`Player ${player.name} successfully resigned from game ${game.id}`);
+      // The other players get the events of the advance the resignation came after
+      await this.handleGameStateUpdateResult(gameId, result);
+
+      // Notify all other players about the resignation
+      const remainingRoom = this.gameRooms.get(gameId);
+      if (remainingRoom) {
+        const playerEliminatedPayload: IPlayerEliminatedPayload = {
+          playerName: player.name,
+          playerId: player.id,
+          gameId,
+          reason: "resigned",
+        };
+
+        for (const sessionId of remainingRoom) {
+          const otherClientId = this.getClientIdBySessionId(sessionId);
+          if (otherClientId) {
+            this.sendToClient(otherClientId, new Message(MESSAGE_TYPE.PLAYER_ELIMINATED, playerEliminatedPayload));
+          }
+        }
+      }
+
+      logger.info(`Player ${player.name} successfully resigned from game ${gameId}`);
     } catch (error) {
       logger.error("Error handling exit/resign:", error);
       this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Failed to exit game" }));
@@ -1676,24 +1666,14 @@ export class WebSocketServer {
     const gameRoom = this.gameRooms.get(game.id);
     if (!gameRoom) return false;
 
-    // Only check for active (non-destroyed) human players
-    const humanPlayers = game.players?.filter((p) => !p.isAI && !p.destroyed) || [];
-    return humanPlayers.every((player) => player.sessionId && gameRoom.has(player.sessionId));
+    return !hasDisconnectedHuman(game.players, gameRoom);
   }
 
-  private async resetGameSnapshotTime(game: IGame): Promise<void> {
+  private async resetGameSnapshotTime(gameId: string): Promise<void> {
     try {
-      // Reset the game snapshot time to prevent time jump when resuming
-      const gameModelData = GameModel.constructGridWithModelData(game.gameState as ModelData);
-
-      // Use the engine's resetGameSnapshotTime function
-      const updatedGameModel = resetGameSnapshotTime(gameModelData);
-
-      // Save the updated game state
-      game.gameState = updatedGameModel.modelData;
-      await persistGame(game);
-
-      logger.info(`Reset snapshot time for game ${game.id} to prevent time jumps`);
+      if (await GameController.resetGameSnapshotTime(gameId)) {
+        logger.info(`Reset snapshot time for game ${gameId}: it was paused`);
+      }
     } catch (error) {
       logger.error("Error resetting game snapshot time:", error);
     }
