@@ -55,6 +55,14 @@ export interface BuildLastShipState {
 	totalResources: { energy: number; ore: number; iridium: number; food: number };
 }
 
+/** One player in clientGameModel.clientPlayers. */
+export interface PlayerSample {
+	id: string;
+	name: string;
+	/** PlayerType (0 = Human, 1+ = computer). */
+	type: number;
+}
+
 export interface AstriarchTestApi {
 	ownedPlanetIds(): number[];
 	selectedPlanetId(): number | null;
@@ -66,6 +74,8 @@ export interface AstriarchTestApi {
 	taskNotifications(): TaskNotificationSample[];
 	/** Every starship id on the main player's planets (all types) and in its fleets in transit. */
 	allStarshipIds(): string[];
+	/** Every player in the game: the main player first, then the others. */
+	players(): PlayerSample[];
 	requestStateSync(): void;
 	/** The measured server clock offset (server minus page clock, ms), or null before any sample. */
 	serverClockOffsetMs(): number | null;

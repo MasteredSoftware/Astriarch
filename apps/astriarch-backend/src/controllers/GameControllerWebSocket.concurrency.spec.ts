@@ -26,6 +26,8 @@ const GUEST = "guest-session";
 const OPEN = -1;
 const CLOSED = -2;
 const EASY = 1;
+const EXPERT = 4;
+const HUMAN = 0;
 /** Both humans connected: the game is running, not paused. */
 const BOTH: ReadonlySet<string> = new Set([HOST, GUEST]);
 
@@ -235,7 +237,18 @@ describe("game saves that race each other", () => {
     });
 
     it("two joins at the same moment take different slots", async () => {
-      installCollection(lobby());
+      installCollection(
+        lobby({
+          gameOptions: {
+            ...lobby().gameOptions,
+            opponentOptions: [
+              { name: "", type: OPEN },
+              { name: "", type: OPEN },
+              { name: "", type: CLOSED },
+            ],
+          },
+        }),
+      );
 
       const [a, b] = await Promise.all([
         GameController.joinGame({ gameId: GAME_ID, sessionId: "a", playerName: "A" }),
@@ -245,6 +258,8 @@ describe("game saves that race each other", () => {
       expect(a.success && b.success).toBe(true);
       expect(new Set([a.playerPosition, b.playerPosition])).toEqual(new Set([1, 2]));
       expect(stored.players.map((p: any) => p.position)).toEqual([0, 1, 2]);
+      expect(stored.gameOptions.opponentOptions[0].type).toBe(HUMAN);
+      expect(stored.gameOptions.opponentOptions[1].type).toBe(HUMAN);
     });
 
     it("a join racing the start is either in the started game or refused", async () => {
@@ -307,6 +322,169 @@ describe("game saves that race each other", () => {
       expect(result).toEqual({ success: false, error: "Player not found in game" });
       expect(writes).toHaveLength(0);
       expect(stored).toEqual(before);
+    });
+  });
+
+  describe("lobby slots (#104)", () => {
+    function withSlots(
+      types: number[],
+      players?: Record<string, any>[],
+      systemsToGenerate?: number,
+    ): Record<string, any> {
+      const base = lobby();
+      return lobby({
+        ...(players && { players: [...base.players, ...players] }),
+        gameOptions: {
+          ...base.gameOptions,
+          ...(systemsToGenerate !== undefined && { systemsToGenerate }),
+          opponentOptions: types.map((type) => ({ name: "", type })),
+        },
+      });
+    }
+    const guestAt = (position: number) => ({
+      name: "Guest",
+      sessionId: GUEST,
+      position,
+      Id: `player_${position}`,
+      isActive: true,
+      isAI: false,
+      destroyed: false,
+    });
+
+    it("a join takes the first open slot, not one a computer holds, and the start has unique players", async () => {
+      installCollection(withSlots([EASY, OPEN, CLOSED]));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join.success).toBe(true);
+      expect(join.playerPosition).toBe(2);
+      expect(join.playerId).toBe("player_2");
+      expect(stored.gameOptions.opponentOptions[1].type).toBe(HUMAN);
+      expect(stored.gameOptions.opponentOptions[1].name).toBe("Guest");
+
+      const start = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+      expect(start.success).toBe(true);
+      const dbIds = stored.players.map((p: any) => p.Id);
+      const engineIds = (stored.gameState as engine.ModelData).players.map((p) => p.id);
+      expect(new Set(dbIds).size).toBe(dbIds.length);
+      expect([...dbIds].sort()).toEqual([...engineIds].sort());
+      const positions = stored.players.map((p: any) => p.position);
+      expect(new Set(positions).size).toBe(positions.length);
+    });
+
+    it("a join with no open slot is refused and writes nothing", async () => {
+      installCollection(withSlots([EASY, CLOSED, CLOSED]));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join).toEqual({ success: false, error: "Game is full" });
+      expect(writes).toHaveLength(0);
+    });
+
+    it("a join ignores an Open slot past the system count", async () => {
+      installCollection(withSlots([EASY, OPEN, CLOSED], undefined, 2));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join).toEqual({ success: false, error: "Game is full" });
+      expect(writes).toHaveLength(0);
+    });
+
+    it("a join ignores an Open slot past the system count in a three-system game", async () => {
+      installCollection(withSlots([EASY, EASY, OPEN], undefined, 3));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join).toEqual({ success: false, error: "Game is full" });
+      expect(writes).toHaveLength(0);
+    });
+
+    it("a start creates no computer past the system count", async () => {
+      installCollection(withSlots([EASY, CLOSED, EXPERT], undefined, 2));
+
+      const start = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+
+      expect(start.success).toBe(true);
+      const ai = stored.players.filter((p: any) => p.isAI);
+      expect(ai).toHaveLength(1);
+      expect(ai[0].position).toBe(1);
+      expect(stored.players.some((p: any) => p.position === 3)).toBe(false);
+      const dbIds = stored.players.map((p: any) => p.Id);
+      expect(new Set(dbIds).size).toBe(dbIds.length);
+    });
+
+    it("a join skips a position a stored player already holds", async () => {
+      installCollection(withSlots([OPEN, OPEN, OPEN], [guestAt(1)]));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: "third", playerName: "Third" });
+
+      expect(join.success).toBe(true);
+      expect(join.playerPosition).toBe(2);
+    });
+
+    it("the host's stale options cannot reopen or replace a joined player's slot", async () => {
+      installCollection(withSlots([OPEN, CLOSED, CLOSED]));
+      await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      for (const type of [OPEN, EASY]) {
+        const result = await GameController.updateGameOptions({
+          sessionId: HOST,
+          gameId: GAME_ID,
+          gameOptions: {
+            opponentOptions: [
+              { name: "", type },
+              { name: "", type: CLOSED },
+              { name: "", type: CLOSED },
+            ],
+          },
+        });
+        expect(result.success).toBe(true);
+        expect(stored.gameOptions.opponentOptions[0].type).toBe(HUMAN);
+        expect(stored.gameOptions.opponentOptions[0].name).toBe("Guest");
+      }
+    });
+
+    it("a start creates no computer on a position a human holds", async () => {
+      installCollection(withSlots([EASY, CLOSED, CLOSED], [guestAt(1)]));
+
+      const start = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+
+      expect(start.success).toBe(true);
+      const dbIds = stored.players.map((p: any) => p.Id);
+      expect(new Set(dbIds).size).toBe(dbIds.length);
+      expect(stored.players.filter((p: any) => p.isAI)).toHaveLength(0);
+      expect(stored.players).toHaveLength(2);
+    });
+  });
+
+  describe("destroyed in battle (#103)", () => {
+    it("a player destroyed by an advance is marked destroyed in the same save", async () => {
+      const game = startedGame();
+      const guest = (game.gameState as engine.ModelData).players.find((p) => p.id === "player2")!;
+      guest.ownedPlanetIds = [];
+      guest.fleetsInTransit = [];
+      installCollection(game);
+
+      const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+
+      expect(result.success).toBe(true);
+      expect((result.destroyedPlayers ?? []).map((p) => p.id)).toContain("player2");
+      const byId = (id: string) => stored.players.find((p: any) => p.Id === id);
+      expect(byId("player2").destroyed).toBe(true);
+      expect(byId("player1").destroyed).toBe(false);
+      expect(byId("player3").destroyed).toBe(false);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].players).toBeDefined();
+    });
+
+    it("an advance that destroys nobody writes no players", async () => {
+      installCollection(startedGame());
+
+      const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+
+      expect(result.success).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].players).toBeUndefined();
     });
   });
 

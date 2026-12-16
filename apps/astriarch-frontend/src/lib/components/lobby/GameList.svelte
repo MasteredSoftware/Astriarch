@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { Text } from '#lib/components/astriarch/index.ts';
 	import type { IGame } from '#lib/services/websocket.ts';
-	import { getMaxPlayers } from '#lib/utils/lobby.ts';
+	import { getHumanSeats, getOpenSeats } from '#lib/utils/lobby.ts';
 
 	export let games: IGame[] = [];
 	export let selectedGame: IGame | null = null;
@@ -24,15 +24,19 @@
 		);
 	}
 
+	function isWaiting(game: IGame): boolean {
+		return game.status === 'waiting_for_players';
+	}
+
 	function getStatusDisplay(game: IGame): string {
-		if (game.status === 'waiting') return 'Waiting for Players';
+		if (game.status === 'waiting_for_players') return 'Waiting for Players';
 		if (game.status === 'in_progress') return 'In Progress';
 		if (game.status === 'completed') return 'Completed';
 		return 'Unknown';
 	}
 
 	function getStatusColor(game: IGame): string {
-		if (game.status === 'waiting') return '#10B981'; // green
+		if (game.status === 'waiting_for_players') return '#10B981'; // green
 		if (game.status === 'in_progress') return '#F59E0B'; // yellow
 		if (game.status === 'completed') return '#6B7280'; // gray
 		return '#6B7280';
@@ -74,7 +78,10 @@
 							Status: <span style="color: {getStatusColor(game)};">{getStatusDisplay(game)}</span>
 						</Text>
 						<Text style="font-size: 12px; color: #94A3B8;">
-							Players: {game.players?.length || 0}/{getMaxPlayers(game)}
+							Players: {game.players?.length || 0}/{getHumanSeats(
+								game
+							)}{#if getOpenSeats(game) === 0 && isWaiting(game)}
+								(Full){/if}
 						</Text>
 						<Text style="font-size: 12px; color: #94A3B8;">
 							Galaxy: {game.gameOptions?.galaxySize || 'Medium'}

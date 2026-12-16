@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { Text, Button } from '#lib/components/astriarch/index.ts';
 	import type { IGame } from '#lib/services/websocket.ts';
-	import { getMaxPlayers } from '#lib/utils/lobby.ts';
+	import { getHumanSeats, getMaxPlayers, getOpenSeats } from '#lib/utils/lobby.ts';
 
 	export let game: IGame | null = null;
 
@@ -33,41 +33,27 @@
 	}
 
 	function getStatusDisplay(game: IGame): string {
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		if (status === 'waiting' || status === 'waiting_for_players') return 'Waiting for Players';
-		if (status === 'in_progress') return 'In Progress';
-		if (status === 'completed') return 'Completed';
+		if (game.status === 'waiting_for_players') return 'Waiting for Players';
+		if (game.status === 'in_progress') return 'In Progress';
+		if (game.status === 'completed') return 'Completed';
 		return 'Unknown';
 	}
 
 	function getStatusColor(game: IGame): string {
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		if (status === 'waiting' || status === 'waiting_for_players') return '#10B981';
-		if (status === 'in_progress') return '#F59E0B';
-		if (status === 'completed') return '#6B7280';
+		if (game.status === 'waiting_for_players') return '#10B981';
+		if (game.status === 'in_progress') return '#F59E0B';
 		return '#6B7280';
 	}
 
 	function canJoinGame(game: IGame): boolean {
-		// Can join if the game is waiting for players
-		// The server already filters to only show games we can join
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		return (
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			status === 'waiting' || status === 'waiting_for_players' || (game as any).started === false
-		);
+		// Can join if the game is waiting for players (matches the server's join rule)
+		return game.status === 'waiting_for_players';
 	}
 
 	function canResumeGame(game: IGame): boolean {
 		// Can resume if the game is in progress
 		// The server already filters to only show games where we're a player
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const status = (game as any).status;
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		return status === 'in_progress' || (game as any).started === true;
+		return game.status === 'in_progress';
 	}
 </script>
 
@@ -128,7 +114,7 @@
 			<!-- Players -->
 			<div class="section">
 				<Text style="font-size: 16px; color: #FFFFFF; font-weight: 600; margin-bottom: 0.75rem;">
-					Players ({game.players?.length || 0}/{getMaxPlayers(game)})
+					Players ({game.players?.length || 0}/{getHumanSeats(game)})
 				</Text>
 				<div class="players-list">
 					{#if game.players && game.players.length > 0}
@@ -172,6 +158,14 @@
 
 			<!-- Actions -->
 			<div class="actions">
+				{#if canJoinGame(game) && getOpenSeats(game) === 0}
+					<div data-testid="game-full-note">
+						<Text style="font-size: 14px; color: #F59E0B; text-align: center;">
+							This game is full
+						</Text>
+					</div>
+				{/if}
+
 				{#if canJoinGame(game)}
 					<Button onclick={handleJoinGame} data-testid="join-game-btn">Join Game</Button>
 				{/if}

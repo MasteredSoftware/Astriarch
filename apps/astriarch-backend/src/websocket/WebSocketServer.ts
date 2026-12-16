@@ -1711,9 +1711,6 @@ export class WebSocketServer {
         return;
       }
 
-      // Mark the database player record as destroyed
-      dbPlayer.destroyed = true;
-
       // Calculate end game score for destroyed player
       const score = EngineGameController.calculateEndGamePoints(
         game.gameState as ModelData,

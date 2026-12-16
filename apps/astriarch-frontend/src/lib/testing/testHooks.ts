@@ -25,6 +25,7 @@ import type {
 	BuildLastShipState,
 	FleetInTransitSample,
 	FleetViewSample,
+	PlayerSample,
 	TaskNotificationSample
 } from '#lib/testing/testHooksTypes.ts';
 
@@ -77,6 +78,16 @@ export function allStarshipIdsOf(cgm: ClientModelData | null): string[] {
 		),
 		...cgm.mainPlayer.fleetsInTransit.flatMap((f) => f.starships.map((s) => s.id))
 	];
+}
+
+/** Every player in the game as id, name and PlayerType: the main player first, then clientPlayers (the others). */
+export function playersOf(cgm: ClientModelData | null): PlayerSample[] {
+	if (!cgm) return [];
+	return [cgm.mainPlayer, ...cgm.clientPlayers].map((p) => ({
+		id: p.id,
+		name: p.name,
+		type: p.type
+	}));
 }
 
 export interface FleetViewState {
@@ -405,6 +416,7 @@ export function installTestHooks(): void {
 		fleetCommandDestinationPlanetId: () => get(fleetCommandStore).destinationPlanetId,
 		taskNotifications: () => taskNotificationsOf(get(clientGameModel)),
 		allStarshipIds: () => allStarshipIdsOf(get(clientGameModel)),
+		players: () => playersOf(get(clientGameModel)),
 		requestStateSync: () => webSocketService.requestStateSync(),
 		serverClockOffsetMs: () => serverClock.offsetMs,
 		startRecording: () => recorder.start(),
