@@ -230,7 +230,7 @@
 						<label class="form-label">
 							<Text style="font-size: 14px; color: #FFFFFF; font-weight: 600;">Player 2:</Text>
 						</label>
-						<div class="player-row">
+						<div class="player-row" data-testid="player-row-1">
 							{#if player1SlotOccupied}
 								<!-- Show connected player name -->
 								<span class="player-name connected-player">
@@ -266,7 +266,7 @@
 							<label class="form-label">
 								<Text style="font-size: 14px; color: #FFFFFF; font-weight: 600;">Player 3:</Text>
 							</label>
-							<div class="player-row">
+							<div class="player-row" data-testid="player-row-2">
 								{#if player2SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">
@@ -304,7 +304,7 @@
 							<label class="form-label">
 								<Text style="font-size: 14px; color: #FFFFFF; font-weight: 600;">Player 4:</Text>
 							</label>
-							<div class="player-row">
+							<div class="player-row" data-testid="player-row-3">
 								{#if player3SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">

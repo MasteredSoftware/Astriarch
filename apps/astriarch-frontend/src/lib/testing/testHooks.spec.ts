@@ -15,6 +15,7 @@ import {
 	createFleetViewRecorder,
 	fleetsInTransitOf,
 	mobileShipIdsOf,
+	playersOf,
 	taskNotificationsOf,
 	waitForFleetsInTransitCount,
 	waitForMobileShipCount,
@@ -134,6 +135,24 @@ describe('allStarshipIdsOf', () => {
 		} as unknown as ClientModelData;
 		expect(allStarshipIdsOf(cgm).sort()).toEqual(['1_1', '1_2', '2_1', '3_1']);
 		expect(allStarshipIdsOf(null)).toEqual([]);
+	});
+});
+
+describe('playersOf', () => {
+	it('lists the main player, then the other players, as id, name and type', () => {
+		const cgm = {
+			mainPlayer: { id: 'player_0', name: 'Host', type: 0, points: 5 },
+			clientPlayers: [
+				{ id: 'player_2', name: 'Guest', type: 0, points: 0 },
+				{ id: 'player_1', name: 'Easy', type: 1, points: 0 }
+			]
+		} as unknown as ClientModelData;
+		expect(playersOf(cgm)).toEqual([
+			{ id: 'player_0', name: 'Host', type: 0 },
+			{ id: 'player_2', name: 'Guest', type: 0 },
+			{ id: 'player_1', name: 'Easy', type: 1 }
+		]);
+		expect(playersOf(null)).toEqual([]);
 	});
 });
 
