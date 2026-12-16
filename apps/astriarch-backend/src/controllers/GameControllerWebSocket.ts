@@ -87,7 +87,10 @@ function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
  * The index of the first Open opponent slot no player holds yet (slot i is position i + 1),
  * or null when there is none.
  */
-function firstOpenSlotIndex(gameOptions: IGame["gameOptions"] | undefined, players: IPlayer[] | undefined): number | null {
+function firstOpenSlotIndex(
+  gameOptions: IGame["gameOptions"] | undefined,
+  players: IPlayer[] | undefined,
+): number | null {
   const slots = gameOptions?.opponentOptions;
   if (!Array.isArray(slots)) return null;
   for (let i = 0; i < slots.length; i++) {

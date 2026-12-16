@@ -389,7 +389,13 @@ describe("game saves that race each other", () => {
         const result = await GameController.updateGameOptions({
           sessionId: HOST,
           gameId: GAME_ID,
-          gameOptions: { opponentOptions: [{ name: "", type }, { name: "", type: CLOSED }, { name: "", type: CLOSED }] },
+          gameOptions: {
+            opponentOptions: [
+              { name: "", type },
+              { name: "", type: CLOSED },
+              { name: "", type: CLOSED },
+            ],
+          },
         });
         expect(result.success).toBe(true);
         expect(stored.gameOptions.opponentOptions[0].type).toBe(HUMAN);
