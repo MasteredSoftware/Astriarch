@@ -26,6 +26,7 @@ const GUEST = "guest-session";
 const OPEN = -1;
 const CLOSED = -2;
 const EASY = 1;
+const EXPERT = 4;
 const HUMAN = 0;
 /** Both humans connected: the game is running, not paused. */
 const BOTH: ReadonlySet<string> = new Set([HOST, GUEST]);
@@ -325,11 +326,19 @@ describe("game saves that race each other", () => {
   });
 
   describe("lobby slots (#104)", () => {
-    function withSlots(types: number[], players?: Record<string, any>[]): Record<string, any> {
+    function withSlots(
+      types: number[],
+      players?: Record<string, any>[],
+      systemsToGenerate?: number,
+    ): Record<string, any> {
       const base = lobby();
       return lobby({
         ...(players && { players: [...base.players, ...players] }),
-        gameOptions: { ...base.gameOptions, opponentOptions: types.map((type) => ({ name: "", type })) },
+        gameOptions: {
+          ...base.gameOptions,
+          ...(systemsToGenerate !== undefined && { systemsToGenerate }),
+          opponentOptions: types.map((type) => ({ name: "", type })),
+        },
       });
     }
     const guestAt = (position: number) => ({
@@ -370,6 +379,38 @@ describe("game saves that race each other", () => {
 
       expect(join).toEqual({ success: false, error: "Game is full" });
       expect(writes).toHaveLength(0);
+    });
+
+    it("a join ignores an Open slot past the system count", async () => {
+      installCollection(withSlots([EASY, OPEN, CLOSED], undefined, 2));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join).toEqual({ success: false, error: "Game is full" });
+      expect(writes).toHaveLength(0);
+    });
+
+    it("a join ignores an Open slot past the system count in a three-system game", async () => {
+      installCollection(withSlots([EASY, EASY, OPEN], undefined, 3));
+
+      const join = await GameController.joinGame({ gameId: GAME_ID, sessionId: GUEST, playerName: "Guest" });
+
+      expect(join).toEqual({ success: false, error: "Game is full" });
+      expect(writes).toHaveLength(0);
+    });
+
+    it("a start creates no computer past the system count", async () => {
+      installCollection(withSlots([EASY, CLOSED, EXPERT], undefined, 2));
+
+      const start = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+
+      expect(start.success).toBe(true);
+      const ai = stored.players.filter((p: any) => p.isAI);
+      expect(ai).toHaveLength(1);
+      expect(ai[0].position).toBe(1);
+      expect(stored.players.some((p: any) => p.position === 3)).toBe(false);
+      const dbIds = stored.players.map((p: any) => p.Id);
+      expect(new Set(dbIds).size).toBe(dbIds.length);
     });
 
     it("a join skips a position a stored player already holds", async () => {

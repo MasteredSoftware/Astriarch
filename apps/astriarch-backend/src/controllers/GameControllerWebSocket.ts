@@ -84,6 +84,17 @@ function plainPlayers(players: IPlayer[] | undefined): IPlayer[] {
   });
 }
 /**
+ * How many opponent slots are in play: slot i is position i + 1, and the engine only generates
+ * systemsToGenerate systems (the host takes one), so slots past systemsToGenerate - 1 get no home planet.
+ * Keep in sync with getOpenSeats in apps/astriarch-frontend/src/lib/utils/lobby.ts.
+ */
+function slotsInPlay(gameOptions: IGame["gameOptions"] | undefined): number {
+  const slots = gameOptions?.opponentOptions;
+  if (!Array.isArray(slots)) return 0;
+  return Math.max(0, Math.min(slots.length, (gameOptions?.systemsToGenerate || 4) - 1));
+}
+
+/**
  * The index of the first Open opponent slot no player holds yet (slot i is position i + 1),
  * or null when there is none.
  */
@@ -93,7 +104,8 @@ function firstOpenSlotIndex(
 ): number | null {
   const slots = gameOptions?.opponentOptions;
   if (!Array.isArray(slots)) return null;
-  for (let i = 0; i < slots.length; i++) {
+  const inPlay = slotsInPlay(gameOptions);
+  for (let i = 0; i < inPlay; i++) {
     if (slots[i]?.type === OpponentOptionType.OPEN && !(players || []).some((p) => p.position === i + 1)) {
       return i;
     }
@@ -363,7 +375,10 @@ export class GameController {
         if (gameOptions?.opponentOptions) {
           let computerNumber = 1;
 
+          const inPlay = slotsInPlay(gameOptions);
           for (let i = 0; i < gameOptions.opponentOptions.length; i++) {
+            // Slots past the system count get no home planet, so create no computer for them
+            if (i >= inPlay) continue;
             const opponentOption = gameOptions.opponentOptions[i];
             const playerType = opponentOption.type;
 
