@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { Text, Button } from '#lib/components/astriarch/index.ts';
 	import type { IGame } from '#lib/services/websocket.ts';
-	import { getMaxPlayers } from '#lib/utils/lobby.ts';
+	import { getHumanSeats, getMaxPlayers, getOpenSeats } from '#lib/utils/lobby.ts';
 
 	export let game: IGame | null = null;
 
@@ -128,7 +128,7 @@
 			<!-- Players -->
 			<div class="section">
 				<Text style="font-size: 16px; color: #FFFFFF; font-weight: 600; margin-bottom: 0.75rem;">
-					Players ({game.players?.length || 0}/{getMaxPlayers(game)})
+					Players ({game.players?.length || 0}/{getHumanSeats(game)})
 				</Text>
 				<div class="players-list">
 					{#if game.players && game.players.length > 0}
@@ -172,6 +172,14 @@
 
 			<!-- Actions -->
 			<div class="actions">
+				{#if canJoinGame(game) && getOpenSeats(game) === 0}
+					<div data-testid="game-full-note">
+						<Text style="font-size: 14px; color: #F59E0B; text-align: center;">
+							This game is full
+						</Text>
+					</div>
+				{/if}
+
 				{#if canJoinGame(game)}
 					<Button onclick={handleJoinGame} data-testid="join-game-btn">Join Game</Button>
 				{/if}

@@ -2,7 +2,7 @@
 	import { createEventDispatcher } from 'svelte';
 	import { Text } from '#lib/components/astriarch/index.ts';
 	import type { IGame } from '#lib/services/websocket.ts';
-	import { getMaxPlayers } from '#lib/utils/lobby.ts';
+	import { getHumanSeats, getOpenSeats } from '#lib/utils/lobby.ts';
 
 	export let games: IGame[] = [];
 	export let selectedGame: IGame | null = null;
@@ -22,6 +22,10 @@
 			' ' +
 			d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 		);
+	}
+
+	function isWaiting(game: IGame): boolean {
+		return game.status === 'waiting';
 	}
 
 	function getStatusDisplay(game: IGame): string {
@@ -74,7 +78,10 @@
 							Status: <span style="color: {getStatusColor(game)};">{getStatusDisplay(game)}</span>
 						</Text>
 						<Text style="font-size: 12px; color: #94A3B8;">
-							Players: {game.players?.length || 0}/{getMaxPlayers(game)}
+							Players: {game.players?.length || 0}/{getHumanSeats(
+								game
+							)}{#if getOpenSeats(game) === 0 && isWaiting(game)}
+								(Full){/if}
 						</Text>
 						<Text style="font-size: 12px; color: #94A3B8;">
 							Galaxy: {game.gameOptions?.galaxySize || 'Medium'}
