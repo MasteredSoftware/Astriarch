@@ -55,7 +55,11 @@ describe('getOpenSeats', () => {
 		gameOptions: IGame['gameOptions'],
 		players: { name: string; position: number }[],
 		status: IGame['status'] = 'waiting_for_players'
-	) => ({ gameOptions, players, status }) as unknown as Pick<IGame, 'gameOptions' | 'players' | 'status'>;
+	) =>
+		({ gameOptions, players, status }) as unknown as Pick<
+			IGame,
+			'gameOptions' | 'players' | 'status'
+		>;
 
 	it('gives 1 for default options with only the host', () => {
 		expect(getOpenSeats(gameOf(getDefaultServerGameOptions({}), [host]))).toBe(1);
