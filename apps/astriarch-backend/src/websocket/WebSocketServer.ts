@@ -767,14 +767,20 @@ export class WebSocketServer {
       }
 
       const game = await Game.findById(gameId);
-      if (
-        game &&
-        game.status === "in_progress" &&
-        hasDisconnectedHuman(game.players, this.gameRooms.get(gameId) ?? new Set<string>())
-      ) {
-        // The game was paused (some non-destroyed human was not connected, and the connected
-        // clients stop advancing): drop that time rather than play it out at the next advance.
-        await this.resetGameSnapshotTime(gameId);
+      if (game && game.status === "in_progress") {
+        const room = this.gameRooms.get(gameId) ?? new Set<string>();
+        const paused = hasDisconnectedHuman(game.players, room);
+        // The resumer's own old socket stays in the room until the ping sweep removes it, so
+        // only a different human in the room counts as someone advancing the game
+        const otherHumanInRoom = (game.players || []).some(
+          (p) => !p.isAI && !p.destroyed && !!p.sessionId && p.sessionId !== client.sessionId && room.has(p.sessionId),
+        );
+        if (paused || !otherHumanInRoom) {
+          // The game was paused (some non-destroyed human was not connected, and the connected
+          // clients stop advancing) or nobody else was advancing it: drop that time rather than
+          // play it out at the next advance.
+          await this.resetGameSnapshotTime(gameId);
+        }
       }
 
       const result = await GameController.resumeGame({

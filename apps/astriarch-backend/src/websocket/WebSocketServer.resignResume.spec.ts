@@ -32,6 +32,18 @@ function game() {
   };
 }
 
+/** An in-progress game with one human player (s2) and a computer player. */
+function soloGame() {
+  return {
+    id: GAME_ID,
+    status: "in_progress",
+    players: [
+      { sessionId: "s2", position: 1, Id: "player2", isAI: false, destroyed: false, name: "Two" },
+      { position: 2, Id: "player3", isAI: true, destroyed: false, name: "Computer 1" },
+    ],
+  };
+}
+
 describe("WebSocketServer resume and resign (#99)", () => {
   let server: WebSocketServer;
   const sends: Record<string, ReturnType<typeof vi.fn<(data: string) => void>>> = {};
@@ -119,7 +131,17 @@ describe("WebSocketServer resume and resign (#99)", () => {
     expect(GameController.resetGameSnapshotTime).toHaveBeenCalledWith(GAME_ID);
   });
 
+  it("resuming a one-human game with nobody in the room drops the paused time", async () => {
+    vi.spyOn(Game, "findById").mockResolvedValue(soloGame() as any);
+    connect("c2", "s2");
+
+    await resume("c2");
+
+    expect(GameController.resetGameSnapshotTime).toHaveBeenCalledWith(GAME_ID);
+  });
+
   it("a reconnect of the only player (still in the room) drops the paused time", async () => {
+    vi.spyOn(Game, "findById").mockResolvedValue(soloGame() as any);
     connect("c2", "s2", GAME_ID, "player2");
 
     await resume("c2");
