@@ -4,6 +4,12 @@
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import { getDefaultServerGameOptions, type IPlayer } from 'astriarch-engine';
+	import {
+		GALAXY_SIZE_LABELS,
+		GAME_SPEED_LABELS,
+		hostFormAfterJoin,
+		minSystemsForPlayers
+	} from '#lib/utils/lobby.ts';
 
 	export let gameId: string;
 	export let gameOptions = getDefaultServerGameOptions({});
@@ -16,6 +22,8 @@
 	$: player1SlotOccupied = connectedPlayers.some((p) => p.position === 1 && p.connected);
 	$: player2SlotOccupied = connectedPlayers.some((p) => p.position === 2 && p.connected);
 	$: player3SlotOccupied = connectedPlayers.some((p) => p.position === 3 && p.connected);
+	// Fewer systems would leave a joined player with no home planet; the server refuses it too (#106)
+	$: minSystems = minSystemsForPlayers(connectedPlayers);
 
 	const dispatch = createEventDispatcher<{
 		startGame: void;
@@ -26,12 +34,10 @@
 	// compiler references these inside invalidate_inner_signals() for top-level formData
 	// mutations, so they must be initialized first to avoid a TDZ ReferenceError.
 	// Galaxy size options
-	const galaxySizeOptions = [
-		{ value: 1, label: 'Tiny' },
-		{ value: 2, label: 'Small' },
-		{ value: 3, label: 'Medium' },
-		{ value: 4, label: 'Large' }
-	];
+	const galaxySizeOptions = Object.entries(GALAXY_SIZE_LABELS).map(([value, label]) => ({
+		value: Number(value),
+		label
+	}));
 
 	// Systems/Players options
 	const systemsOptions = [
@@ -41,13 +47,10 @@
 	];
 
 	// Game speed options
-	const gameSpeedOptions = [
-		{ value: 1, label: 'Very Slow' },
-		{ value: 2, label: 'Slow' },
-		{ value: 3, label: 'Normal' },
-		{ value: 4, label: 'Fast' },
-		{ value: 5, label: 'Very Fast' }
-	];
+	const gameSpeedOptions = Object.entries(GAME_SPEED_LABELS).map(([value, label]) => ({
+		value: Number(value),
+		label
+	}));
 
 	// Player type options
 	const playerTypeOptions = [
@@ -91,6 +94,17 @@
 			if (gameOptions.opponentOptions && Array.isArray(gameOptions.opponentOptions)) {
 				formData.opponentOptions = [...gameOptions.opponentOptions];
 			}
+		}
+	}
+
+	// A join can raise the minimum system count past what the host just picked; the server then
+	// refuses that count, and every later change would resend it. Take the server's count and slots
+	// (nothing is sent: the form then matches the server).
+	$: if (isHost) {
+		const fix = hostFormAfterJoin(formData, gameOptions, minSystems);
+		if (fix) {
+			formData.systemsToGenerate = fix.systemsToGenerate;
+			formData.opponentOptions = fix.opponentOptions;
 		}
 	}
 
@@ -160,13 +174,10 @@
 		return option ? option.label : 'Unknown';
 	}
 
-	function getConnectedPlayerName(playerIndex: number): string | null {
-		// Player index 0 is the host (playerPosition 0)
-		// Player index 1 corresponds to position 1, etc.
-		const position = playerIndex;
-		const player = connectedPlayers.find((p) => p.position === position);
-		return player?.name || null;
-	}
+	// Each joined player's name by position (0 is the host). Reactive, so a rename shows when the
+	// server's update changes connectedPlayers: a template call to a plain function that reads the
+	// prop inside it isn't re-run when the prop changes.
+	$: connectedPlayerNames = new Map(connectedPlayers.map((p) => [p.position, p.name]));
 </script>
 
 <div class="game-options-container">
@@ -217,13 +228,15 @@
 						<label class="form-label">
 							<Text style="font-size: 14px; color: #FFFFFF; font-weight: 600;">Player 1:</Text>
 						</label>
-						{#if playerPosition === 0}
-							<span class="player-name">You ({formData.playerName || 'Host'})</span>
-						{:else}
-							<span class="player-name connected-player">
-								{getConnectedPlayerName(0)} (Host)
-							</span>
-						{/if}
+						<div class="player-row" data-testid="player-row-0">
+							{#if playerPosition === 0}
+								<span class="player-name">You ({formData.playerName || 'Host'})</span>
+							{:else}
+								<span class="player-name connected-player">
+									{connectedPlayerNames.get(0) ?? ''} (Host)
+								</span>
+							{/if}
+						</div>
 					</div>
 
 					<div class="form-group">
@@ -234,7 +247,7 @@
 							{#if player1SlotOccupied}
 								<!-- Show connected player name -->
 								<span class="player-name connected-player">
-									{getConnectedPlayerName(1)} (Connected)
+									{connectedPlayerNames.get(1) ?? ''} (Connected)
 								</span>
 							{:else}
 								<!-- Show AI selection or slot status -->
@@ -270,7 +283,7 @@
 								{#if player2SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">
-										{getConnectedPlayerName(2)} (Connected)
+										{connectedPlayerNames.get(2) ?? ''} (Connected)
 									</span>
 								{:else}
 									<!-- Show AI selection or slot status -->
@@ -308,7 +321,7 @@
 								{#if player3SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">
-										{getConnectedPlayerName(3)} (Connected)
+										{connectedPlayerNames.get(3) ?? ''} (Connected)
 									</span>
 								{:else}
 									<!-- Show AI selection or slot status -->
@@ -389,7 +402,13 @@
 								class="form-select"
 							>
 								{#each systemsOptions as option (option.value)}
-									<option value={option.value}>{option.label}</option>
+									<option
+										value={option.value}
+										disabled={option.value < minSystems}
+										title={option.value < minSystems
+											? `Player ${minSystems} has already joined`
+											: undefined}>{option.label}</option
+									>
 								{/each}
 							</select>
 						</div>
@@ -456,7 +475,13 @@
 			</div>
 
 			<div class="form-actions">
-				<Button onclick={handleBackToLobby} label="Back to Lobby" size="md" variant="outline" />
+				<Button
+					onclick={handleBackToLobby}
+					label="Back to Lobby"
+					size="md"
+					variant="outline"
+					data-testid="back-to-lobby-btn"
+				/>
 				{#if isHost}
 					<Button
 						onclick={handleStartGame}

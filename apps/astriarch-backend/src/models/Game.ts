@@ -95,5 +95,8 @@ GameSchema.set("minimize", false);
 // Index for efficient queries
 GameSchema.index({ status: 1, createdAt: -1 });
 GameSchema.index({ lastActivity: 1 });
+// Lobby lists: the in-progress games of the connected sessions (listLobbyGamesForSessions), run on
+// every lobby change, so it reads only those games rather than every in-progress game
+GameSchema.index({ status: 1, "players.sessionId": 1 });
 
 export const ServerGameModel = mongoose.model<IGame>("Game", GameSchema);

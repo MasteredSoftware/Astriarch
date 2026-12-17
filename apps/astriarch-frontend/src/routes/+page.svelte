@@ -122,10 +122,6 @@
 		multiplayerGameStore.setCurrentView('lobby');
 	}
 
-	function handleBackToMain() {
-		multiplayerGameStore.setCurrentView('lobby');
-	}
-
 	function handleExitGame() {
 		// Show the exit dialog
 		showExitDialog = true;
@@ -399,14 +395,12 @@
 	<div class="relative z-10 flex-1">
 		{#if multiplayerState?.currentView === 'lobby' || multiplayerState?.currentView === 'game_options'}
 			<!-- Multiplayer Lobby -->
-			<div class="flex flex-col" data-testid="view-lobby">
+			<!-- The viewport less the header (p-2 above): the lobby fits the window instead of scrolling the page -->
+			<div class="flex h-[calc(100dvh-1rem)] flex-col" data-testid="view-lobby">
 				<div class="flex flex-row gap-4">
 					<Logo size="lg" variant="primary" />
-					<div class="flex items-center justify-between px-4">
-						<Button label="← Back to Main" size="sm" variant="outline" onclick={handleBackToMain} />
-					</div>
 				</div>
-				<div class="flex-1">
+				<div class="flex min-h-0 flex-1 flex-col">
 					<LobbyView />
 				</div>
 			</div>

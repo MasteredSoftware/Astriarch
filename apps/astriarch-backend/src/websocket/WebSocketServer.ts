@@ -735,6 +735,9 @@ export class WebSocketServer {
             }
           }
         }
+
+        // The game is no longer waiting: every lobby sees it leave the waiting list
+        await this.sendUpdatedGameListToLobbyPlayers(result.game);
       } else {
         const errorResponse = {
           success: false,
@@ -1426,19 +1429,19 @@ export class WebSocketServer {
   }
 
   // Helper methods for game management
+  /**
+   * Sends every connected session its own lobby list: which in-progress games it sees, and whether it
+   * is a member of each game (isMember), depend on the session.
+   */
   private async sendUpdatedGameListToLobbyPlayers(gameDoc: any): Promise<void> {
     logger.debug("sendUpdatedGameListToLobbyPlayers for game:", gameDoc._id);
 
     try {
-      // Get the complete updated games list instead of just the single game
-      const games = await GameController.listLobbyGames({ sessionId: "system" });
-      const messageForPlayers = new Message(MESSAGE_TYPE.GAME_LIST_UPDATED, { games });
-
-      const chatRoom = await GameController.getChatRoomWithSessions(null);
-      if (chatRoom) {
-        for (const session of chatRoom.sessions) {
-          this.broadcastToSession(session.sessionId, messageForPlayers);
-        }
+      const sessionIds = [...this.sessionLookup.keys()];
+      if (sessionIds.length === 0) return;
+      const lists = await GameController.listLobbyGamesForSessions(sessionIds);
+      for (const [sessionId, games] of lists) {
+        this.broadcastToSession(sessionId, new Message(MESSAGE_TYPE.GAME_LIST_UPDATED, { games }));
       }
     } catch (error) {
       logger.error("sendUpdatedGameListToLobbyPlayers error:", error);

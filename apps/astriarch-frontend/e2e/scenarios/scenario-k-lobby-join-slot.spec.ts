@@ -14,7 +14,11 @@
  *  4. The host changes an option; the guest stays in the Player 3 row.
  *  5. The host starts the game: 3 players, unique ids, the guest exactly once.
  *
- * The second test leaves no Open slot and checks that the join is refused.
+ * The second test leaves no Open slot: a player who isn't in the game sees no Join
+ * button, while the host can go back to the lobby and return to the game (#107).
+ * The third checks that the lobby details follow the host's changes live, with Join
+ * on screen in a small window. The fourth checks that the host can't pick a system
+ * count that would leave a joined player without a home planet (#106).
  */
 
 import { expect, type BrowserContext, type Page } from '@playwright/test';
@@ -127,7 +131,7 @@ test('a joining player takes the first Open slot after a computer slot', async (
 	}
 });
 
-test('a join is refused when every non-closed slot is a computer', async ({
+test('a full game offers no Join to outsiders, and Return to Game to the host', async ({
 	playerOne,
 	playerTwo
 }) => {
@@ -150,14 +154,130 @@ test('a join is refused when every non-closed slot is a computer', async ({
 	await expect(item).toContainText('(Full)');
 	await item.click();
 	await expect(guest.locator('[data-testid="game-full-note"]')).toBeVisible({ timeout: TIMEOUT });
-	await guest.click('[data-testid="join-game-btn"]');
 
-	await expect(
-		playerTwo.page.locator('[data-testid="notification-error"]', { hasText: 'Game is full' })
-	).toBeVisible({ timeout: TIMEOUT });
-	await expect(playerTwo.page.locator('[data-testid="view-game-options"]')).toHaveCount(0);
-	await expect(playerTwo.page.locator('[data-testid="view-lobby"]').first()).toBeVisible();
+	// A player who isn't in the game gets no Join button on a full game (#107).
+	await expect(guest.locator('[data-testid="join-game-btn"]')).toHaveCount(0);
 
-	// The host's lobby is unchanged: no one is connected in the computer's row.
-	await expect(playerRow(playerOne.page, 1)).not.toContainText('(Connected)');
+	// The host is still in it: back in the lobby, the game isn't full for them, and
+	// Return to Game takes them back to its options.
+	const host = playerOne.page;
+	await host.click('[data-testid="back-to-lobby-btn"]');
+	await selectGameByName(host, gameName);
+	await expect(host.locator('[data-testid="game-full-note"]')).toHaveCount(0);
+	const returnBtn = host.locator('[data-testid="join-game-btn"]');
+	await expect(returnBtn).toHaveText('Return to Game', { timeout: TIMEOUT });
+	await returnBtn.click();
+	await waitForGameOptions(host);
+	await expect(host.locator('[data-testid="game-name-input"]')).toHaveValue(gameName);
+
+	// The guest's screen never left the lobby.
+	await expect(guest.locator('[data-testid="view-game-options"]')).toHaveCount(0);
+});
+
+test("the lobby details follow the host's changes, with Join on screen on a small window", async ({
+	playerOne,
+	playerTwo
+}) => {
+	const gameName = testGameName('scenarioKLive');
+
+	await hostGame(playerOne.page, playerOne.name, gameName, [
+		OpponentType.OPEN,
+		OpponentType.CLOSED,
+		OpponentType.CLOSED
+	]);
+
+	// A phone-sized window: the lobby stacks its panels.
+	const guest = playerTwo.page;
+	await guest.setViewportSize({ width: 390, height: 700 });
+	await openLobby(guest);
+	await waitForConnected(guest);
+	await selectGameByName(guest, gameName);
+	const maxPlayers = guest.locator('[data-testid="game-details-max-players"]');
+	await expect(maxPlayers).toHaveText('2', { timeout: TIMEOUT });
+
+	// The host adds a computer; the selected game's details update without reselecting it.
+	await setOpponentSlot(playerOne.page, 2, OpponentType.EASY_COMPUTER);
+	await expect(maxPlayers).toHaveText('3', { timeout: TIMEOUT });
+
+	// Options show by name, and a change to them shows up live too.
+	const speed = guest.locator('[data-testid="game-details-game-speed"]');
+	await expect(guest.locator('[data-testid="game-details-galaxy-size"]')).toHaveText(
+		/^\s*Small\s*$/
+	);
+	await expect(speed).toHaveText(/^\s*Normal\s*$/);
+	await playerOne.page.locator('#turnTimeLimit').selectOption('4');
+	await expect(speed).toHaveText(/^\s*Fast\s*$/, { timeout: TIMEOUT });
+
+	// Join is on screen without scrolling the page (desktop) or .lobby-container (the mobile
+	// layout scrolls inside it).
+	const join = guest.locator('[data-testid="join-game-btn"]');
+	await expect(join).toBeInViewport();
+	expect(await guest.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+	expect(await guest.locator('.lobby-container').evaluate((el) => el.scrollTop)).toBe(0);
+
+	// The host closes the last Open seat: Join goes away and the game shows as full.
+	await setOpponentSlot(playerOne.page, 1, OpponentType.CLOSED);
+	await expect(guest.locator('[data-testid="game-full-note"]')).toBeVisible({ timeout: TIMEOUT });
+	await expect(join).toHaveCount(0);
+});
+
+test('the host cannot lower the system count below a joined player (#106)', async ({
+	playerOne,
+	playerTwo
+}) => {
+	const gameName = testGameName('scenarioKSystems');
+
+	await hostGame(playerOne.page, playerOne.name, gameName, [
+		OpponentType.CLOSED,
+		OpponentType.OPEN,
+		OpponentType.CLOSED
+	]);
+
+	// The guest takes Player 3 (position 2), which needs at least 3 systems.
+	await clickJoin(playerTwo.page, gameName);
+	await waitForGameOptions(playerTwo.page);
+	await expect(playerRow(playerOne.page, 2)).toContainText('(Connected)', { timeout: TIMEOUT });
+
+	const systems = playerOne.page.locator('#systemsToGenerate');
+	await expect(systems.locator('option[value="2"]')).toBeDisabled();
+	await expect(systems.locator('option[value="3"]')).toBeEnabled();
+	await expect(systems.locator('option[value="4"]')).toBeEnabled();
+
+	// 3 is still allowed, and the guest keeps their slot.
+	await systems.selectOption('3');
+	await expect(playerTwo.page.locator('#systemsToGenerate')).toHaveValue('3', { timeout: TIMEOUT });
+	await expect(playerRow(playerTwo.page, 2)).toContainText('(Connected)');
+});
+
+test("a player name change shows on the other player's options screen", async ({
+	playerOne,
+	playerTwo
+}) => {
+	const gameName = testGameName('scenarioKRename');
+
+	await hostGame(playerOne.page, playerOne.name, gameName, [
+		OpponentType.OPEN,
+		OpponentType.CLOSED,
+		OpponentType.CLOSED
+	]);
+	await clickJoin(playerTwo.page, gameName);
+	await waitForGameOptions(playerTwo.page);
+	await expect(playerRow(playerOne.page, 1)).toContainText('(Connected)', { timeout: TIMEOUT });
+
+	// The guest renames: the host's Player 2 row shows the new name.
+	const guestName = playerTwo.page.locator('[data-testid="player-name-input"]');
+	await guestName.fill('Renamed Guest');
+	await guestName.blur();
+	await expect(playerRow(playerOne.page, 1)).toContainText('Renamed Guest', { timeout: TIMEOUT });
+
+	// The host renames: the guest's Player 1 row shows the new name.
+	const hostName = playerOne.page.locator('[data-testid="player-name-input"]');
+	await hostName.fill('Renamed Host');
+	await hostName.blur();
+	await expect(playerTwo.page.locator('[data-testid="player-row-0"]')).toContainText(
+		'Renamed Host',
+		{
+			timeout: TIMEOUT
+		}
+	);
 });

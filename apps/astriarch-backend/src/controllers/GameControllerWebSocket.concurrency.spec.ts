@@ -457,6 +457,86 @@ describe("game saves that race each other", () => {
     });
   });
 
+  describe("system count below a joined player (#106)", () => {
+    const guestAt = (position: number) => ({
+      name: "Guest",
+      sessionId: GUEST,
+      position,
+      Id: `player_${position}`,
+      isActive: true,
+      isAI: false,
+      destroyed: false,
+    });
+    function fourSystemLobby(guestPosition: number): Record<string, any> {
+      const base = lobby();
+      const opponentOptions = [OPEN, OPEN, OPEN].map((type, i) =>
+        i + 1 === guestPosition ? { name: "Guest", type: HUMAN } : { name: "", type },
+      );
+      return lobby({
+        players: [...base.players, guestAt(guestPosition)],
+        gameOptions: { ...base.gameOptions, systemsToGenerate: 4, opponentOptions },
+      });
+    }
+
+    it("refuses a system count that leaves a joined player without a home planet, and writes nothing", async () => {
+      installCollection(fourSystemLobby(3));
+
+      const result = await GameController.updateGameOptions({
+        sessionId: HOST,
+        gameId: GAME_ID,
+        gameOptions: { systemsToGenerate: 2 },
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: "Number of systems can't be lower than 4: Player 4 has already joined",
+      });
+      expect(writes).toHaveLength(0);
+      expect(stored.gameOptions.systemsToGenerate).toBe(4);
+    });
+
+    it("allows the lowest system count that still seats every joined player", async () => {
+      installCollection(fourSystemLobby(2));
+
+      const result = await GameController.updateGameOptions({
+        sessionId: HOST,
+        gameId: GAME_ID,
+        gameOptions: { systemsToGenerate: 3 },
+      });
+
+      expect(result.success).toBe(true);
+      expect(stored.gameOptions.systemsToGenerate).toBe(3);
+    });
+
+    it("lets the host fix a lobby saved with too few systems by raising the count", async () => {
+      const game = fourSystemLobby(3);
+      installCollection({ ...game, gameOptions: { ...game.gameOptions, systemsToGenerate: 2 } });
+
+      const result = await GameController.updateGameOptions({
+        sessionId: HOST,
+        gameId: GAME_ID,
+        gameOptions: { systemsToGenerate: 4 },
+      });
+
+      expect(result.success).toBe(true);
+      expect(stored.gameOptions.systemsToGenerate).toBe(4);
+    });
+
+    it("refuses to start a lobby saved with a joined player past the system count", async () => {
+      const game = fourSystemLobby(3);
+      installCollection({ ...game, gameOptions: { ...game.gameOptions, systemsToGenerate: 2 } });
+
+      const start = await GameController.startGame({ gameId: GAME_ID, sessionId: HOST });
+
+      expect(start).toEqual({
+        success: false,
+        error: "Number of systems can't be lower than 4: Player 4 has already joined",
+      });
+      expect(writes).toHaveLength(0);
+      expect(stored.status).toBe("waiting_for_players");
+    });
+  });
+
   describe("destroyed in battle (#103)", () => {
     it("a player destroyed by an advance is marked destroyed in the same save", async () => {
       const game = startedGame();

@@ -92,6 +92,7 @@ describe("WebSocketServer message order", () => {
     server = new WebSocketServer(http.createServer());
     vi.spyOn(Session, "findOneAndUpdate").mockResolvedValue(null as any);
     vi.spyOn(GameController, "listLobbyGames").mockResolvedValue([] as any);
+    vi.spyOn(GameController, "listLobbyGamesForSessions").mockResolvedValue(new Map());
     vi.spyOn(GameController, "getChatRoomWithSessions").mockResolvedValue(null);
   });
 
