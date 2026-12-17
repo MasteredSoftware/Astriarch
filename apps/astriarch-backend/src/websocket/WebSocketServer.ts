@@ -735,6 +735,9 @@ export class WebSocketServer {
             }
           }
         }
+
+        // The game is no longer waiting: every lobby sees it leave the waiting list
+        await this.sendUpdatedGameListToLobbyPlayers(result.game);
       } else {
         const errorResponse = {
           success: false,
