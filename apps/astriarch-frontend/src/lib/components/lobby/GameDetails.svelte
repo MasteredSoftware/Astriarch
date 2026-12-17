@@ -5,6 +5,8 @@
 	import {
 		canJoinLobbyGame,
 		getHumanSeats,
+		getGalaxySizeLabel,
+		getGameSpeedLabel,
 		getMaxPlayers,
 		isLobbyGameFull
 	} from '#lib/utils/lobby.ts';
@@ -88,15 +90,19 @@
 				<div class="settings-grid">
 					<div class="setting-item">
 						<Text style="font-size: 12px; color: #6B7280;">Galaxy Size</Text>
-						<Text style="font-size: 14px; color: #FFFFFF;">
-							{game.gameOptions?.galaxySize || 'Medium'}
-						</Text>
+						<div data-testid="game-details-galaxy-size">
+							<Text style="font-size: 14px; color: #FFFFFF;">
+								{getGalaxySizeLabel(game.gameOptions?.galaxySize)}
+							</Text>
+						</div>
 					</div>
 					<div class="setting-item">
 						<Text style="font-size: 12px; color: #6B7280;">Game Speed</Text>
-						<Text style="font-size: 14px; color: #FFFFFF;">
-							{game.gameOptions?.gameSpeed || 'Normal'}
-						</Text>
+						<div data-testid="game-details-game-speed">
+							<Text style="font-size: 14px; color: #FFFFFF;">
+								{getGameSpeedLabel(game.gameOptions?.gameSpeed)}
+							</Text>
+						</div>
 					</div>
 					<div class="setting-item">
 						<Text style="font-size: 12px; color: #6B7280;">Max Players</Text>

@@ -1,4 +1,10 @@
-import { OpponentOptionType, type IGame, type IPlayer } from 'astriarch-engine';
+import {
+	GalaxySizeOption,
+	GameSpeed,
+	OpponentOptionType,
+	type IGame,
+	type IPlayer
+} from 'astriarch-engine';
 
 /**
  * Opponent slots that get a home planet: at most systemsToGenerate - 1 (slot i is position i + 1).
@@ -86,4 +92,33 @@ export function minSystemsForPlayers(players: Pick<IPlayer, 'position'>[] | unde
 		if (p.position > highest) highest = p.position;
 	}
 	return highest + 1;
+}
+
+/** Display names for the galaxy sizes, shared by the lobby and the game-options screen. */
+export const GALAXY_SIZE_LABELS: Record<GalaxySizeOption, string> = {
+	[GalaxySizeOption.TINY]: 'Tiny',
+	[GalaxySizeOption.SMALL]: 'Small',
+	[GalaxySizeOption.MEDIUM]: 'Medium',
+	[GalaxySizeOption.LARGE]: 'Large'
+};
+
+/** Display names for the game speeds, shared by the lobby and the game-options screen. */
+export const GAME_SPEED_LABELS: Record<GameSpeed, string> = {
+	[GameSpeed.SLOWEST]: 'Very Slow',
+	[GameSpeed.SLOW]: 'Slow',
+	[GameSpeed.NORMAL]: 'Normal',
+	[GameSpeed.FAST]: 'Fast',
+	[GameSpeed.FASTEST]: 'Very Fast'
+};
+
+/** The galaxy size's name; a missing size is the server default (Small). */
+export function getGalaxySizeLabel(galaxySize: number | undefined): string {
+	return (
+		GALAXY_SIZE_LABELS[(galaxySize ?? GalaxySizeOption.SMALL) as GalaxySizeOption] ?? 'Unknown'
+	);
+}
+
+/** The game speed's name; a missing speed is the server default (Normal). */
+export function getGameSpeedLabel(gameSpeed: number | undefined): string {
+	return GAME_SPEED_LABELS[(gameSpeed ?? GameSpeed.NORMAL) as GameSpeed] ?? 'Unknown';
 }

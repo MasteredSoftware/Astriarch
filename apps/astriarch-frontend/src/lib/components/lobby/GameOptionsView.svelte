@@ -4,7 +4,7 @@
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import { getDefaultServerGameOptions, type IPlayer } from 'astriarch-engine';
-	import { minSystemsForPlayers } from '#lib/utils/lobby.ts';
+	import { GALAXY_SIZE_LABELS, GAME_SPEED_LABELS, minSystemsForPlayers } from '#lib/utils/lobby.ts';
 
 	export let gameId: string;
 	export let gameOptions = getDefaultServerGameOptions({});
@@ -29,12 +29,10 @@
 	// compiler references these inside invalidate_inner_signals() for top-level formData
 	// mutations, so they must be initialized first to avoid a TDZ ReferenceError.
 	// Galaxy size options
-	const galaxySizeOptions = [
-		{ value: 1, label: 'Tiny' },
-		{ value: 2, label: 'Small' },
-		{ value: 3, label: 'Medium' },
-		{ value: 4, label: 'Large' }
-	];
+	const galaxySizeOptions = Object.entries(GALAXY_SIZE_LABELS).map(([value, label]) => ({
+		value: Number(value),
+		label
+	}));
 
 	// Systems/Players options
 	const systemsOptions = [
@@ -44,13 +42,10 @@
 	];
 
 	// Game speed options
-	const gameSpeedOptions = [
-		{ value: 1, label: 'Very Slow' },
-		{ value: 2, label: 'Slow' },
-		{ value: 3, label: 'Normal' },
-		{ value: 4, label: 'Fast' },
-		{ value: 5, label: 'Very Fast' }
-	];
+	const gameSpeedOptions = Object.entries(GAME_SPEED_LABELS).map(([value, label]) => ({
+		value: Number(value),
+		label
+	}));
 
 	// Player type options
 	const playerTypeOptions = [

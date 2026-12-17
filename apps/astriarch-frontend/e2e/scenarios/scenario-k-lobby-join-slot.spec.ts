@@ -199,6 +199,15 @@ test("the lobby details follow the host's changes, with Join on screen on a smal
 	await setOpponentSlot(playerOne.page, 2, OpponentType.EASY_COMPUTER);
 	await expect(maxPlayers).toHaveText('3', { timeout: TIMEOUT });
 
+	// Options show by name, and a change to them shows up live too.
+	const speed = guest.locator('[data-testid="game-details-game-speed"]');
+	await expect(guest.locator('[data-testid="game-details-galaxy-size"]')).toHaveText(
+		/^\s*Small\s*$/
+	);
+	await expect(speed).toHaveText(/^\s*Normal\s*$/);
+	await playerOne.page.locator('#turnTimeLimit').selectOption('4');
+	await expect(speed).toHaveText(/^\s*Fast\s*$/, { timeout: TIMEOUT });
+
 	// Join is on screen without scrolling the page or the details.
 	const join = guest.locator('[data-testid="join-game-btn"]');
 	await expect(join).toBeInViewport();

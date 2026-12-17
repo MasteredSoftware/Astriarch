@@ -3,6 +3,8 @@ import { getDefaultServerGameOptions, OpponentOptionType, type IGame } from 'ast
 import {
 	canJoinLobbyGame,
 	getHumanSeats,
+	getGalaxySizeLabel,
+	getGameSpeedLabel,
 	getMaxPlayers,
 	getOpenSeats,
 	isLobbyGameFull,
@@ -182,5 +184,31 @@ describe('minSystemsForPlayers (#106)', () => {
 	it('needs position + 1 systems for the highest joined position', () => {
 		expect(minSystemsForPlayers([{ position: 0 }, { position: 1 }])).toBe(2);
 		expect(minSystemsForPlayers([{ position: 0 }, { position: 3 }, { position: 1 }])).toBe(4);
+	});
+});
+
+describe('getGalaxySizeLabel and getGameSpeedLabel', () => {
+	it('names every galaxy size', () => {
+		expect([1, 2, 3, 4].map(getGalaxySizeLabel)).toEqual(['Tiny', 'Small', 'Medium', 'Large']);
+	});
+
+	it('names every game speed', () => {
+		expect([1, 2, 3, 4, 5].map(getGameSpeedLabel)).toEqual([
+			'Very Slow',
+			'Slow',
+			'Normal',
+			'Fast',
+			'Very Fast'
+		]);
+	});
+
+	it('uses the server defaults when the option is missing', () => {
+		expect(getGalaxySizeLabel(undefined)).toBe('Small');
+		expect(getGameSpeedLabel(undefined)).toBe('Normal');
+	});
+
+	it('says Unknown for a value it does not know', () => {
+		expect(getGalaxySizeLabel(9)).toBe('Unknown');
+		expect(getGameSpeedLabel(0)).toBe('Unknown');
 	});
 });
