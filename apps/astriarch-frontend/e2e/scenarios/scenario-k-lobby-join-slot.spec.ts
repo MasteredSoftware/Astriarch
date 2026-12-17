@@ -208,10 +208,12 @@ test("the lobby details follow the host's changes, with Join on screen on a smal
 	await playerOne.page.locator('#turnTimeLimit').selectOption('4');
 	await expect(speed).toHaveText(/^\s*Fast\s*$/, { timeout: TIMEOUT });
 
-	// Join is on screen without scrolling the page or the details.
+	// Join is on screen without scrolling the page (desktop) or .lobby-container (the mobile
+	// layout scrolls inside it).
 	const join = guest.locator('[data-testid="join-game-btn"]');
 	await expect(join).toBeInViewport();
 	expect(await guest.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+	expect(await guest.locator('.lobby-container').evaluate((el) => el.scrollTop)).toBe(0);
 
 	// The host closes the last Open seat: Join goes away and the game shows as full.
 	await setOpponentSlot(playerOne.page, 1, OpponentType.CLOSED);
