@@ -2,7 +2,12 @@
 	import { createEventDispatcher } from 'svelte';
 	import { Text, Button } from '#lib/components/astriarch/index.ts';
 	import type { IGame } from '#lib/services/websocket.ts';
-	import { getHumanSeats, getMaxPlayers, getOpenSeats } from '#lib/utils/lobby.ts';
+	import {
+		canJoinLobbyGame,
+		getHumanSeats,
+		getMaxPlayers,
+		isLobbyGameFull
+	} from '#lib/utils/lobby.ts';
 
 	export let game: IGame | null = null;
 
@@ -45,11 +50,6 @@
 		return '#6B7280';
 	}
 
-	function canJoinGame(game: IGame): boolean {
-		// Can join if the game is waiting for players (matches the server's join rule)
-		return game.status === 'waiting_for_players';
-	}
-
 	function canResumeGame(game: IGame): boolean {
 		// Can resume if the game is in progress
 		// The server already filters to only show games where we're a player
@@ -65,7 +65,7 @@
 			</Text>
 		</div>
 	{:else}
-		<div class="details-container">
+		<div class="details-scroll">
 			<!-- Game Header -->
 			<div class="game-header">
 				<div class="title-section">
@@ -100,9 +100,11 @@
 					</div>
 					<div class="setting-item">
 						<Text style="font-size: 12px; color: #6B7280;">Max Players</Text>
-						<Text style="font-size: 14px; color: #FFFFFF;">
-							{getMaxPlayers(game)}
-						</Text>
+						<div data-testid="game-details-max-players">
+							<Text style="font-size: 14px; color: #FFFFFF;">
+								{getMaxPlayers(game)}
+							</Text>
+						</div>
 					</div>
 					<div class="setting-item">
 						<Text style="font-size: 12px; color: #6B7280;">Victory Condition</Text>
@@ -155,31 +157,33 @@
 					{/if}
 				</div>
 			</div>
+		</div>
 
-			<!-- Actions -->
-			<div class="actions">
-				{#if canJoinGame(game) && getOpenSeats(game) === 0}
-					<div data-testid="game-full-note">
-						<Text style="font-size: 14px; color: #F59E0B; text-align: center;">
-							This game is full
-						</Text>
-					</div>
-				{/if}
-
-				{#if canJoinGame(game)}
-					<Button onclick={handleJoinGame} data-testid="join-game-btn">Join Game</Button>
-				{/if}
-
-				{#if canResumeGame(game)}
-					<Button onclick={handleResumeGame} data-testid="resume-game-btn">Resume Game</Button>
-				{/if}
-
-				{#if game.status === 'completed'}
-					<Text style="font-size: 14px; color: #6B7280; text-align: center;">
-						This game has ended
+		<!-- Actions: pinned below the details so they never scroll out of view -->
+		<div class="actions" data-testid="game-details-actions">
+			{#if isLobbyGameFull(game)}
+				<div data-testid="game-full-note">
+					<Text style="font-size: 14px; color: #F59E0B; text-align: center;">
+						This game is full
 					</Text>
-				{/if}
-			</div>
+				</div>
+			{/if}
+
+			{#if canJoinLobbyGame(game)}
+				<Button onclick={handleJoinGame} data-testid="join-game-btn">
+					{game.isMember ? 'Return to Game' : 'Join Game'}
+				</Button>
+			{/if}
+
+			{#if canResumeGame(game)}
+				<Button onclick={handleResumeGame} data-testid="resume-game-btn">Resume Game</Button>
+			{/if}
+
+			{#if game.status === 'completed'}
+				<Text style="font-size: 14px; color: #6B7280; text-align: center;">
+					This game has ended
+				</Text>
+			{/if}
 		</div>
 	{/if}
 </div>
@@ -191,7 +195,8 @@
 		bottom: 0;
 		left: 0;
 		right: 0;
-		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
 	}
 
 	.empty-state {
@@ -203,9 +208,11 @@
 		border-radius: 8px;
 	}
 
-	.details-container {
+	.details-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
 		padding: 1rem;
-		height: 100%;
 		display: flex;
 		flex-direction: column;
 		gap: 1.5rem;
@@ -290,8 +297,11 @@
 	}
 
 	.actions {
-		margin-top: auto;
-		padding: 1rem 0;
+		flex-shrink: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		padding: 0.75rem 1rem;
 		border-top: 1px solid rgba(0, 255, 255, 0.2);
 	}
 </style>

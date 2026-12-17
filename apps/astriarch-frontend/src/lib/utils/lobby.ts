@@ -1,4 +1,4 @@
-import { OpponentOptionType, type IGame } from 'astriarch-engine';
+import { OpponentOptionType, type IGame, type IPlayer } from 'astriarch-engine';
 
 /**
  * Opponent slots that get a home planet: at most systemsToGenerate - 1 (slot i is position i + 1).
@@ -55,4 +55,35 @@ export function getOpenSeats(game: Pick<IGame, 'gameOptions' | 'players' | 'stat
 /** Players joined plus the seats still open: the denominator for the lobby's "n/m" counter. */
 export function getHumanSeats(game: Pick<IGame, 'gameOptions' | 'players' | 'status'>): number {
 	return (game.players?.length ?? 0) + getOpenSeats(game);
+}
+
+/**
+ * Whether the lobby offers Join for a game: it is waiting for players, and the viewer is already one
+ * of them (the host, or a guest who went back to the lobby, returns through Join) or a seat is open.
+ */
+export function canJoinLobbyGame(
+	game: Pick<IGame, 'gameOptions' | 'players' | 'status' | 'isMember'>
+): boolean {
+	if (game.status !== 'waiting_for_players') return false;
+	return game.isMember === true || getOpenSeats(game) > 0;
+}
+
+/** A waiting game the viewer isn't in and has no open seat: the lobby shows it as full. */
+export function isLobbyGameFull(
+	game: Pick<IGame, 'gameOptions' | 'players' | 'status' | 'isMember'>
+): boolean {
+	return game.status === 'waiting_for_players' && !canJoinLobbyGame(game);
+}
+
+/**
+ * The fewest systems that still give every joined player a home planet: position p needs p + 1
+ * systems. Lobby players are all human (computers are added at the start).
+ * Keep in sync with minSystemsForPlayers in apps/astriarch-backend/src/controllers/GameControllerWebSocket.ts.
+ */
+export function minSystemsForPlayers(players: Pick<IPlayer, 'position'>[] | undefined): number {
+	let highest = 0;
+	for (const p of players ?? []) {
+		if (p.position > highest) highest = p.position;
+	}
+	return highest + 1;
 }

@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { getDefaultServerGameOptions, OpponentOptionType, type IGame } from 'astriarch-engine';
-import { getHumanSeats, getMaxPlayers, getOpenSeats } from './lobby';
+import {
+	canJoinLobbyGame,
+	getHumanSeats,
+	getMaxPlayers,
+	getOpenSeats,
+	isLobbyGameFull,
+	minSystemsForPlayers
+} from './lobby';
 
 describe('getMaxPlayers', () => {
 	it('returns 4 for default game options', () => {
@@ -112,5 +119,68 @@ describe('getOpenSeats', () => {
 
 	it('gives 0 for a completed game', () => {
 		expect(getOpenSeats(gameOf(getDefaultServerGameOptions({}), [host], 'completed'))).toBe(0);
+	});
+});
+
+describe('canJoinLobbyGame and isLobbyGameFull (#107)', () => {
+	const host = { name: 'Host', position: 0 };
+	const guest = { name: 'Guest', position: 1 };
+	const fullOptions = getDefaultServerGameOptions({
+		opponentOptions: [
+			{ name: 'Guest', type: OpponentOptionType.HUMAN },
+			{ name: '', type: OpponentOptionType.CLOSED },
+			{ name: '', type: OpponentOptionType.CLOSED }
+		]
+	});
+	type JoinGame = Parameters<typeof canJoinLobbyGame>[0];
+	const gameOf = (overrides: Partial<JoinGame>): JoinGame =>
+		({
+			gameOptions: getDefaultServerGameOptions({}),
+			players: [host],
+			status: 'waiting_for_players',
+			...overrides
+		}) as JoinGame;
+
+	it('offers Join on a game with an open seat', () => {
+		const game = gameOf({ isMember: false });
+		expect(canJoinLobbyGame(game)).toBe(true);
+		expect(isLobbyGameFull(game)).toBe(false);
+	});
+
+	it('hides Join on a full game from a player who is not in it', () => {
+		const game = gameOf({ gameOptions: fullOptions, players: [host, guest], isMember: false });
+		expect(canJoinLobbyGame(game)).toBe(false);
+		expect(isLobbyGameFull(game)).toBe(true);
+	});
+
+	it('treats a missing isMember as not a member', () => {
+		const game = gameOf({ gameOptions: fullOptions, players: [host, guest] });
+		expect(canJoinLobbyGame(game)).toBe(false);
+	});
+
+	it('keeps Join on a full game for its own players, who return through it', () => {
+		const game = gameOf({ gameOptions: fullOptions, players: [host, guest], isMember: true });
+		expect(canJoinLobbyGame(game)).toBe(true);
+		expect(isLobbyGameFull(game)).toBe(false);
+	});
+
+	it('offers no Join and no Full note once the game has started', () => {
+		for (const status of ['in_progress', 'completed'] as const) {
+			const game = gameOf({ status, isMember: true });
+			expect(canJoinLobbyGame(game)).toBe(false);
+			expect(isLobbyGameFull(game)).toBe(false);
+		}
+	});
+});
+
+describe('minSystemsForPlayers (#106)', () => {
+	it('needs 1 system for no players and for the host alone', () => {
+		expect(minSystemsForPlayers(undefined)).toBe(1);
+		expect(minSystemsForPlayers([{ position: 0 }])).toBe(1);
+	});
+
+	it('needs position + 1 systems for the highest joined position', () => {
+		expect(minSystemsForPlayers([{ position: 0 }, { position: 1 }])).toBe(2);
+		expect(minSystemsForPlayers([{ position: 0 }, { position: 3 }, { position: 1 }])).toBe(4);
 	});
 });

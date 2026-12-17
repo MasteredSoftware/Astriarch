@@ -4,6 +4,7 @@
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import { getDefaultServerGameOptions, type IPlayer } from 'astriarch-engine';
+	import { minSystemsForPlayers } from '#lib/utils/lobby.ts';
 
 	export let gameId: string;
 	export let gameOptions = getDefaultServerGameOptions({});
@@ -16,6 +17,8 @@
 	$: player1SlotOccupied = connectedPlayers.some((p) => p.position === 1 && p.connected);
 	$: player2SlotOccupied = connectedPlayers.some((p) => p.position === 2 && p.connected);
 	$: player3SlotOccupied = connectedPlayers.some((p) => p.position === 3 && p.connected);
+	// Fewer systems would leave a joined player with no home planet; the server refuses it too (#106)
+	$: minSystems = minSystemsForPlayers(connectedPlayers);
 
 	const dispatch = createEventDispatcher<{
 		startGame: void;
@@ -389,7 +392,13 @@
 								class="form-select"
 							>
 								{#each systemsOptions as option (option.value)}
-									<option value={option.value}>{option.label}</option>
+									<option
+										value={option.value}
+										disabled={option.value < minSystems}
+										title={option.value < minSystems
+											? `Player ${minSystems} has already joined`
+											: undefined}>{option.label}</option
+									>
 								{/each}
 							</select>
 						</div>
@@ -456,7 +465,13 @@
 			</div>
 
 			<div class="form-actions">
-				<Button onclick={handleBackToLobby} label="Back to Lobby" size="md" variant="outline" />
+				<Button
+					onclick={handleBackToLobby}
+					label="Back to Lobby"
+					size="md"
+					variant="outline"
+					data-testid="back-to-lobby-btn"
+				/>
 				{#if isHost}
 					<Button
 						onclick={handleStartGame}

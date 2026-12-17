@@ -89,6 +89,8 @@ export interface IGame {
   status: 'waiting_for_players' | 'in_progress' | 'completed';
   createdAt: Date;
   lastActivity: Date;
+  /** In lobby lists: whether the viewing session is one of the game's players. */
+  isMember?: boolean;
 }
 
 export interface IPlayer {

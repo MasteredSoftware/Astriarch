@@ -9,7 +9,10 @@
 	import { getDefaultServerGameOptions } from 'astriarch-engine';
 
 	let games: IGame[] = [];
-	let selectedGame: IGame | null = null;
+	// The selection is kept by id and looked up in the latest list, so the details panel shows
+	// another player's option changes and joins as they arrive (and clears if the game goes away)
+	let selectedGameId: string | null = null;
+	$: selectedGame = (selectedGameId && games.find((game) => game._id === selectedGameId)) || null;
 	let isConnected = false;
 	let currentView = 'lobby'; // 'lobby' | 'game_options' | 'game'
 	let gameId = '';
@@ -89,7 +92,7 @@
 	}
 
 	function handleGameSelect(event: CustomEvent<IGame>) {
-		selectedGame = event.detail;
+		selectedGameId = event.detail._id;
 	}
 
 	function handleJoinGame(event: CustomEvent<IGame>) {
@@ -221,8 +224,11 @@
 </div>
 
 <style>
+	/* Fills the space the page gives it (see the lobby wrapper in routes/+page.svelte); the panels
+	   share that height, so the details' actions stay on screen without scrolling the page */
 	.lobby-container {
-		height: calc(100vh - 68px);
+		flex: 1;
+		min-height: 0;
 		color: white;
 		background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 50%, #16213e 100%);
 		display: flex;
@@ -255,9 +261,11 @@
 
 	.lobby-content {
 		position: relative;
+		width: 100%;
 		max-width: 1200px;
 		margin: 0 auto;
 		flex: 1;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
 	}
@@ -271,8 +279,10 @@
 	.game-selection {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
+		grid-template-rows: minmax(0, 1fr);
 		gap: 2rem;
 		flex: 1;
+		min-height: 0;
 	}
 
 	.game-list-panel,
@@ -304,12 +314,19 @@
 
 	/* Responsive Design */
 	@media (max-width: 768px) {
-		.lobby-container {
+		.lobby-container.lobby-view {
 			padding: 1rem;
+		}
+
+		/* Stacked: the details get the larger share, and the lobby scrolls only when even the
+		   minimum heights don't fit */
+		.lobby-container.lobby-view {
+			overflow-y: auto;
 		}
 
 		.game-selection {
 			grid-template-columns: 1fr;
+			grid-template-rows: minmax(10rem, 2fr) minmax(16rem, 3fr);
 			gap: 1rem;
 		}
 

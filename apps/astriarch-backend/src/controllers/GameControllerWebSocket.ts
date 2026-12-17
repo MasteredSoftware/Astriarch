@@ -113,6 +113,26 @@ function firstOpenSlotIndex(
   return null;
 }
 
+/**
+ * The fewest systems that still give every joined human a home planet: position p needs p + 1 systems.
+ * Keep in sync with minSystemsForPlayers in apps/astriarch-frontend/src/lib/utils/lobby.ts.
+ */
+export function minSystemsForPlayers(players: Pick<IPlayer, "position" | "isAI">[] | undefined): number {
+  let highest = 0;
+  for (const p of players || []) {
+    if (!p.isAI && p.position > highest) highest = p.position;
+  }
+  return highest + 1;
+}
+
+/** The refusal for a system count that leaves a joined player without a home planet. */
+function tooFewSystemsError(minSystems: number): string {
+  return `Number of systems can't be lower than ${minSystems}: Player ${minSystems} has already joined`;
+}
+
+/** The most games a lobby list shows. */
+const LOBBY_LIST_LIMIT = 20;
+
 export interface JoinGameData {
   gameId: string;
   sessionId: string;
@@ -167,31 +187,39 @@ export class GameController {
    * Same logic as old game: find any game that is not started, or the current player is already in
    */
   static async listLobbyGames(options: { sessionId: string }): Promise<any[]> {
+    const lists = await this.listLobbyGamesForSessions([options.sessionId]);
+    return lists.get(options.sessionId) || [];
+  }
+
+  /**
+   * The lobby game list for each session, in two queries however many sessions there are: games
+   * waiting for players (anyone can see them) and the in-progress games each session is still in.
+   * Every summary says whether that session is one of the game's players (isMember).
+   */
+  static async listLobbyGamesForSessions(sessionIds: string[]): Promise<Map<string, any[]>> {
     try {
-      // Find any game that is not started, or the current player is already in and not destroyed
-      const query = {
-        $or: [
-          { status: "waiting_for_players" }, // Not started games (anyone can join)
-          {
-            $and: [
-              { status: "in_progress" }, // Started but not ended
-              {
-                players: {
-                  $elemMatch: {
-                    sessionId: options.sessionId,
-                    destroyed: { $ne: true },
-                  },
-                },
-              },
-            ],
-          },
-        ],
-      };
+      const [waiting, inProgress] = await Promise.all([
+        ServerGameModel.find({ status: "waiting_for_players" }).sort({ lastActivity: -1 }).limit(LOBBY_LIST_LIMIT),
+        sessionIds.length > 0
+          ? ServerGameModel.find({
+              status: "in_progress",
+              players: { $elemMatch: { sessionId: { $in: sessionIds }, destroyed: { $ne: true } } },
+            })
+          : Promise.resolve([]),
+      ]);
 
-      const games = await ServerGameModel.find(query).sort({ lastActivity: -1 }).limit(20);
-
-      // Transform to match old app.js format - clean up docs, don't send sessionId to client
-      return games.map((game) => this.getGameSummaryFromGameDoc(game));
+      const lists = new Map<string, any[]>();
+      for (const sessionId of sessionIds) {
+        const own = inProgress.filter((game) => game.players?.some((p) => p.sessionId === sessionId && !p.destroyed));
+        const games = [...waiting, ...own]
+          .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime())
+          .slice(0, LOBBY_LIST_LIMIT);
+        lists.set(
+          sessionId,
+          games.map((game) => this.getGameSummaryFromGameDoc(game, sessionId)),
+        );
+      }
+      return lists;
     } catch (error) {
       logger.error("Error listing lobby games:", error);
       throw error;
@@ -368,6 +396,13 @@ export class GameController {
           return null;
         }
 
+        // Every joined human needs a home planet (lobbies saved before the option check, #106)
+        const minSystems = minSystemsForPlayers(game.players);
+        if ((game.gameOptions?.systemsToGenerate || 4) < minSystems) {
+          failure = tooFewSystemsError(minSystems);
+          return null;
+        }
+
         // Add computer players based on opponentOptions
         const gameOptions = game.gameOptions;
         const allPlayers = plainPlayers(game.players); // Start with existing human players
@@ -536,6 +571,12 @@ export class GameController {
           ...game.gameOptions,
           ...gameOptions,
         };
+        // A joined human past the new system count would start with no home planet (#106)
+        const minSystems = minSystemsForPlayers(game.players);
+        if ((mergedOptions.systemsToGenerate || 4) < minSystems) {
+          failure = tooFewSystemsError(minSystems);
+          return null;
+        }
         // A slot a human has joined stays HUMAN and shows that player's name; the host's copy of it
         // may predate the join or a rename (changePlayerName), so both come from the player's record
         if (Array.isArray(mergedOptions.opponentOptions)) {
@@ -767,7 +808,7 @@ export class GameController {
    * This matches the IGame interface expected by the frontend
    * Like the old game, we clean up the docs - we don't need to send everything to the client
    */
-  static getGameSummaryFromGameDoc(gameDoc: any): any {
+  static getGameSummaryFromGameDoc(gameDoc: any, viewerSessionId?: string): any {
     const summary = {
       _id: gameDoc._id.toString(),
       name: gameDoc.name || "Unnamed Game",
@@ -791,6 +832,9 @@ export class GameController {
       lastActivity: gameDoc.lastActivity,
       started: gameDoc.status === "in_progress",
       ended: gameDoc.status === "completed",
+      // Whether the viewer is one of the players; other players' session ids never leave the server
+      isMember:
+        viewerSessionId !== undefined && (gameDoc.players || []).some((p: any) => p.sessionId === viewerSessionId),
     };
 
     // Clean up player data - only send name and position, NOT sessionId
