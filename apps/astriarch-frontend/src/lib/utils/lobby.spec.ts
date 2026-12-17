@@ -8,6 +8,7 @@ import {
 	getMaxPlayers,
 	getOpenSeats,
 	isLobbyGameFull,
+	hostFormAfterJoin,
 	minSystemsForPlayers
 } from './lobby';
 
@@ -184,6 +185,47 @@ describe('minSystemsForPlayers (#106)', () => {
 	it('needs position + 1 systems for the highest joined position', () => {
 		expect(minSystemsForPlayers([{ position: 0 }, { position: 1 }])).toBe(2);
 		expect(minSystemsForPlayers([{ position: 0 }, { position: 3 }, { position: 1 }])).toBe(4);
+	});
+
+	it('ignores AI players, as the server does', () => {
+		expect(minSystemsForPlayers([{ position: 0 }, { position: 3, isAI: true }])).toBe(1);
+		expect(minSystemsForPlayers([{ position: 1 }, { position: 3, isAI: true }])).toBe(2);
+	});
+});
+
+describe('hostFormAfterJoin (#108)', () => {
+	const open = { name: '', type: OpponentOptionType.OPEN };
+	const closed = { name: '', type: OpponentOptionType.CLOSED };
+	const human = { name: 'Guest', type: OpponentOptionType.HUMAN };
+
+	it('returns null when the form already has enough systems', () => {
+		const form = { systemsToGenerate: 3, opponentOptions: [open, closed, closed] };
+		expect(hostFormAfterJoin(form, { systemsToGenerate: 3 }, 3)).toBeNull();
+		expect(hostFormAfterJoin(form, { systemsToGenerate: 4 }, 2)).toBeNull();
+	});
+
+	it("takes the server's count and slots when a join raised the minimum", () => {
+		// The host picked 2 systems (closing slot 2 locally) as a guest joined Player 3
+		const form = { systemsToGenerate: 2, opponentOptions: [open, closed, closed] };
+		const server = { systemsToGenerate: 3, opponentOptions: [open, human, closed] };
+
+		const fix = hostFormAfterJoin(form, server, 3);
+
+		expect(fix).toEqual({ systemsToGenerate: 3, opponentOptions: [open, human, closed] });
+		expect(fix!.opponentOptions).not.toBe(server.opponentOptions);
+	});
+
+	it('never goes below minSystems, even for a legacy server count below it', () => {
+		const form = { systemsToGenerate: 2, opponentOptions: [open, closed, closed] };
+		expect(hostFormAfterJoin(form, { systemsToGenerate: 2 }, 3)!.systemsToGenerate).toBe(3);
+		expect(hostFormAfterJoin(form, undefined, 3)!.systemsToGenerate).toBe(3);
+	});
+
+	it("keeps the form's slots when the server sent none", () => {
+		const form = { systemsToGenerate: 2, opponentOptions: [open, closed, closed] };
+		expect(hostFormAfterJoin(form, { systemsToGenerate: 3 }, 3)!.opponentOptions).toBe(
+			form.opponentOptions
+		);
 	});
 });
 

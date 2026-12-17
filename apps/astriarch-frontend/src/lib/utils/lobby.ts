@@ -82,16 +82,39 @@ export function isLobbyGameFull(
 }
 
 /**
- * The fewest systems that still give every joined player a home planet: position p needs p + 1
- * systems. Lobby players are all human (computers are added at the start).
+ * The fewest systems that still give every joined human a home planet: position p needs p + 1
+ * systems. AI players are skipped, as on the server (computers are added at the start).
  * Keep in sync with minSystemsForPlayers in apps/astriarch-backend/src/controllers/GameControllerWebSocket.ts.
  */
-export function minSystemsForPlayers(players: Pick<IPlayer, 'position'>[] | undefined): number {
+export function minSystemsForPlayers(
+	players: (Pick<IPlayer, 'position'> & { isAI?: boolean })[] | undefined
+): number {
 	let highest = 0;
 	for (const p of players ?? []) {
-		if (p.position > highest) highest = p.position;
+		if (!p.isAI && p.position > highest) highest = p.position;
 	}
 	return highest + 1;
+}
+
+/**
+ * The host's form fields to take from the server when a join raised the minimum system count above
+ * what the form holds (the server refuses the form's count, and every later change would resend it).
+ * Returns null when the form's count is still valid. Otherwise the server's count (never below
+ * minSystems) and its opponent slots, which also undoes the slots the form closed locally for the
+ * lower count.
+ */
+export function hostFormAfterJoin(
+	form: { systemsToGenerate: number; opponentOptions: unknown[] },
+	serverOptions: { systemsToGenerate?: number; opponentOptions?: unknown[] } | undefined,
+	minSystems: number
+): { systemsToGenerate: number; opponentOptions: unknown[] } | null {
+	if (form.systemsToGenerate >= minSystems) return null;
+	return {
+		systemsToGenerate: Math.max(minSystems, serverOptions?.systemsToGenerate ?? minSystems),
+		opponentOptions: Array.isArray(serverOptions?.opponentOptions)
+			? serverOptions.opponentOptions.map((o) => (o && typeof o === 'object' ? { ...o } : o))
+			: form.opponentOptions
+	};
 }
 
 /** Display names for the galaxy sizes, shared by the lobby and the game-options screen. */

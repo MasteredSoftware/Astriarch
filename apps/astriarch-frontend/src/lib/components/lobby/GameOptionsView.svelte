@@ -4,7 +4,12 @@
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import { getDefaultServerGameOptions, type IPlayer } from 'astriarch-engine';
-	import { GALAXY_SIZE_LABELS, GAME_SPEED_LABELS, minSystemsForPlayers } from '#lib/utils/lobby.ts';
+	import {
+		GALAXY_SIZE_LABELS,
+		GAME_SPEED_LABELS,
+		hostFormAfterJoin,
+		minSystemsForPlayers
+	} from '#lib/utils/lobby.ts';
 
 	export let gameId: string;
 	export let gameOptions = getDefaultServerGameOptions({});
@@ -89,6 +94,17 @@
 			if (gameOptions.opponentOptions && Array.isArray(gameOptions.opponentOptions)) {
 				formData.opponentOptions = [...gameOptions.opponentOptions];
 			}
+		}
+	}
+
+	// A join can raise the minimum system count past what the host just picked; the server then
+	// refuses that count, and every later change would resend it. Take the server's count and slots
+	// (nothing is sent: the form then matches the server).
+	$: if (isHost) {
+		const fix = hostFormAfterJoin(formData, gameOptions, minSystems);
+		if (fix) {
+			formData.systemsToGenerate = fix.systemsToGenerate;
+			formData.opponentOptions = fix.opponentOptions;
 		}
 	}
 
