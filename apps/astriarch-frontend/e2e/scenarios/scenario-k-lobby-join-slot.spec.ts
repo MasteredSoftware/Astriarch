@@ -248,3 +248,36 @@ test('the host cannot lower the system count below a joined player (#106)', asyn
 	await expect(playerTwo.page.locator('#systemsToGenerate')).toHaveValue('3', { timeout: TIMEOUT });
 	await expect(playerRow(playerTwo.page, 2)).toContainText('(Connected)');
 });
+
+test("a player name change shows on the other player's options screen", async ({
+	playerOne,
+	playerTwo
+}) => {
+	const gameName = testGameName('scenarioKRename');
+
+	await hostGame(playerOne.page, playerOne.name, gameName, [
+		OpponentType.OPEN,
+		OpponentType.CLOSED,
+		OpponentType.CLOSED
+	]);
+	await clickJoin(playerTwo.page, gameName);
+	await waitForGameOptions(playerTwo.page);
+	await expect(playerRow(playerOne.page, 1)).toContainText('(Connected)', { timeout: TIMEOUT });
+
+	// The guest renames: the host's Player 2 row shows the new name.
+	const guestName = playerTwo.page.locator('[data-testid="player-name-input"]');
+	await guestName.fill('Renamed Guest');
+	await guestName.blur();
+	await expect(playerRow(playerOne.page, 1)).toContainText('Renamed Guest', { timeout: TIMEOUT });
+
+	// The host renames: the guest's Player 1 row shows the new name.
+	const hostName = playerOne.page.locator('[data-testid="player-name-input"]');
+	await hostName.fill('Renamed Host');
+	await hostName.blur();
+	await expect(playerTwo.page.locator('[data-testid="player-row-0"]')).toContainText(
+		'Renamed Host',
+		{
+			timeout: TIMEOUT
+		}
+	);
+});

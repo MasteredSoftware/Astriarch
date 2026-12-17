@@ -174,13 +174,10 @@
 		return option ? option.label : 'Unknown';
 	}
 
-	function getConnectedPlayerName(playerIndex: number): string | null {
-		// Player index 0 is the host (playerPosition 0)
-		// Player index 1 corresponds to position 1, etc.
-		const position = playerIndex;
-		const player = connectedPlayers.find((p) => p.position === position);
-		return player?.name || null;
-	}
+	// Each joined player's name by position (0 is the host). Reactive, so a rename shows when the
+	// server's update changes connectedPlayers: a template call to a plain function that reads the
+	// prop inside it isn't re-run when the prop changes.
+	$: connectedPlayerNames = new Map(connectedPlayers.map((p) => [p.position, p.name]));
 </script>
 
 <div class="game-options-container">
@@ -231,13 +228,15 @@
 						<label class="form-label">
 							<Text style="font-size: 14px; color: #FFFFFF; font-weight: 600;">Player 1:</Text>
 						</label>
-						{#if playerPosition === 0}
-							<span class="player-name">You ({formData.playerName || 'Host'})</span>
-						{:else}
-							<span class="player-name connected-player">
-								{getConnectedPlayerName(0)} (Host)
-							</span>
-						{/if}
+						<div class="player-row" data-testid="player-row-0">
+							{#if playerPosition === 0}
+								<span class="player-name">You ({formData.playerName || 'Host'})</span>
+							{:else}
+								<span class="player-name connected-player">
+									{connectedPlayerNames.get(0) ?? ''} (Host)
+								</span>
+							{/if}
+						</div>
 					</div>
 
 					<div class="form-group">
@@ -248,7 +247,7 @@
 							{#if player1SlotOccupied}
 								<!-- Show connected player name -->
 								<span class="player-name connected-player">
-									{getConnectedPlayerName(1)} (Connected)
+									{connectedPlayerNames.get(1) ?? ''} (Connected)
 								</span>
 							{:else}
 								<!-- Show AI selection or slot status -->
@@ -284,7 +283,7 @@
 								{#if player2SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">
-										{getConnectedPlayerName(2)} (Connected)
+										{connectedPlayerNames.get(2) ?? ''} (Connected)
 									</span>
 								{:else}
 									<!-- Show AI selection or slot status -->
@@ -322,7 +321,7 @@
 								{#if player3SlotOccupied}
 									<!-- Show connected player name -->
 									<span class="player-name connected-player">
-										{getConnectedPlayerName(3)} (Connected)
+										{connectedPlayerNames.get(3) ?? ''} (Connected)
 									</span>
 								{:else}
 									<!-- Show AI selection or slot status -->
