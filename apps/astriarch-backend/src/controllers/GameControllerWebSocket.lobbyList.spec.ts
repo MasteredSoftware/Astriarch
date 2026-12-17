@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import mongoose from "mongoose";
+import * as engine from "astriarch-engine";
 
 vi.mock("../services/EventPersistenceService", () => ({
   eventPersistenceService: { persistCommandAndEvents: vi.fn(), persistEvents: vi.fn() },
@@ -49,18 +50,48 @@ const runningGuestDestroyed = game(
   "2026-12-16T12:00:00Z",
 );
 
-/** find(query) as the controller calls it: waiting games through sort().limit(), in-progress games awaited. */
-function installFind(): void {
+/** What the chained find() stubs saw, so tests can check the projection and lean() are used. */
+const calls = { select: [] as any[], lean: 0 };
+
+/**
+ * find(query) as the controller calls it, in the real call order: waiting games through
+ * select().sort().limit().lean(), in-progress games through select().lean().
+ */
+function installFind(waiting: Record<string, any>[] = [waitingHosted]): void {
+  calls.select = [];
+  calls.lean = 0;
   vi.spyOn(ServerGameModel, "find").mockImplementation(((query: any) => {
     if (query.status === "waiting_for_players") {
-      return { sort: () => ({ limit: async () => [waitingHosted] }) };
+      return {
+        select: (projection: any) => {
+          calls.select.push(projection);
+          return {
+            sort: () => ({
+              limit: () => ({
+                lean: async () => {
+                  calls.lean++;
+                  return waiting;
+                },
+              }),
+            }),
+          };
+        },
+      };
     }
     const sessionIds: string[] = query.players.$elemMatch.sessionId.$in;
-    return Promise.resolve(
-      [runningWithGuest, runningGuestDestroyed].filter((g) =>
-        g.players.some((p) => sessionIds.includes(p.sessionId) && !p.destroyed),
-      ),
-    );
+    return {
+      select: (projection: any) => {
+        calls.select.push(projection);
+        return {
+          lean: async () => {
+            calls.lean++;
+            return [runningWithGuest, runningGuestDestroyed].filter((g) =>
+              g.players.some((p) => sessionIds.includes(p.sessionId) && !p.destroyed),
+            );
+          },
+        };
+      },
+    };
   }) as any);
 }
 
@@ -109,5 +140,25 @@ describe("lobby game lists per session (#107)", () => {
     await GameController.listLobbyGamesForSessions([HOST, GUEST, OTHER]);
 
     expect(ServerGameModel.find).toHaveBeenCalledTimes(2);
+  });
+
+  it("projects gameState out of both queries and reads them lean", async () => {
+    installFind();
+
+    await GameController.listLobbyGamesForSessions([HOST]);
+
+    expect(calls.select).toEqual([{ gameState: 0 }, { gameState: 0 }]);
+    expect(calls.lean).toBe(2);
+  });
+
+  it("summarizes a game without gameOptions as a Small, Normal-speed game", async () => {
+    const { gameOptions: _omit, ...noOptions } = waitingHosted;
+    installFind([noOptions]);
+
+    const lists = await GameController.listLobbyGamesForSessions([HOST]);
+    const summary = lists.get(HOST)!.find((g) => g._id === noOptions._id.toString());
+
+    expect(summary.gameOptions.galaxySize).toBe(engine.GalaxySizeOption.SMALL);
+    expect(summary.gameOptions.gameSpeed).toBe(engine.GameSpeed.NORMAL);
   });
 });

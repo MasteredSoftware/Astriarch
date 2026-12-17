@@ -115,7 +115,8 @@ function firstOpenSlotIndex(
 
 /**
  * The fewest systems that still give every joined human a home planet: position p needs p + 1 systems.
- * Keep in sync with minSystemsForPlayers in apps/astriarch-frontend/src/lib/utils/lobby.ts.
+ * Keep in sync with minSystemsForPlayers in apps/astriarch-frontend/src/lib/utils/lobby.ts
+ * (both ignore AI players).
  */
 export function minSystemsForPlayers(players: Pick<IPlayer, "position" | "isAI">[] | undefined): number {
   let highest = 0;
@@ -199,12 +200,18 @@ export class GameController {
   static async listLobbyGamesForSessions(sessionIds: string[]): Promise<Map<string, any[]>> {
     try {
       const [waiting, inProgress] = await Promise.all([
-        ServerGameModel.find({ status: "waiting_for_players" }).sort({ lastActivity: -1 }).limit(LOBBY_LIST_LIMIT),
+        ServerGameModel.find({ status: "waiting_for_players" })
+          .select({ gameState: 0 })
+          .sort({ lastActivity: -1 })
+          .limit(LOBBY_LIST_LIMIT)
+          .lean(),
         sessionIds.length > 0
           ? ServerGameModel.find({
               status: "in_progress",
               players: { $elemMatch: { sessionId: { $in: sessionIds }, destroyed: { $ne: true } } },
             })
+              .select({ gameState: 0 })
+              .lean()
           : Promise.resolve([]),
       ]);
 
@@ -815,13 +822,14 @@ export class GameController {
       hostPlayerName: gameDoc.hostPlayerName, // Include host information
       status: gameDoc.status || "waiting_for_players",
       players: [] as any[], // Will be populated below without sessionId
+      // Lean query results skip the schema's gameOptions default, so a document may have none
       gameOptions: gameDoc.gameOptions || {
         systemsToGenerate: 4,
         planetsPerSystem: 4,
-        galaxySize: 4,
+        galaxySize: engine.GalaxySizeOption.SMALL,
         distributePlanetsEvenly: true,
         quickStart: false,
-        gameSpeed: 3,
+        gameSpeed: engine.GameSpeed.NORMAL,
         opponentOptions: [
           { name: "", type: -1 }, // Player 2: Open
           { name: "", type: -2 }, // Player 3: Closed
