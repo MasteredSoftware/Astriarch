@@ -41,9 +41,6 @@ services:
     restart: unless-stopped
     ports:
       - '3000:3000'
-    environment:
-      PUBLIC_BACKEND_HTTP_URL: http://localhost:8001
-      PUBLIC_BACKEND_WS_URL: ws://localhost:8001
     depends_on:
       - astriarch-backend
     networks:
