@@ -13,9 +13,24 @@ export interface EnvironmentConfig {
 	logEventChainDesyncErrors: boolean;
 }
 
-// Default configuration values
-const DEFAULT_BACKEND_HTTP_URL = 'http://localhost:8001';
-const DEFAULT_BACKEND_WS_URL = 'ws://localhost:8001';
+// Fallbacks used outside the browser (e.g. prerendering) when no URL is configured
+const FALLBACK_BACKEND_HTTP_URL = 'http://localhost:8001';
+const FALLBACK_BACKEND_WS_URL = 'ws://localhost:8001';
+
+/**
+ * With no PUBLIC_BACKEND_* configured, the backend is assumed to be served from the
+ * same origin as the page (the Docker frontend's nginx proxies /api and /ws to it).
+ * This lets players on a LAN open http://<host-ip>:3000 with no config changes.
+ */
+function sameOriginHttpUrl(): string {
+	return browser ? window.location.origin : FALLBACK_BACKEND_HTTP_URL;
+}
+
+function sameOriginWsUrl(): string {
+	if (!browser) return FALLBACK_BACKEND_WS_URL;
+	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+	return `${protocol}//${window.location.host}/ws`;
+}
 
 /**
  * Get the current environment configuration
@@ -23,8 +38,8 @@ const DEFAULT_BACKEND_WS_URL = 'ws://localhost:8001';
  */
 function createEnvironmentConfig(): EnvironmentConfig {
 	// Get backend URLs from environment variables
-	const backendHttpUrl = env['PUBLIC_BACKEND_HTTP_URL'] || DEFAULT_BACKEND_HTTP_URL;
-	const backendWsUrl = env['PUBLIC_BACKEND_WS_URL'] || DEFAULT_BACKEND_WS_URL;
+	const backendHttpUrl = env['PUBLIC_BACKEND_HTTP_URL'] || sameOriginHttpUrl();
+	const backendWsUrl = env['PUBLIC_BACKEND_WS_URL'] || sameOriginWsUrl();
 
 	// Determine environment
 	const isDev = env['PUBLIC_NODE_ENV'] === 'development' || (!env['PUBLIC_NODE_ENV'] && browser);
