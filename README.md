@@ -41,6 +41,23 @@ Run Frontend and Backend by navigating to the proper directory and run:
 
 then visit `http://localhost:5173`
 
+## LAN Party
+
+To play with friends on the same network, one machine hosts the game with Docker and everyone else plays in their browser. No code or config changes are needed.
+
+1. On the host machine, start everything (add `--build` after pulling new code):
+
+   `docker-compose up -d --build`
+
+2. Find the host's local IP address:
+   - macOS: `ipconfig getifaddr en0`
+   - Linux: `hostname -I`
+   - Windows: `ipconfig` (look for the IPv4 Address)
+
+3. Everyone, including the host, opens `http://<host-ip>:3000`, for example `http://192.168.1.124:3000`.
+
+The frontend container's nginx forwards `/api` and `/ws` to the backend, so browsers only need port `3000` on the host. If other machines can't connect, check that the host's firewall allows incoming connections on port `3000`; on macOS, allow Docker when it asks.
+
 ## E2E Testing
 
 Playwright end-to-end tests live in the frontend workspace and run against a real frontend + backend + MongoDB stack.
