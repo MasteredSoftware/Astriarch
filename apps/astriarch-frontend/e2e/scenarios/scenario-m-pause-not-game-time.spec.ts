@@ -59,10 +59,6 @@ function currentCycle(page: Page): Promise<number | null> {
 	return page.evaluate(() => window.__astriarchTest!.currentCycle());
 }
 
-function gamePaused(page: Page): Promise<boolean> {
-	return page.evaluate(() => window.__astriarchTest!.gamePaused());
-}
-
 test("the player who stayed connected doesn't count the pause as game time", async ({
 	playerOne: host,
 	playerTwo: guest
@@ -91,7 +87,7 @@ test("the player who stayed connected doesn't count the pause as game time", asy
 
 	// --- The guest leaves; the host pauses ---
 	await guest.page.goto('about:blank');
-	await expect.poll(() => gamePaused(host.page), { message: 'the host pauses' }).toBe(true);
+	await host.page.evaluate(() => window.__astriarchTest!.waitForGamePaused(true, 15_000));
 	const cycleAtPause = await currentCycle(host.page);
 
 	// The pause itself is what is under test: it has to last
@@ -104,9 +100,7 @@ test("the player who stayed connected doesn't count the pause as game time", asy
 	await selectGameByName(guest.page, gameName);
 	await resumeGame(guest.page);
 	await guest.page.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
-	await expect
-		.poll(() => gamePaused(host.page), { message: 'the host resumes', timeout: 15_000 })
-		.toBe(false);
+	await host.page.evaluate(() => window.__astriarchTest!.waitForGamePaused(false, 15_000));
 	// A few ticks on both sides
 	await host.page.evaluate(() => window.__astriarchTest!.waitForNextTick(15_000));
 	await guest.page.evaluate(() => window.__astriarchTest!.waitForNextTick(15_000));

@@ -18,6 +18,7 @@ import {
 	playersOf,
 	taskNotificationsOf,
 	waitForFleetsInTransitCount,
+	waitForGamePaused,
 	waitForMobileShipCount,
 	waitForOwnedPlanet,
 	waitForTaskNotification,
@@ -543,5 +544,63 @@ describe('waitForStarshipTypeCount', () => {
 		t.cgm.set(model(2, { 1: [ship('1_2', StarShipType.Battleship)] }));
 		await expect(p).resolves.toBeUndefined();
 		expect(t.subscribers()).toBe(0);
+	});
+});
+
+describe('waitForGamePaused', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** A writable store that counts its subscribers. */
+	function pausedStore(gamePaused: boolean) {
+		const inner = writable({ gamePaused });
+		let active = 0;
+		return {
+			set: inner.set,
+			subscribers: () => active,
+			subscribe(run: (v: { gamePaused: boolean }) => void) {
+				active++;
+				const unsub = inner.subscribe(run);
+				return () => {
+					active--;
+					unsub();
+				};
+			}
+		};
+	}
+
+	it('resolves immediately when the value already matches and unsubscribes', async () => {
+		const store = pausedStore(true);
+		await expect(waitForGamePaused(store, true, 1_000)).resolves.toBeUndefined();
+		expect(store.subscribers()).toBe(0);
+	});
+
+	it('resolves on a later emission', async () => {
+		const store = pausedStore(false);
+		let resolved = false;
+		const p = waitForGamePaused(store, true, 1_000).then(() => {
+			resolved = true;
+		});
+		await Promise.resolve();
+		expect(resolved).toBe(false);
+		expect(store.subscribers()).toBe(1);
+		store.set({ gamePaused: true });
+		await p;
+		expect(resolved).toBe(true);
+		expect(store.subscribers()).toBe(0);
+	});
+
+	it('rejects after the timeout and unsubscribes', async () => {
+		vi.useFakeTimers();
+		const store = pausedStore(false);
+		const p = waitForGamePaused(store, true, 500);
+		const assertion = expect(p).rejects.toThrow(
+			'game paused did not become true within 500ms (last false)'
+		);
+		expect(store.subscribers()).toBe(1);
+		vi.advanceTimersByTime(500);
+		await assertion;
+		expect(store.subscribers()).toBe(0);
 	});
 });

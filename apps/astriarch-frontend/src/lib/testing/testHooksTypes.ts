@@ -104,6 +104,11 @@ export interface AstriarchTestApi {
 	 */
 	waitForTaskNotification(type: number, planetId: number, timeoutMs: number): Promise<void>;
 	/**
+	 * Resolves once the multiplayer store's gamePaused equals `paused`. Event-driven
+	 * (resolved from a store subscription, no polling); rejects after `timeoutMs`.
+	 */
+	waitForGamePaused(paused: boolean, timeoutMs: number): Promise<void>;
+	/**
 	 * Resolves on the next game tick (the first clientGameModel publish with a new
 	 * currentCycle). Event-driven; rejects after `timeoutMs`.
 	 */
