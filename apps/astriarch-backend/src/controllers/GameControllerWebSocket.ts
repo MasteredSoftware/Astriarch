@@ -695,12 +695,14 @@ export class GameController {
   /**
    * Changes the game's speed at the server's current time. The game first advances to that
    * time at the old speed (as for any command), so the time since the last snapshot counts at
-   * the speed it ran at; the new speed applies from there. The result's gameData carries the
+   * the speed it ran at; the new speed applies from there. While paused (see
+   * advanceGameStateWithOptionalCommand) the clock moves to now without advancing. The result's gameData carries the
    * switch point (lastSnapshotTime and currentCycle) for the clients.
    */
   static async adjustGameSpeed(
     sessionId: string,
     payload: any,
+    connectedSessionIds?: ReadonlySet<string>,
   ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>>> {
     if (!payload || typeof payload.newSpeed !== "number") {
       return { success: false, error: "Invalid game speed adjustment request" };
@@ -726,6 +728,7 @@ export class GameController {
     const result = await GameController.advanceGameStateWithOptionalCommand(gameId, {
       sessionId,
       gameSpeed: newSpeed,
+      connectedSessionIds,
     });
     if (result.success) {
       logger.info(
@@ -874,6 +877,10 @@ export class GameController {
    *   command arrived (server clock), used to accept a SEND_SHIPS command's client cycle;
    *   `gameSpeed` switches the game to that speed once time has advanced (at the old speed);
    *   `resign` resigns the session's player once time has advanced
+   *   `connectedSessionIds` the sessions connected to the game. While some non-destroyed human
+   *   is not among them the game is paused (#100): the clock moves to now without advancing,
+   *   so the paused time is never played out, and a command applies at the paused cycle.
+   *   Without it time always advances.
    * @returns GameResult with events, destroyed players, and game end conditions
    *
    * Time always advances to the server's own clock: a client cycle ahead of it would move the
@@ -959,22 +966,21 @@ export class GameController {
         // own processing time doesn't count against the client; see clientCycleTolerance.ts)
         const commandClientCycle =
           options?.command?.type === GameCommandType.SEND_SHIPS ? options.command.clientCycle : undefined;
-        const serverCycleAtReceipt =
-          typeof commandClientCycle === "number"
-            ? EngineGameController.startModelSnapshot(gameModelData.modelData, options?.receivedAt).currentCycle
-            : undefined;
-
         // Always to the server's own time; a client's cycle never moves the game's clock.
-        // A resign while the game is paused only moves the clock, so the paused time isn't played out.
-        const resignWhilePaused =
-          !!options?.resign &&
-          !!options.connectedSessionIds &&
-          hasDisconnectedHuman(game.players, options.connectedSessionIds);
+        // While the game is paused it only moves the clock, so the paused time isn't played out.
+        const paused =
+          !!options?.connectedSessionIds && hasDisconnectedHuman(game.players, options.connectedSessionIds);
+        const serverCycleAtReceipt =
+          typeof commandClientCycle !== "number"
+            ? undefined
+            : paused
+              ? gameModelData.modelData.currentCycle
+              : EngineGameController.startModelSnapshot(gameModelData.modelData, options?.receivedAt).currentCycle;
         let timeBasedEvents: ClientEvent[] = [];
         destroyedPlayers = [];
         gameEndConditions = { gameEnded: false, winningPlayer: null, allHumansDestroyed: false };
         aiCommandResults = [];
-        if (resignWhilePaused) {
+        if (paused) {
           engine.resetGameSnapshotTime(gameModelData);
         } else {
           const timeAdvanceResult = advanceGameModelTime(gameModelData);
@@ -1194,6 +1200,8 @@ export class GameController {
    * @param command - The game command to process
    * @param receivedAt - When the command arrived (server clock); a SEND_SHIPS command's
    *   client cycle is accepted relative to the server's cycle then
+   * @param connectedSessionIds - The sessions in the game's room: with a human missing the game
+   *   is paused, and the command applies without advancing time
    * @returns GameResult with events to broadcast and checksum
    */
   static async handleGameCommand(
@@ -1201,6 +1209,7 @@ export class GameController {
     gameId: string,
     command: GameCommand,
     receivedAt?: number,
+    connectedSessionIds?: ReadonlySet<string>,
   ): Promise<
     GameResult & {
       events?: ClientEvent[];
@@ -1209,7 +1218,7 @@ export class GameController {
       gameEndConditions?: engine.GameEndConditions;
     }
   > {
-    return this.advanceGameStateWithOptionalCommand(gameId, { sessionId, command, receivedAt });
+    return this.advanceGameStateWithOptionalCommand(gameId, { sessionId, command, receivedAt, connectedSessionIds });
   }
 
   // ==========================================

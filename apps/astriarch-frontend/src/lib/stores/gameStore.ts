@@ -25,6 +25,7 @@ import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { createFixedTickLoop } from '#lib/stores/fixedTickLoop.ts';
 import { ArrivalRetrySchedule } from '#lib/stores/arrivalRetry.ts';
 import { GameSpeedSwitches } from '#lib/stores/gameSpeedSwitch.ts';
+import { reanchorOnResume, type ResumeClock } from '#lib/stores/resumeClock.ts';
 
 // Game state stores
 export const clientGameModel = instrumentStore(
@@ -307,6 +308,18 @@ export const gameActions = {
 	/** How many speed changes are queued, waiting for their switch point. For tests and diagnostics. */
 	pendingGameSpeedSwitchCount(): number {
 		return gameSpeedSwitches.size;
+	},
+
+	/**
+	 * The game resumed after a pause this client stayed connected through (#100): re-anchors the
+	 * model on the server's resume clock, so the pause doesn't count as game time (see
+	 * resumeClock.ts). Speed changes made during the pause are in the resume clock's speed.
+	 */
+	applyResumeClock(clock: ResumeClock) {
+		gameSpeedSwitches.dropThrough(clock.resumedAt);
+		gameSpeedQueueChanged.update((n) => n + 1);
+		const cgm = get(clientGameModel);
+		if (cgm) clientGameModel.set(reanchorOnResume(cgm, clock));
 	},
 
 	/** Drops the queued speed changes a replacement model (taken at `snapshotTime`) already includes. */

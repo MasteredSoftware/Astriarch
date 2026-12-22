@@ -23,7 +23,8 @@ vi.mock('#lib/stores/gameStore.ts', async () => {
 			pauseGame: vi.fn(),
 			resumeGame: vi.fn(),
 			clearPendingArrivalFleet: vi.fn(() => false),
-			clearAllPendingArrivalFleets: vi.fn()
+			clearAllPendingArrivalFleets: vi.fn(),
+			applyResumeClock: vi.fn()
 		}
 	};
 });
@@ -107,7 +108,11 @@ async function inGame() {
 	const { multiplayerGameStore } = await import('#lib/stores/multiplayerGameStore.ts');
 	const store = (await import('#lib/stores/gameStore.ts')) as unknown as {
 		clientGameModel: Writable<unknown>;
-		gameActions: { selectHomePlanet: ReturnType<typeof vi.fn> };
+		gameActions: {
+			selectHomePlanet: ReturnType<typeof vi.fn>;
+			applyResumeClock: ReturnType<typeof vi.fn>;
+			resumeGame: ReturnType<typeof vi.fn>;
+		};
 	};
 	const connecting = webSocketService.connect('ws://test');
 	await flush();
@@ -443,5 +448,42 @@ describe('WebSocketService reconnects (#96)', () => {
 
 			expect(ws.types()).not.toContain(MESSAGE_TYPE.SYNC_STATE);
 		});
+	});
+});
+
+describe('WebSocketService GAME_RESUMED (#100)', () => {
+	// The stood-in store module outlives each test: start from clean call records
+	beforeEach(() => vi.clearAllMocks());
+
+	it("applies the server's resume clock before restarting the game loop", async () => {
+		const { actions } = await inGame();
+		const order: string[] = [];
+		actions.applyResumeClock.mockImplementation(() => order.push('clock'));
+		actions.resumeGame.mockImplementation(() => order.push('loop'));
+
+		FakeWebSocket.last.answer(MESSAGE_TYPE.GAME_RESUMED, {
+			gameId: 'g1',
+			resumedAt: 1_800_000_123_000,
+			resumeCycle: 7.5,
+			gameSpeed: 3
+		});
+		await flush();
+
+		expect(actions.applyResumeClock).toHaveBeenCalledWith({
+			resumedAt: 1_800_000_123_000,
+			resumeCycle: 7.5,
+			gameSpeed: 3
+		});
+		expect(order).toEqual(['clock', 'loop']);
+	});
+
+	it('an older server without the clock still resumes the loop', async () => {
+		const { actions } = await inGame();
+
+		FakeWebSocket.last.answer(MESSAGE_TYPE.GAME_RESUMED, { gameId: 'g1' });
+		await flush();
+
+		expect(actions.applyResumeClock).not.toHaveBeenCalled();
+		expect(actions.resumeGame).toHaveBeenCalled();
 	});
 });

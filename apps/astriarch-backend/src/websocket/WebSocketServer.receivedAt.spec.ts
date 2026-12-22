@@ -73,7 +73,7 @@ describe("WebSocketServer receipt time", () => {
 
     expect(Session.findOneAndUpdate).toHaveBeenCalled();
     expect(handleGameCommand).toHaveBeenCalledTimes(1);
-    expect(handleGameCommand.mock.calls[0]).toEqual(["s1", "g1", command, RECEIVED_AT]);
+    expect(handleGameCommand.mock.calls[0]).toEqual(["s1", "g1", command, RECEIVED_AT, expect.any(Set)]);
     const ack = sent().find((m) => m.type === MESSAGE_TYPE.COMMAND_ACK);
     expect(ack?.payload).toMatchObject({
       commandId: "cmd-1",
@@ -90,7 +90,7 @@ describe("WebSocketServer receipt time", () => {
     // A client cycle 500ms ahead (at the Fastest speed, 10s per cycle)
     await receive(MESSAGE_TYPE.ADVANCE_GAME_TIME, { gameId: "g1", clientCycle: 12.55, clientSentAt: 222 });
 
-    expect(advance.mock.calls).toEqual([["g1"]]);
+    expect(advance.mock.calls).toEqual([["g1", { connectedSessionIds: expect.any(Set) }]]);
     const answer = sent().find((m) => m.type === MESSAGE_TYPE.ADVANCE_GAME_TIME);
     expect(answer?.payload).toMatchObject({ success: true, clientSentAt: 222, serverReceivedAt: RECEIVED_AT });
   });

@@ -184,3 +184,87 @@ describe("GameController launch cycle wiring", () => {
     expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
   });
 });
+
+describe("GameController while the game is paused (#100)", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  /** Nobody connected: the human is missing, so the game is paused. */
+  const NOBODY: ReadonlySet<string> = new Set();
+  const EVERYONE: ReadonlySet<string> = new Set([SESSION_ID]);
+
+  beforeEach(() => {
+    process.env.NODE_ENV = "test";
+    setTestGalaxySeed(20261125);
+    vi.spyOn(logger, "info").mockImplementation(() => {});
+    vi.spyOn(logger, "debug").mockImplementation(() => {});
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    buildModel();
+    saved = undefined;
+    vi.mocked(saveGameWithConcurrencyProtection).mockImplementation((async (
+      _model: unknown,
+      _gameId: string,
+      transform: (doc: unknown) => Promise<Record<string, unknown>>,
+    ) => {
+      const game = {
+        status: "in_progress",
+        players: [{ sessionId: SESSION_ID, name: "Host", isAI: false, destroyed: false }],
+        gameState: modelData,
+      };
+      const update = await transform(game);
+      saved = update;
+      return { ...game, ...update };
+    }) as any);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Well after the last snapshot: a running game would advance a few cycles
+    vi.setSystemTime(START_TIME + 3 * msPerCycle);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    process.env.NODE_ENV = originalNodeEnv;
+    setTestGalaxySeed(null);
+    vi.restoreAllMocks();
+  });
+
+  it("a time advance only moves the clock to now", async () => {
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: NOBODY });
+
+    expect(result.success).toBe(true);
+    expect(result.events ?? []).toHaveLength(0);
+    expect(saved?.gameState?.currentCycle).toBe(START_CYCLE);
+    expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
+  });
+
+  it("with every human connected, a time advance plays the time out", async () => {
+    await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: EVERYONE });
+
+    expect(saved?.gameState?.currentCycle).toBeCloseTo(START_CYCLE + 3, 12);
+  });
+
+  it("a SEND_SHIPS launches at the paused cycle, without advancing the game", async () => {
+    const result = await GameController.handleGameCommand(
+      SESSION_ID,
+      GAME_ID,
+      sendShips(START_CYCLE),
+      Date.now(),
+      NOBODY,
+    );
+
+    expect(result.success).toBe(true);
+    expect(launchCycleOf(result.events)).toBeCloseTo(START_CYCLE, 12);
+    expect(saved?.gameState?.currentCycle).toBe(START_CYCLE);
+    expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
+  });
+
+  it("a speed change applies at the paused cycle", async () => {
+    const result = await GameController.adjustGameSpeed(
+      SESSION_ID,
+      { gameId: GAME_ID, newSpeed: engine.GameSpeed.SLOW },
+      NOBODY,
+    );
+
+    expect(result.success).toBe(true);
+    expect(saved?.gameState?.currentCycle).toBe(START_CYCLE);
+    expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
+    expect(saved?.gameState?.gameOptions.gameSpeed).toBe(engine.GameSpeed.SLOW);
+  });
+});

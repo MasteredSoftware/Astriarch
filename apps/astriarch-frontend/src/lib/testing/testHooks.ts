@@ -18,6 +18,7 @@ import { Player, StarShipType, type ClientModelData, type PlanetData } from 'ast
 import { clientGameModel, selectedPlanetId } from '#lib/stores/gameStore.ts';
 import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { serverClock } from '#lib/services/serverClock.ts';
 import { flattenTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 import type {
@@ -471,6 +472,8 @@ export function installTestHooks(): void {
 		sendAllMobileShips,
 		nearestPlanetNotOwned: (fromPlanetId) =>
 			nearestPlanetNotOwnedOf(get(clientGameModel), fromPlanetId),
+		currentCycle: () => get(clientGameModel)?.currentCycle ?? null,
+		gamePaused: () => get(multiplayerGameStore).gamePaused,
 		buildLastShipState: (planetId) => buildLastShipStateOf(get(clientGameModel), planetId),
 		starshipTypeCount: (planetId, type) =>
 			starshipTypeCountOf(get(clientGameModel), planetId, type),

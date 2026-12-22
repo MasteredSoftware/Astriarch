@@ -172,7 +172,9 @@ describe("WebSocketServer reconnects (#96)", () => {
     await flush();
     expect(sentTypes(fresh)).toContain(MESSAGE_TYPE.PONG);
     expect(sentTypes(fresh)).toContain(MESSAGE_TYPE.SYNC_STATE);
-    expect(GameController.advanceGameStateWithOptionalCommand).toHaveBeenCalledWith(GAME_ID);
+    expect(GameController.advanceGameStateWithOptionalCommand).toHaveBeenCalledWith(GAME_ID, {
+      connectedSessionIds: new Set(["s1", "s2"]),
+    });
     expect(disconnectedStatusUpdates()).toHaveLength(0);
   });
 
@@ -272,6 +274,61 @@ describe("WebSocketServer reconnects (#96)", () => {
 
     expect(sentTypes(older)).toEqual([MESSAGE_TYPE.PONG]);
     expect(newer.send).not.toHaveBeenCalled();
+  });
+
+  describe("pause and resume (#100)", () => {
+    it("a player's disconnection plays the game up to the pause, then pauses the others", async () => {
+      const order: string[] = [];
+      vi.spyOn(GameController, "advanceGameStateWithOptionalCommand").mockImplementation((async (
+        _gameId: string,
+        options?: { connectedSessionIds?: ReadonlySet<string> },
+      ) => {
+        order.push(`advance ${[...(options?.connectedSessionIds ?? [])].sort().join(",")}`);
+        return { success: true, events: [], currentCycle: 1 };
+      }) as any);
+      const other = connect("s2");
+      await resume(other);
+      const leaving = connect("s1");
+      await resume(leaving);
+      other.send.mockImplementation((data: string) => order.push(JSON.parse(data).type));
+
+      close(leaving);
+      await flush();
+
+      // The advance counts the leaving player as connected: the time until now is played
+      expect(order).toEqual(["advance s1,s2", MESSAGE_TYPE.PLAYER_DISCONNECTED]);
+
+      // From now on the game is paused: time advances pass the room without the player
+      order.length = 0;
+      emit(other, MESSAGE_TYPE.ADVANCE_GAME_TIME, { gameId: GAME_ID });
+      await flush();
+      expect(order[0]).toBe("advance s2");
+    });
+
+    it("GAME_RESUMED carries the game's clock at resume", async () => {
+      vi.spyOn(GameController, "resumeGame").mockImplementation(async ({ sessionId }) => ({
+        success: true,
+        gameData: {
+          lastSnapshotTime: 1_800_000_123_000,
+          currentCycle: 7.5,
+          gameOptions: { gameSpeed: 3 },
+        } as any,
+        player: game().players.find((p) => p.sessionId === sessionId) as any,
+      }));
+      const other = connect("s2");
+      await resume(other);
+      expect(sentTypes(other)).toContain(MESSAGE_TYPE.GAME_PAUSED);
+
+      const back = connect("s1");
+      await resume(back);
+
+      const resumed = sent(other).filter((m) => m.type === MESSAGE_TYPE.GAME_RESUMED);
+      expect(resumed.map((m) => m.payload)).toEqual([
+        { gameId: GAME_ID, resumedAt: 1_800_000_123_000, resumeCycle: 7.5, gameSpeed: 3 },
+      ]);
+      // The snapshot was reset before the clock was read
+      expect(GameController.resetGameSnapshotTime).toHaveBeenCalledWith(GAME_ID);
+    });
   });
 
   describe("the timeout sweep", () => {
