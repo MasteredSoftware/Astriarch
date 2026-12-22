@@ -205,6 +205,22 @@ export interface IGameSpeedAdjustmentPayload {
   switchCycle?: number;
 }
 
+/**
+ * Server to the clients that stayed connected: every player is back and the game runs again.
+ * The game's clock at resume (#100): it ran to `currentCycle` by server time `resumedAt` and
+ * did not run while paused. A client re-anchors its model on it, so the pause doesn't count
+ * as game time.
+ */
+export interface IGameResumedPayload {
+  gameId: string;
+  /** The server time (ms since the epoch) the game resumed at: its snapshot time then. */
+  resumedAt?: number;
+  /** The game's cycle at resumedAt. */
+  resumeCycle?: number;
+  /** The game's speed at resume (it may have changed during the pause). */
+  gameSpeed?: GameSpeed;
+}
+
 export interface IGameStateUpdatePayload {
   gameState?: unknown;
   changes?: unknown;

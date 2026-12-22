@@ -30,7 +30,8 @@ import {
 	calculateClientModelChecksum,
 	calculateClientModelChecksumComponents,
 	type StarshipAdvantageData,
-	type ClockSyncFields
+	type ClockSyncFields,
+	type IGameResumedPayload
 } from 'astriarch-engine';
 
 // Import the main game stores to update them when receiving multiplayer game state
@@ -1278,6 +1279,13 @@ class WebSocketService {
 
 			case MESSAGE_TYPE.GAME_RESUMED:
 				if (message.payload && typeof message.payload === 'object' && 'gameId' in message.payload) {
+					// The game didn't run while paused: start from the server's clock at resume, not
+					// from this model's last tick before the pause (#100)
+					const { resumedAt, resumeCycle, gameSpeed } = message.payload as IGameResumedPayload;
+					if (typeof resumedAt === 'number' && typeof resumeCycle === 'number') {
+						gameActions.applyResumeClock({ resumedAt, resumeCycle, gameSpeed });
+					}
+
 					this.gameStore.addNotification({
 						type: 'success',
 						message: 'All players reconnected. Game resumed.',

@@ -16,6 +16,7 @@ import {
   Message,
   getMessageTypeName,
   ERROR_TYPE,
+  type IGameResumedPayload,
   CHAT_MESSAGE_TYPE,
   type IMessage,
   // Import available type guards
@@ -446,20 +447,30 @@ export class WebSocketServer {
    * @param gameId - The game to advance
    * @param broadcastFullState - If true, sends complete game state to all players (for SYNC_STATE)
    */
-  private async advanceGameTime(gameId: string, broadcastFullState: boolean = false): Promise<void> {
+  private async advanceGameTime(
+    gameId: string,
+    broadcastFullState: boolean = false,
+  ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>> | undefined> {
     try {
-      // Use the shared method to advance game time (to the server's own time) without processing a command
-      const result = await GameController.advanceGameStateWithOptionalCommand(gameId);
+      // Use the shared method to advance game time (to the server's own time) without processing a command.
+      // While a human is missing the game is paused: the clock only moves to now (#100).
+      const result = await GameController.advanceGameStateWithOptionalCommand(gameId, {
+        connectedSessionIds: this.connectedSessions(gameId),
+      });
 
       // Handle broadcasting and game over conditions
       await this.handleGameStateUpdateResult(gameId, result, broadcastFullState);
+      return result;
     } catch (error) {
       logger.error("Error advancing game time:", error);
+      return undefined;
     }
   }
 
-  private async advanceGameTimeAndBroadcastEvents(gameId: string): Promise<void> {
-    await this.advanceGameTime(gameId, false);
+  private async advanceGameTimeAndBroadcastEvents(
+    gameId: string,
+  ): Promise<Awaited<ReturnType<typeof GameController.advanceGameStateWithOptionalCommand>> | undefined> {
+    return this.advanceGameTime(gameId, false);
   }
 
   private async advanceGameTimeForSync(gameId: string): Promise<void> {
@@ -830,17 +841,20 @@ export class WebSocketServer {
 
           if (gameRoom) {
             if (allHumansConnected) {
+              // The game's clock at resume, read after the snapshot reset above: the clients
+              // that stayed connected re-anchor on it, so the pause isn't game time for them (#100)
+              const resumed: IGameResumedPayload = {
+                gameId,
+                resumedAt: result.gameData.lastSnapshotTime,
+                resumeCycle: result.gameData.currentCycle,
+                gameSpeed: result.gameData.gameOptions?.gameSpeed,
+              };
               // All players are now connected - notify everyone that the game has resumed
               for (const sessionId of gameRoom) {
                 const notifyClientId = this.getClientIdBySessionId(sessionId);
                 if (notifyClientId && notifyClientId !== clientId) {
                   // Don't send to the player who just resumed
-                  this.sendToClient(
-                    notifyClientId,
-                    new Message(MESSAGE_TYPE.GAME_RESUMED, {
-                      gameId: gameId,
-                    }),
-                  );
+                  this.sendToClient(notifyClientId, new Message(MESSAGE_TYPE.GAME_RESUMED, resumed));
                 }
               }
             } else {
@@ -988,7 +1002,11 @@ export class WebSocketServer {
         newSpeed,
       };
 
-      const result = await GameController.adjustGameSpeed(client.sessionId, payload);
+      const result = await GameController.adjustGameSpeed(
+        client.sessionId,
+        payload,
+        this.connectedSessions(client.gameId),
+      );
 
       if (!result.success || !result.gameData) {
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: result.error }));
@@ -1085,7 +1103,13 @@ export class WebSocketServer {
 
       // Process the command using the new architecture
       // This now handles time advancement, command processing, and checksum calculation atomically
-      const result = await GameController.handleGameCommand(client.sessionId, gameId, command, receivedAt);
+      const result = await GameController.handleGameCommand(
+        client.sessionId,
+        gameId,
+        command,
+        receivedAt,
+        this.connectedSessions(gameId),
+      );
 
       if (!result.success) {
         this.sendToClient(
@@ -1711,7 +1735,35 @@ export class WebSocketServer {
 
     // After the await: the player may have reconnected and resumed meanwhile. Then nobody is
     // missing, and a notice would pause the others for a player who is already back.
-    if (client.gameId && this.hasOtherConnection(clientId, client.sessionId, client.gameId)) return;
+    const gameId = client.gameId!;
+    if (this.hasOtherConnection(clientId, client.sessionId, gameId)) return;
+
+    // The pause starts now: first play the game up to now, while the player still counts as
+    // connected (removed from the room afterwards). The others ran until they hear of the
+    // pause, and the time from here to the resume is never played (#100).
+    const result = await this.advanceGameTimeAndBroadcastEvents(gameId);
+    if (this.hasOtherConnection(clientId, client.sessionId, gameId)) return;
+
+    // The pause starts here, for the server and for the clients: leave the room before the
+    // notice is sent (the finally block in handleDisconnection removes it again, harmlessly).
+    const gameRoom = this.gameRooms.get(gameId);
+    if (gameRoom) {
+      gameRoom.delete(client.sessionId);
+      if (gameRoom.size === 0) {
+        this.gameRooms.delete(gameId);
+      }
+    }
+
+    // The advance may have destroyed the leaving player or ended the game. The clients were told
+    // (PLAYER_ELIMINATED / GAME_OVER), so a pause notice would stall them. If the advance failed,
+    // fall back to the pre-advance state and send the notice.
+    if (result?.success && result.game) {
+      const advancedGame = result.game;
+      const leaver = advancedGame.players?.find((p) => p.sessionId === client.sessionId);
+      if (advancedGame.status !== "in_progress" || result.gameEndConditions?.gameEnded || leaver?.destroyed) {
+        return;
+      }
+    }
 
     // Notify other players about the disconnection (don't change game state)
     await this.notifyForPlayerDisconnection(game, player);
@@ -1736,6 +1788,14 @@ export class WebSocketServer {
     }
 
     logger.info(`Notified players about ${disconnectedPlayer.name} disconnection in game ${game.id}`);
+  }
+
+  /**
+   * The sessions in a game's room: a game with a non-destroyed human not among them is paused.
+   * A snapshot taken at call time, not a live view (as in the resign path).
+   */
+  private connectedSessions(gameId: string | undefined): ReadonlySet<string> {
+    return new Set<string>((gameId && this.gameRooms.get(gameId)) || []);
   }
 
   private async areAllHumanPlayersConnected(game: IGame): Promise<boolean> {

@@ -104,6 +104,11 @@ export interface AstriarchTestApi {
 	 */
 	waitForTaskNotification(type: number, planetId: number, timeoutMs: number): Promise<void>;
 	/**
+	 * Resolves once the multiplayer store's gamePaused equals `paused`. Event-driven
+	 * (resolved from a store subscription, no polling); rejects after `timeoutMs`.
+	 */
+	waitForGamePaused(paused: boolean, timeoutMs: number): Promise<void>;
+	/**
 	 * Resolves on the next game tick (the first clientGameModel publish with a new
 	 * currentCycle). Event-driven; rejects after `timeoutMs`.
 	 */
@@ -115,6 +120,10 @@ export interface AstriarchTestApi {
 	sendAllMobileShips(fromPlanetId: number, toPlanetId: number): number;
 	/** The planet nearest `fromPlanetId` (by hex midpoint) that the main player doesn't own, or null. */
 	nearestPlanetNotOwned(fromPlanetId: number): number | null;
+	/** The client model's current cycle, or null without a model. */
+	currentCycle(): number | null;
+	/** Whether the game is paused waiting for a player (the pause modal is up). */
+	gamePaused(): boolean;
 	/** The planet's build-next-ship state, or null if the main player does not own it. */
 	buildLastShipState(planetId: number): BuildLastShipState | null;
 	/** Number of ships of StarShipType `type` on the planet in clientGameModel. */

@@ -8,7 +8,8 @@
  *
  * Event-driven: recording subscribes to clientGameModel only between
  * startRecording() and stopRecording(), and each waitFor*() call holds one
- * clientGameModel subscription (plus one deadline timer) until it settles;
+ * store subscription (clientGameModel, or multiplayerGameStore for
+ * waitForGamePaused) plus one deadline timer until it settles;
  * there is no timer or rAF polling.
  */
 
@@ -18,6 +19,7 @@ import { Player, StarShipType, type ClientModelData, type PlanetData } from 'ast
 import { clientGameModel, selectedPlanetId } from '#lib/stores/gameStore.ts';
 import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 import { webSocketService } from '#lib/services/websocket.ts';
+import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 import { serverClock } from '#lib/services/serverClock.ts';
 import { flattenTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 import type {
@@ -173,15 +175,15 @@ export function createFleetViewRecorder(deps: FleetViewRecorderDeps): FleetViewR
 }
 
 /**
- * Resolves on the first `model` emission (including the current value) for which
+ * Resolves on the first `store` emission (including the current value) for which
  * `matches` holds; rejects after `timeoutMs` with `failMessage(timeoutMs, last)`, where
  * `last` is `summarize` of the latest emission. Event-driven: one subscription and one
  * deadline timer, no polling. Always unsubscribes and clears the timer.
  */
-function waitForModel(
-	model: Readable<ClientModelData | null>,
-	matches: (cgm: ClientModelData | null) => boolean,
-	summarize: (cgm: ClientModelData | null) => string,
+function waitForStore<T>(
+	store: Readable<T>,
+	matches: (value: T) => boolean,
+	summarize: (value: T) => string,
 	failMessage: (timeoutMs: number, last: string) => string,
 	timeoutMs: number
 ): Promise<void> {
@@ -197,11 +199,11 @@ function waitForModel(
 			unsubscribe?.();
 			unsubscribe = null;
 		};
-		unsubscribe = model.subscribe((cgm) => {
+		unsubscribe = store.subscribe((value) => {
 			if (done) return;
 			// Summarize now: the store publishes a mutable object.
-			last = summarize(cgm);
-			if (matches(cgm)) {
+			last = summarize(value);
+			if (matches(value)) {
 				finish();
 				resolve();
 			}
@@ -218,6 +220,36 @@ function waitForModel(
 			reject(new Error(failMessage(timeoutMs, last)));
 		}, timeoutMs);
 	});
+}
+
+/** `waitForStore` for the client game model. */
+function waitForModel(
+	model: Readable<ClientModelData | null>,
+	matches: (cgm: ClientModelData | null) => boolean,
+	summarize: (cgm: ClientModelData | null) => string,
+	failMessage: (timeoutMs: number, last: string) => string,
+	timeoutMs: number
+): Promise<void> {
+	return waitForStore(model, matches, summarize, failMessage, timeoutMs);
+}
+
+/**
+ * Resolves on the first `store` emission (including the current value) whose `gamePaused`
+ * equals `paused`; rejects after `timeoutMs`. Event-driven: one subscription and one
+ * deadline timer, no polling. Always unsubscribes and clears the timer.
+ */
+export function waitForGamePaused(
+	store: Readable<{ gamePaused: boolean }>,
+	paused: boolean,
+	timeoutMs: number
+): Promise<void> {
+	return waitForStore(
+		store,
+		(state) => state.gamePaused === paused,
+		(state) => String(state.gamePaused),
+		(ms, last) => `game paused did not become ${paused} within ${ms}ms (last ${last})`,
+		timeoutMs
+	);
 }
 
 /**
@@ -471,6 +503,10 @@ export function installTestHooks(): void {
 		sendAllMobileShips,
 		nearestPlanetNotOwned: (fromPlanetId) =>
 			nearestPlanetNotOwnedOf(get(clientGameModel), fromPlanetId),
+		currentCycle: () => get(clientGameModel)?.currentCycle ?? null,
+		gamePaused: () => get(multiplayerGameStore).gamePaused,
+		waitForGamePaused: (paused, timeoutMs) =>
+			waitForGamePaused(multiplayerGameStore, paused, timeoutMs),
 		buildLastShipState: (planetId) => buildLastShipStateOf(get(clientGameModel), planetId),
 		starshipTypeCount: (planetId, type) =>
 			starshipTypeCountOf(get(clientGameModel), planetId, type),

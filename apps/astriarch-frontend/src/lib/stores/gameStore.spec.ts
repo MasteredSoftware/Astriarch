@@ -115,3 +115,59 @@ describe('requested and scheduled game speed', () => {
 		expect(get(requestedGameSpeed)).toBeNull();
 	});
 });
+
+describe('gameActions.applyResumeClock (#100)', () => {
+	const PAUSED_AT = 1_800_000_000_000;
+	const RESUMED_AT = PAUSED_AT + 120_000;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		gameActions.pauseGame();
+		gameActions.clearGameSpeedSwitches();
+		clientGameModel.set({
+			currentCycle: 10,
+			lastSnapshotTime: PAUSED_AT,
+			gameOptions: { gameSpeed: GameSpeed.NORMAL }
+		} as unknown as ClientModelData);
+	});
+
+	afterEach(() => {
+		gameActions.pauseGame();
+		vi.useRealTimers();
+	});
+
+	it('re-anchors the paused model on the resume clock', () => {
+		gameActions.applyResumeClock({ resumedAt: RESUMED_AT, resumeCycle: 10 });
+
+		expect(get(clientGameModel)!.lastSnapshotTime).toBe(RESUMED_AT);
+		expect(get(clientGameModel)!.currentCycle).toBe(10);
+	});
+
+	it('a speed change made during the pause is in the resume clock, not replayed from its switch point', () => {
+		// The server changed speed at cycle 10, a minute into the pause
+		gameActions.applyServerGameSpeed(GameSpeed.FAST, PAUSED_AT + 60_000, 10);
+		expect(gameActions.pendingGameSpeedSwitchCount()).toBe(1);
+
+		gameActions.applyResumeClock({
+			resumedAt: RESUMED_AT,
+			resumeCycle: 10,
+			gameSpeed: GameSpeed.FAST
+		});
+
+		expect(gameActions.pendingGameSpeedSwitchCount()).toBe(0);
+		expect(get(clientGameModel)!.gameOptions.gameSpeed).toBe(GameSpeed.FAST);
+		expect(get(clientGameModel)!.lastSnapshotTime).toBe(RESUMED_AT);
+	});
+
+	it('keeps a speed change the server made after the resume', () => {
+		gameActions.applyServerGameSpeed(GameSpeed.FAST, RESUMED_AT + 1000, 10.1);
+
+		gameActions.applyResumeClock({
+			resumedAt: RESUMED_AT,
+			resumeCycle: 10,
+			gameSpeed: GameSpeed.NORMAL
+		});
+
+		expect(gameActions.pendingGameSpeedSwitchCount()).toBe(1);
+	});
+});
