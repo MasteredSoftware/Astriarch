@@ -681,7 +681,7 @@ export class WebSocketServer {
       const gameId = message.payload.gameId;
 
       if (!gameId) {
-        this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Game ID is required" }));
+        this.rejectResume(clientId, "Game ID is required");
         return;
       }
 
@@ -856,16 +856,11 @@ export class WebSocketServer {
           }
         }
       } else {
-        this.sendToClient(
-          clientId,
-          new Message(MESSAGE_TYPE.ERROR, {
-            message: result.error || "Unable to find Game to Resume",
-          }),
-        );
+        this.rejectResume(clientId, result.error || "Unable to find Game to Resume");
       }
     } catch (error) {
       logger.error("Error resuming game:", error);
-      this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Failed to resume game" }));
+      this.rejectResume(clientId, "Failed to resume game");
     }
   }
 
@@ -1691,6 +1686,17 @@ export class WebSocketServer {
       new Message(MESSAGE_TYPE.ERROR, {
         error: "Not in a game: resume it first",
         errorType: ERROR_TYPE.NOT_IN_GAME,
+      }),
+    );
+  }
+
+  /** Answer a failed RESUME_GAME so the client knows its pending resume ended (#96). */
+  private rejectResume(clientId: string, error: string): void {
+    this.sendToClient(
+      clientId,
+      new Message(MESSAGE_TYPE.ERROR, {
+        error,
+        errorType: ERROR_TYPE.RESUME_FAILED,
       }),
     );
   }

@@ -283,6 +283,72 @@ describe('WebSocketService reconnects (#96)', () => {
 		expect(ws.types().filter((t) => t === MESSAGE_TYPE.RESUME_GAME)).toHaveLength(1);
 	});
 
+	describe('a failed resume after a reconnect', () => {
+		const resumes = (ws: FakeWebSocket) =>
+			ws.types().filter((t) => t === MESSAGE_TYPE.RESUME_GAME).length;
+		const resumeFailed = {
+			error: 'Failed to resume game',
+			errorType: ERROR_TYPE.RESUME_FAILED
+		};
+
+		async function reconnected() {
+			const game = await inGame();
+			FakeWebSocket.last.closedByPeer();
+			const second = await reconnect();
+			return { ...game, second };
+		}
+
+		it('lets a later NOT_IN_GAME resume again', async () => {
+			const { second } = await reconnected();
+
+			second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+			second.answer(MESSAGE_TYPE.ERROR, {
+				error: 'Not in a game',
+				errorType: ERROR_TYPE.NOT_IN_GAME
+			});
+			await flush();
+
+			expect(resumes(second)).toBe(2);
+		});
+
+		it("doesn't end the pending resume on an untyped error", async () => {
+			const { second } = await reconnected();
+
+			second.answer(MESSAGE_TYPE.ERROR, { error: 'Client not in a game' });
+			second.answer(MESSAGE_TYPE.ERROR, {
+				error: 'Not in a game',
+				errorType: ERROR_TYPE.NOT_IN_GAME
+			});
+			await flush();
+
+			expect(resumes(second)).toBe(1);
+		});
+
+		it('ends the pending resume on a RESUME_GAME answer without a model', async () => {
+			const { second } = await reconnected();
+
+			second.answer(MESSAGE_TYPE.RESUME_GAME, {});
+			second.answer(MESSAGE_TYPE.ERROR, {
+				error: 'Not in a game',
+				errorType: ERROR_TYPE.NOT_IN_GAME
+			});
+			await flush();
+
+			expect(resumes(second)).toBe(2);
+		});
+
+		it('syncs again for an unanswered command', async () => {
+			const { service, second } = await reconnected();
+
+			second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+			await flush();
+			internals(service).syncAfterUnansweredCommand('c1');
+			await flush();
+
+			expect(second.types()).toContain(MESSAGE_TYPE.SYNC_STATE);
+		});
+	});
+
 	describe('a command the server never answers', () => {
 		it('asks for a state sync, once for several', async () => {
 			const { service } = await inGame();

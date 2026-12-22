@@ -110,6 +110,8 @@ class WebSocketService {
 	/**
 	 * A RESUME_GAME sent after a reconnect (or a NOT_IN_GAME answer) has not been answered yet.
 	 * Its answer replaces the model as a full sync, and keeps the view and the selection.
+	 * A failed resume (RESUME_FAILED, or an answer without a model) also clears it, so a later
+	 * NOT_IN_GAME resumes again.
 	 */
 	private rejoiningAfterReconnect = false;
 	/** When an unanswered command last asked for a state sync, so several don't ask at once. */
@@ -994,6 +996,7 @@ class WebSocketService {
 						// Start game sync interval if this player is the host and game is in progress
 						this.startGameSyncInterval();
 					} else {
+						this.rejoiningAfterReconnect = false;
 						this.gameStore.addNotification({
 							type: 'error',
 							message: 'Failed to resume game - invalid response',
@@ -1536,6 +1539,12 @@ class WebSocketService {
 						console.warn('Server says this connection is not in the game - resuming it');
 						this.rejoinGameAfterReconnect();
 						break;
+					}
+
+					// The pending resume failed: end it so a later NOT_IN_GAME resumes again (#96).
+					// Falls through to the generic notification below.
+					if (message.payload.errorType === ERROR_TYPE.RESUME_FAILED) {
+						this.rejoiningAfterReconnect = false;
 					}
 
 					// Check if this error is for a command we optimistically applied

@@ -356,4 +356,29 @@ describe("WebSocketServer reconnects (#96)", () => {
       ]);
     });
   });
+
+  describe("a failed resume", () => {
+    it("is answered with one RESUME_FAILED error, and the connection isn't put in the game", async () => {
+      vi.spyOn(GameController, "resumeGame").mockResolvedValue({ success: false, error: "Game not found" } as any);
+      const ws = connect("s1");
+
+      await resume(ws);
+
+      expect(sent(ws).map(({ type, payload }) => ({ type, ...payload }))).toEqual([
+        { type: MESSAGE_TYPE.ERROR, error: "Game not found", errorType: ERROR_TYPE.RESUME_FAILED },
+      ]);
+      expect(room()).not.toContain("s1");
+    });
+
+    it("is answered with RESUME_FAILED when the lookup throws", async () => {
+      vi.spyOn(Game, "findById").mockRejectedValue(new Error("db down"));
+      const ws = connect("s1");
+
+      await resume(ws);
+
+      expect(sent(ws).map(({ type, payload }) => ({ type, ...payload }))).toEqual([
+        { type: MESSAGE_TYPE.ERROR, error: "Failed to resume game", errorType: ERROR_TYPE.RESUME_FAILED },
+      ]);
+    });
+  });
 });
