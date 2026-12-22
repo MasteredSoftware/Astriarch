@@ -290,19 +290,100 @@ describe("WebSocketServer reconnects (#96)", () => {
       await resume(other);
       const leaving = connect("s1");
       await resume(leaving);
-      other.send.mockImplementation((data: string) => order.push(JSON.parse(data).type));
+      let roomAtNotice: string[] = [];
+      other.send.mockImplementation((data: string) => {
+        const type = JSON.parse(data).type;
+        order.push(type);
+        if (type === MESSAGE_TYPE.PLAYER_DISCONNECTED) roomAtNotice = room();
+      });
 
       close(leaving);
       await flush();
 
       // The advance counts the leaving player as connected: the time until now is played
       expect(order).toEqual(["advance s1,s2", MESSAGE_TYPE.PLAYER_DISCONNECTED]);
+      // The server's pause starts when the clients are told: the leaver is already out of the room
+      expect(roomAtNotice).toEqual(["s2"]);
 
       // From now on the game is paused: time advances pass the room without the player
       order.length = 0;
       emit(other, MESSAGE_TYPE.ADVANCE_GAME_TIME, { gameId: GAME_ID });
       await flush();
       expect(order[0]).toBe("advance s2");
+    });
+
+    it("the disconnect advance destroying the leaving player eliminates them without a pause notice", async () => {
+      const engine = await import("astriarch-engine");
+      vi.spyOn(engine.GameController, "calculateEndGamePoints").mockReturnValue(1);
+      vi.spyOn(server as any, "saveHighScoreEntry").mockImplementation(() => {});
+      const advanced = game();
+      advanced.players[0].destroyed = true;
+      vi.spyOn(GameController, "advanceGameStateWithOptionalCommand").mockResolvedValueOnce({
+        success: true,
+        events: [],
+        currentCycle: 1,
+        destroyedPlayers: [{ id: "player1", name: "One" }],
+        gameEndConditions: { gameEnded: false, winningPlayer: null, allHumansDestroyed: false },
+        game: advanced,
+      } as any);
+      const other = connect("s2");
+      await resume(other);
+      const leaving = connect("s1");
+      await resume(leaving);
+      other.send.mockClear();
+
+      close(leaving);
+      await flush();
+
+      expect(sentTypes(other)).toContain(MESSAGE_TYPE.PLAYER_ELIMINATED);
+      expect(sentTypes(other)).not.toContain(MESSAGE_TYPE.PLAYER_DISCONNECTED);
+      expect(room()).toEqual(["s2"]);
+    });
+
+    it("the disconnect advance ending the game sends no pause notice", async () => {
+      const engine = await import("astriarch-engine");
+      vi.spyOn(engine.GameController, "calculateEndGamePoints").mockReturnValue(1);
+      vi.spyOn(server as any, "saveHighScoreEntry").mockImplementation(() => {});
+      const advanced = { ...game(), status: "completed" };
+      vi.spyOn(GameController, "advanceGameStateWithOptionalCommand").mockResolvedValueOnce({
+        success: true,
+        events: [],
+        currentCycle: 1,
+        destroyedPlayers: [],
+        gameEndConditions: { gameEnded: true, winningPlayer: null, allHumansDestroyed: false },
+        game: advanced,
+      } as any);
+      const other = connect("s2");
+      await resume(other);
+      const leaving = connect("s1");
+      await resume(leaving);
+      other.send.mockClear();
+
+      close(leaving);
+      await flush();
+
+      expect(sentTypes(other)).not.toContain(MESSAGE_TYPE.PLAYER_DISCONNECTED);
+    });
+
+    it("a reconnect resumed during the disconnect advance sends no pause notice and stays in the room", async () => {
+      const other = connect("s2");
+      await resume(other);
+      const old = connect("s1");
+      await resume(old);
+      other.send.mockClear();
+      let fresh: FakeSocket | undefined;
+      vi.spyOn(GameController, "advanceGameStateWithOptionalCommand").mockImplementationOnce((async () => {
+        fresh = connect("s1");
+        await resume(fresh);
+        return { success: true, events: [], currentCycle: 1 };
+      }) as any);
+
+      close(old);
+      await flush();
+
+      expect(sentTypes(other)).not.toContain(MESSAGE_TYPE.PLAYER_DISCONNECTED);
+      expect(room()).toEqual(expect.arrayContaining(["s1", "s2"]));
+      expect(lookup("s1")).toBe(fresh);
     });
 
     it("GAME_RESUMED carries the game's clock at resume", async () => {
