@@ -59,7 +59,7 @@ export interface IConnectedClient {
   sessionId: string;
   gameId?: string;
   playerId?: string;
-  /** When the client's last message arrived (the 30s sweep's liveness check). */
+  /** When the client's last message or protocol pong arrived (the 30s sweep's liveness check). */
   lastPing: Date;
   upgradeReq?: any; // For backward compatibility with cookie parsing
   /** The tail of this client's message queue: its messages are handled one at a time, in arrival order (#93). */
@@ -109,6 +109,12 @@ export class WebSocketServer {
 
       ws.on("message", (data: string) => {
         void this.receiveMessage(clientId, data);
+      });
+
+      // The answer to the sweep's protocol ping. The browser sends it from its network stack,
+      // so a tab whose timers are throttled in the background still counts as alive.
+      ws.on("pong", () => {
+        client.lastPing = new Date();
       });
 
       ws.on("close", () => {
@@ -212,7 +218,7 @@ export class WebSocketServer {
 
       logger.info(`${getMessageTypeName(message.type)} Message received from ${client.sessionId}:`, data.toString());
 
-      await this.processMessage(client, message, receivedAt);
+      await this.processMessage(clientId, client, message, receivedAt);
     } catch (error) {
       logger.error(`Error parsing message from ${client.sessionId}:`, data, error);
       this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Invalid message format" }));
@@ -220,12 +226,14 @@ export class WebSocketServer {
   }
 
   private async processMessage(
+    clientId: string,
     client: IConnectedClient,
     message: IMessage<unknown>,
     receivedAt: number,
   ): Promise<void> {
-    const clientId = this.getClientIdBySessionId(client.sessionId);
-    if (!clientId) return;
+    // Answers go to the connection the message came on. Not looked up by session: a session's
+    // newer connection replaces it in sessionLookup, and an older one closing used to unmap the
+    // newer one, which then had every message dropped (#96).
 
     // IMPORTANT: Advance game time for periodic updates
     // - For ADVANCE_GAME_TIME: Periodic updates every 10s to process AI actions
@@ -1045,6 +1053,11 @@ export class WebSocketServer {
     if (!client) return;
 
     try {
+      if (!client.gameId) {
+        this.rejectNotInGame(clientId, client, "SYNC_STATE");
+        return;
+      }
+
       // Full state sync for desync recovery only
       // This advances time AND broadcasts full state
       logger.info(`SYNC_STATE received for desync recovery in game ${client.gameId}`);
@@ -1136,7 +1149,7 @@ export class WebSocketServer {
       const gameId = client.gameId;
 
       if (!gameId) {
-        logger.warn(`Planet ships checksum check without active game from ${client.sessionId}`);
+        this.rejectNotInGame(clientId, client, "PLANET_SHIPS_CHECKSUM_CHECK");
         return;
       }
 
@@ -1601,20 +1614,26 @@ export class WebSocketServer {
     // Before the first await, so messages still queued are dropped from now on
     client.closed = true;
 
+    // The session may already have a newer connection: a reconnect can open before this one's
+    // close arrives or the sweep times it out. What the session shares with that connection
+    // (sessionLookup, game-room membership, its status) is left alone (#96).
     try {
       // Check if this is a human player in an active game
       if (client.gameId && client.playerId) {
-        await this.handlePlayerDisconnection(client);
+        await this.handlePlayerDisconnection(clientId, client);
       }
 
       // Update session status
-      await Session.findOneAndUpdate({ sessionId: client.sessionId }, { connectionStatus: "disconnected" });
+      if (!this.hasOtherConnection(clientId, client.sessionId)) {
+        await Session.findOneAndUpdate({ sessionId: client.sessionId }, { connectionStatus: "disconnected" });
+      }
     } catch (error) {
       logger.error("Error handling disconnection:", error);
     } finally {
-      // Unregistered even when a database call above failed
+      // Unregistered even when a database call above failed. Checked here, after the awaits:
+      // a newer connection may have resumed the game meanwhile.
       // Remove from game room if in one
-      if (client.gameId) {
+      if (client.gameId && !this.hasOtherConnection(clientId, client.sessionId, client.gameId)) {
         const gameRoom = this.gameRooms.get(client.gameId);
         if (gameRoom) {
           gameRoom.delete(client.sessionId);
@@ -1627,18 +1646,66 @@ export class WebSocketServer {
       }
 
       this.clients.delete(clientId);
-      this.sessionLookup.delete(client.sessionId);
+      if (this.sessionLookup.get(client.sessionId) === clientId) {
+        // Another open connection of this session (say an older tab) takes over
+        const otherClientId = this.latestOtherConnection(clientId, client.sessionId);
+        if (otherClientId) {
+          this.sessionLookup.set(client.sessionId, otherClientId);
+        } else {
+          this.sessionLookup.delete(client.sessionId);
+        }
+      }
       logger.info(`Session ${client.sessionId} disconnected`);
     }
   }
 
-  private async handlePlayerDisconnection(client: IConnectedClient): Promise<void> {
+  /**
+   * Whether the session has an open connection other than `clientId`; with `gameId`, one in
+   * that game.
+   */
+  private hasOtherConnection(clientId: string, sessionId: string, gameId?: string): boolean {
+    return this.latestOtherConnection(clientId, sessionId, gameId) !== null;
+  }
+
+  /** The session's most recent open connection other than `clientId` (with `gameId`, in that game). */
+  private latestOtherConnection(clientId: string, sessionId: string, gameId?: string): string | null {
+    let latest: string | null = null;
+    // Map order is insertion order: the last match is the most recent connection
+    for (const [otherId, other] of this.clients) {
+      if (otherId === clientId || other.closed || other.sessionId !== sessionId) continue;
+      if (gameId !== undefined && other.gameId !== gameId) continue;
+      latest = otherId;
+    }
+    return latest;
+  }
+
+  /**
+   * Answers a request that needs the connection to be in a game, from one that isn't: a
+   * reconnected client that hasn't resumed yet. The error tells the client to resume, rather
+   * than leaving it waiting for an answer that never comes (#96).
+   */
+  private rejectNotInGame(clientId: string, client: IConnectedClient, request: string): void {
+    logger.warn(`${request} from ${client.sessionId} without an active game: asking it to resume`);
+    this.sendToClient(
+      clientId,
+      new Message(MESSAGE_TYPE.ERROR, {
+        error: "Not in a game: resume it first",
+        errorType: ERROR_TYPE.NOT_IN_GAME,
+      }),
+    );
+  }
+
+  private async handlePlayerDisconnection(clientId: string, client: IConnectedClient): Promise<void> {
     const game = await Game.findById(client.gameId);
     if (!game || game.status !== "in_progress") return;
 
     // Check if this is a human player
     const player = game.players?.find((p) => p.sessionId === client.sessionId);
     if (!player || player.isAI || player.destroyed) return;
+
+    // After the await: the player may have reconnected and resumed meanwhile. Then nobody is
+    // missing, and a notice would pause the others for a player who is already back.
+    if (client.gameId && this.hasOtherConnection(clientId, client.sessionId, client.gameId)) return;
 
     // Notify other players about the disconnection (don't change game state)
     await this.notifyForPlayerDisconnection(game, player);
@@ -1877,9 +1944,25 @@ export class WebSocketServer {
       const timeout = 30000; // 30 seconds
 
       for (const [clientId, client] of this.clients.entries()) {
+        if (client.closed) continue;
         if (now.getTime() - client.lastPing.getTime() > timeout) {
           logger.warn(`Session ${client.sessionId} timed out`);
-          this.handleDisconnection(clientId);
+          // Closes the socket too, so the browser sees the close and reconnects. Left open, its
+          // later messages were dropped as from an unknown client, and the game stalled (#96).
+          // terminate() emits `close`; handleDisconnection runs once either way.
+          try {
+            client.ws.terminate();
+          } catch (error) {
+            logger.error(`Error terminating timed-out session ${client.sessionId}:`, error);
+          }
+          void this.handleDisconnection(clientId);
+        } else {
+          // Its pong refreshes lastPing (see the connection handler)
+          try {
+            client.ws.ping();
+          } catch (error) {
+            logger.error(`Error pinging session ${client.sessionId}:`, error);
+          }
         }
       }
     }, 15000); // Check every 15 seconds

@@ -66,6 +66,8 @@ export enum ERROR_TYPE {
   PLAYER_NOT_FOUND = 'PLAYER_NOT_FOUND',
   UNAUTHORIZED = 'UNAUTHORIZED',
   INVALID_ACTION = 'INVALID_ACTION',
+  /** The connection isn't in the game the request is for: it must send RESUME_GAME first. */
+  NOT_IN_GAME = 'NOT_IN_GAME',
 }
 
 export enum CHAT_MESSAGE_TYPE {

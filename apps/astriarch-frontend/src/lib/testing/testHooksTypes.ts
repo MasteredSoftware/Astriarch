@@ -108,6 +108,13 @@ export interface AstriarchTestApi {
 	 * currentCycle). Event-driven; rejects after `timeoutMs`.
 	 */
 	waitForNextTick(timeoutMs: number): Promise<void>;
+	/**
+	 * Sends every mobile ship on owned planet `fromPlanetId` to `toPlanetId`, as Fleet
+	 * Command's Select All and Send Ships do. Returns how many ships were sent.
+	 */
+	sendAllMobileShips(fromPlanetId: number, toPlanetId: number): number;
+	/** The planet nearest `fromPlanetId` (by hex midpoint) that the main player doesn't own, or null. */
+	nearestPlanetNotOwned(fromPlanetId: number): number | null;
 	/** The planet's build-next-ship state, or null if the main player does not own it. */
 	buildLastShipState(planetId: number): BuildLastShipState | null;
 	/** Number of ships of StarShipType `type` on the planet in clientGameModel. */
