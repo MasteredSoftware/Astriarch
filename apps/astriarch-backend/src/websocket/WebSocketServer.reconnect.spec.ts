@@ -380,5 +380,28 @@ describe("WebSocketServer reconnects (#96)", () => {
         { type: MESSAGE_TYPE.ERROR, error: "Failed to resume game", errorType: ERROR_TYPE.RESUME_FAILED },
       ]);
     });
+
+    it("a RESUME_GAME without a gameId is answered with one RESUME_FAILED error", async () => {
+      const ws = connect("s1");
+
+      emit(ws, MESSAGE_TYPE.RESUME_GAME, {});
+      await flush();
+
+      expect(sent(ws).map(({ type, payload }) => ({ type, ...payload }))).toEqual([
+        { type: MESSAGE_TYPE.ERROR, error: "Game ID is required", errorType: ERROR_TYPE.RESUME_FAILED },
+      ]);
+      expect(room()).not.toContain("s1");
+    });
+
+    it("a START_GAME without a gameId keeps its plain error, not RESUME_FAILED", async () => {
+      const ws = connect("s1");
+
+      emit(ws, MESSAGE_TYPE.START_GAME, {});
+      await flush();
+
+      expect(sent(ws).map(({ type, payload }) => ({ type, ...payload }))).toEqual([
+        { type: MESSAGE_TYPE.ERROR, message: "Game ID is required" },
+      ]);
+    });
   });
 });

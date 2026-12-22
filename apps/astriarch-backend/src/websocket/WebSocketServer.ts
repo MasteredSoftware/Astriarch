@@ -681,7 +681,7 @@ export class WebSocketServer {
       const gameId = message.payload.gameId;
 
       if (!gameId) {
-        this.rejectResume(clientId, "Game ID is required");
+        this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Game ID is required" }));
         return;
       }
 
@@ -773,7 +773,7 @@ export class WebSocketServer {
       const gameId = payload.gameId;
 
       if (typeof gameId !== "string") {
-        this.sendToClient(clientId, new Message(MESSAGE_TYPE.ERROR, { message: "Game ID is required" }));
+        this.rejectResume(clientId, "Game ID is required");
         return;
       }
 
