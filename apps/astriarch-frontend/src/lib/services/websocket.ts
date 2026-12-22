@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import {
 	MESSAGE_TYPE,
+	ERROR_TYPE,
 	Message,
 	type IMessage,
 	type IGame,
@@ -96,6 +97,30 @@ class WebSocketService {
 	private isConnecting = false;
 	private pingInterval: number | null = null;
 	private readonly pingIntervalMs = 20000; // 20 seconds (less than backend's 30s timeout)
+	/**
+	 * How long a ping may go unanswered before the socket counts as dead. A socket whose
+	 * connection died silently stays OPEN, and everything sent on it is lost (#96).
+	 */
+	private readonly pongTimeoutMs = 15000;
+	private pongTimeout: number | null = null;
+	/** When the socket last delivered a message (serverClock.localNow()): any message shows it is alive. */
+	private lastReceivedAt = 0;
+	/** Whether a socket has been open before: the next one to open is a reconnect. */
+	private hasConnected = false;
+	/**
+	 * A RESUME_GAME sent after a reconnect (or a NOT_IN_GAME answer) has not been answered yet.
+	 * Its answer replaces the model as a full sync, and keeps the view and the selection.
+	 * A failed resume (RESUME_FAILED, or an answer without a model) also clears it, so a later
+	 * NOT_IN_GAME resumes again. See resumeFailureShown for how repeated failures are reported.
+	 */
+	private rejoiningAfterReconnect = false;
+	/**
+	 * A failed reconnect resume has been shown on this socket. Later failures in a row are only
+	 * logged, until a resume succeeds or the socket closes (#96).
+	 */
+	private resumeFailureShown = false;
+	/** When an unanswered command last asked for a state sync, so several don't ask at once. */
+	private lastUnansweredSyncAt = -Infinity;
 	private gameSyncInterval: number | null = null;
 	private readonly gameSyncIntervalMs = 10000; // 10 seconds for game state synchronization
 	/**
@@ -206,10 +231,14 @@ class WebSocketService {
 				try {
 					this.ws = new WebSocket(wsUrl);
 
-					this.ws.onopen = () => {
+					const ws = this.ws;
+					ws.onopen = () => {
 						console.log('WebSocket connected');
 						this.isConnecting = false;
 						this.reconnectAttempts = 0;
+						this.lastReceivedAt = serverClock.localNow();
+						const isReconnect = this.hasConnected;
+						this.hasConnected = true;
 						this.gameStore.setConnected(true);
 
 						// Start the ping interval to keep the session alive
@@ -223,16 +252,20 @@ class WebSocketService {
 						// usually measured before a game starts or a resumed game's state arrives
 						this.messageQueue.unshift(new Message(MESSAGE_TYPE.PING, {}));
 
+						// A new connection isn't in the game until it resumes it (#96)
+						if (isReconnect) this.rejoinGameAfterReconnect();
+
 						// Process queued messages using the queue system
 						this.processNextOutgoingMessage();
 
 						resolve();
 					};
 
-					this.ws.onmessage = (event) => {
+					ws.onmessage = (event) => {
 						// Before queueing: clock sync measures the round trip to here, on the clock the
 						// request was stamped with (the monotonic clock, see serverClock.ts)
 						const receivedAt = serverClock.localNow();
+						this.lastReceivedAt = receivedAt;
 						try {
 							const message: IMessage<unknown> = JSON.parse(event.data);
 							serverClock.addAnswer(message, receivedAt);
@@ -243,21 +276,9 @@ class WebSocketService {
 						}
 					};
 
-					this.ws.onclose = () => {
-						console.log('WebSocket disconnected');
-						this.isConnecting = false;
-						this.gameStore.setConnected(false);
-						this.stopPingInterval();
-						this.stopGameSyncInterval();
-						// A time advance sent on this socket will never be answered
-						this.timeAdvance.reset();
-						// An auto-queue already sent on this socket may never be answered; one still
-						// in the outgoing queue is sent after reconnecting.
-						this.autoQueue.onSocketClosed((commandId) => this.isCommandUnsent(commandId));
-						this.attemptReconnect();
-					};
+					ws.onclose = () => this.onSocketClosed(ws);
 
-					this.ws.onerror = (error) => {
+					ws.onerror = (error) => {
 						console.error('WebSocket error:', error);
 						this.isConnecting = false;
 						this.gameStore.addNotification({
@@ -273,6 +294,72 @@ class WebSocketService {
 				}
 			});
 		});
+	}
+
+	/** A socket closed, or was found dead (see dropDeadSocket): reconnect. Once per socket. */
+	private onSocketClosed(ws: WebSocket) {
+		if (this.ws !== ws) return;
+		console.log('WebSocket disconnected');
+		this.ws = null;
+		this.isConnecting = false;
+		this.gameStore.setConnected(false);
+		this.stopPingInterval();
+		this.stopGameSyncInterval();
+		// A time advance sent on this socket will never be answered
+		this.timeAdvance.reset();
+		// An auto-queue already sent on this socket may never be answered; one still
+		// in the outgoing queue is sent after reconnecting.
+		this.autoQueue.onSocketClosed((commandId) => this.isCommandUnsent(commandId));
+		// A resume sent on this socket will never be answered; the next connection resumes again
+		this.rejoiningAfterReconnect = false;
+		this.resumeFailureShown = false;
+		this.attemptReconnect();
+	}
+
+	/**
+	 * The socket stopped delivering anything, though it still reads OPEN: its connection died
+	 * without a close. Closing it could wait for a close handshake that never comes, so it is
+	 * dropped at once and the service reconnects.
+	 */
+	private dropDeadSocket(ws: WebSocket) {
+		if (this.ws !== ws) return;
+		console.warn(`No answer from the server for ${this.pongTimeoutMs}ms - reconnecting`);
+		ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+		try {
+			ws.close();
+		} catch (error) {
+			console.warn('Error closing a dead socket:', error);
+		}
+		this.onSocketClosed(ws);
+	}
+
+	/** Whether the player is in a running game, which a new connection must resume. */
+	private isInRunningGame(): boolean {
+		const state = get(this.gameStore);
+		return !!state.gameId && state.currentView === 'game' && !state.gameOver;
+	}
+
+	/**
+	 * Resumes the current game on a new connection (#96). Sent after the messages already
+	 * queued: commands sent while disconnected reach the server first, so the resumed model
+	 * includes them.
+	 */
+	private rejoinGameAfterReconnect() {
+		if (!this.isInRunningGame() || this.rejoiningAfterReconnect) return;
+		const gameId = this.getCurrentGameId()!;
+		console.log('Reconnected - resuming game', gameId);
+		this.rejoiningAfterReconnect = true;
+		this.send(new Message(MESSAGE_TYPE.RESUME_GAME, { gameId }));
+	}
+
+	/** A resume failed: end it. Returns whether to tell the player (once per reconnect failure streak). */
+	private endFailedResume(): boolean {
+		const reconnecting = this.rejoiningAfterReconnect;
+		this.rejoiningAfterReconnect = false;
+		if (!reconnecting) return true;
+		if (this.resumeFailureShown) return false;
+		this.resumeFailureShown = true;
+		return true;
 	}
 
 	private attemptReconnect() {
@@ -874,6 +961,9 @@ class WebSocketService {
 						sessionId?: string;
 					};
 					if (payload.clientGameModel) {
+						const rejoined = this.rejoiningAfterReconnect;
+						this.rejoiningAfterReconnect = false;
+						this.resumeFailureShown = false;
 						this.gameStore.setCurrentView('game');
 						// The resumed model replaces any launches pending from before
 						clearPendingLaunches();
@@ -887,15 +977,27 @@ class WebSocketService {
 						const clientGameState = payload.clientGameModel as ClientModelData;
 						// Keep switches the resumed model doesn't include yet (sent after it was read)
 						gameActions.dropGameSpeedSwitchesThrough(clientGameState.lastSnapshotTime);
+						const previousClientGameModel = get(clientGameModel);
+						if (rejoined) {
+							// Commands queued behind the resume used fleet ids past the resumed model's
+							preserveNextFleetId(previousClientGameModel, clientGameState);
+							this.replaceModelAfterReconnect();
+						}
 						clientGameModel.set(clientGameState);
 
-						// Don't automatically set game as running - wait for server to tell us
-						// if the game is paused or resumed based on player connectivity
-						gameActions.selectHomePlanet();
+						if (rejoined) {
+							// Same game, same view: keep the player's selection
+							this.autoQueue.onFullSync(previousClientGameModel, clientGameState);
+							this.requestAutoQueueCheck();
+						} else {
+							// Don't automatically set game as running - wait for server to tell us
+							// if the game is paused or resumed based on player connectivity
+							gameActions.selectHomePlanet();
+						}
 
 						this.gameStore.addNotification({
 							type: 'success',
-							message: 'Rejoined game successfully!',
+							message: rejoined ? 'Reconnected to the server' : 'Rejoined game successfully!',
 							timestamp: Date.now()
 						});
 
@@ -911,11 +1013,13 @@ class WebSocketService {
 						// Start game sync interval if this player is the host and game is in progress
 						this.startGameSyncInterval();
 					} else {
-						this.gameStore.addNotification({
-							type: 'error',
-							message: 'Failed to resume game - invalid response',
-							timestamp: Date.now()
-						});
+						if (this.endFailedResume()) {
+							this.gameStore.addNotification({
+								type: 'error',
+								message: 'Failed to resume game - invalid response',
+								timestamp: Date.now()
+							});
+						}
 					}
 				} else {
 					console.warn('Unexpected RESUME_GAME payload format:', message.payload);
@@ -1447,6 +1551,24 @@ class WebSocketService {
 					const errorMessage =
 						message.payload.message || message.payload.error || 'An error occurred';
 
+					// This connection isn't in the game (it reconnected without resuming): resume it
+					// rather than wait for an answer that won't come (#96)
+					if (message.payload.errorType === ERROR_TYPE.NOT_IN_GAME) {
+						console.warn('Server says this connection is not in the game - resuming it');
+						this.rejoinGameAfterReconnect();
+						break;
+					}
+
+					// The pending resume failed: end it so a later NOT_IN_GAME resumes again (#96).
+					// A reconnect resume that keeps failing is shown once per streak; the rest are only logged.
+					// Otherwise falls through to the generic notification below.
+					if (message.payload.errorType === ERROR_TYPE.RESUME_FAILED) {
+						if (!this.endFailedResume()) {
+							console.warn('Resume failed again:', errorMessage);
+							break;
+						}
+					}
+
 					// Check if this error is for a command we optimistically applied
 					const errorCommandId = message.payload.commandId;
 					const hasPendingOptimisticCommand =
@@ -1927,6 +2049,35 @@ class WebSocketService {
 		this.autoQueue.process();
 	}
 
+	/**
+	 * A command was applied here but the server never answered it: it may never have arrived
+	 * (#96). Without a sync its optimistic effect stays for good, such as a fleet that flies
+	 * but never lands. While disconnected, or with the command still queued, the resume after
+	 * reconnecting syncs instead.
+	 */
+	private syncAfterUnansweredCommand(commandId: string) {
+		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+		if (this.isCommandUnsent(commandId) || this.rejoiningAfterReconnect) return;
+		if (!this.isInRunningGame()) return;
+		const now = serverClock.localNow();
+		if (now - this.lastUnansweredSyncAt < 10000) return;
+		this.lastUnansweredSyncAt = now;
+		console.warn(`Command [${commandId}] was never answered - syncing with the server`);
+		this.requestStateSync();
+	}
+
+	/**
+	 * Before a resumed model replaces this one after a reconnect: it is a full sync, like
+	 * GAME_STATE_UPDATE. Every command sent before the resume was handled before it (or lost),
+	 * so the resumed model has its effect, and no event for it will come. Commands sent after
+	 * the resume are applied from their events.
+	 */
+	private replaceModelAfterReconnect() {
+		this.pendingCommands.clear();
+		this.timeAdvance.dropDeferred();
+		gameActions.clearAllPendingArrivalFleets();
+	}
+
 	/** Whether a GAME_COMMAND with this commandId is still waiting in the outgoing queue. */
 	private isCommandUnsent(commandId: string): boolean {
 		return this.messageQueue.some(
@@ -2015,6 +2166,7 @@ class WebSocketService {
 						this.autoQueue.onUnanswered(command.commandId);
 						this.autoQueue.process();
 					}
+					this.syncAfterUnansweredCommand(command.commandId);
 				}
 			}, 10000);
 			return command.commandId;
@@ -2189,17 +2341,37 @@ class WebSocketService {
 	private startPingInterval() {
 		this.stopPingInterval(); // Clear any existing interval
 		this.pingInterval = window.setInterval(() => {
-			if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+			const ws = this.ws;
+			if (ws && ws.readyState === WebSocket.OPEN) {
 				console.log('Sending ping to keep session alive');
 				this.send(new Message(MESSAGE_TYPE.PING, {}));
+				this.armPongTimeout(ws);
 			}
 		}, this.pingIntervalMs);
+	}
+
+	/**
+	 * Drops the socket if nothing arrives within pongTimeoutMs of this ping. Any message
+	 * counts, not only the PONG. Measured from when the ping went out, so a background tab
+	 * whose timers run late doesn't count its own delay against the server.
+	 */
+	private armPongTimeout(ws: WebSocket) {
+		if (this.pongTimeout !== null) return;
+		const pingSentAt = serverClock.localNow();
+		this.pongTimeout = window.setTimeout(() => {
+			this.pongTimeout = null;
+			if (this.lastReceivedAt < pingSentAt) this.dropDeadSocket(ws);
+		}, this.pongTimeoutMs);
 	}
 
 	private stopPingInterval() {
 		if (this.pingInterval !== null) {
 			window.clearInterval(this.pingInterval);
 			this.pingInterval = null;
+		}
+		if (this.pongTimeout !== null) {
+			window.clearTimeout(this.pongTimeout);
+			this.pongTimeout = null;
 		}
 	}
 

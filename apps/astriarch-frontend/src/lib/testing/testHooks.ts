@@ -399,6 +399,44 @@ export function waitForBuildQueueLength(
 	);
 }
 
+/** Sends every mobile ship on `fromPlanetId` to `toPlanetId`; returns how many were sent. */
+function sendAllMobileShips(fromPlanetId: number, toPlanetId: number): number {
+	const planet = get(clientGameModel)?.mainPlayerOwnedPlanets[fromPlanetId];
+	if (!planet) throw new Error(`planet ${fromPlanetId} is not owned by the main player`);
+	const shipsByType = {
+		scouts: [] as string[],
+		destroyers: [] as string[],
+		cruisers: [] as string[],
+		battleships: [] as string[]
+	};
+	for (const ship of planet.planetaryFleet.starships) {
+		if (ship.type === StarShipType.Scout) shipsByType.scouts.push(ship.id);
+		else if (ship.type === StarShipType.Destroyer) shipsByType.destroyers.push(ship.id);
+		else if (ship.type === StarShipType.Cruiser) shipsByType.cruisers.push(ship.id);
+		else if (ship.type === StarShipType.Battleship) shipsByType.battleships.push(ship.id);
+	}
+	const count = Object.values(shipsByType).reduce((n, ids) => n + ids.length, 0);
+	if (count > 0) webSocketService.sendShips(fromPlanetId, toPlanetId, shipsByType);
+	return count;
+}
+
+export function nearestPlanetNotOwnedOf(
+	cgm: ClientModelData | null,
+	fromPlanetId: number
+): number | null {
+	const planets = cgm?.clientPlanets ?? [];
+	const from = planets.find((p) => p.id === fromPlanetId)?.boundingHexMidPoint;
+	if (!cgm || !from) return null;
+	const owned = new Set(cgm.mainPlayer.ownedPlanetIds);
+	let nearest: { id: number; d: number } | null = null;
+	for (const p of planets) {
+		if (owned.has(p.id) || !p.boundingHexMidPoint) continue;
+		const d = Math.hypot(p.boundingHexMidPoint.x - from.x, p.boundingHexMidPoint.y - from.y);
+		if (!nearest || d < nearest.d) nearest = { id: p.id, d };
+	}
+	return nearest?.id ?? null;
+}
+
 export function installTestHooks(): void {
 	if (window.__astriarchTest) return;
 	const recorder = createFleetViewRecorder({
@@ -430,6 +468,9 @@ export function installTestHooks(): void {
 		waitForTaskNotification: (type, planetId, timeoutMs) =>
 			waitForTaskNotification(clientGameModel, type, planetId, timeoutMs),
 		waitForNextTick: (timeoutMs) => waitForNextTick(clientGameModel, timeoutMs),
+		sendAllMobileShips,
+		nearestPlanetNotOwned: (fromPlanetId) =>
+			nearestPlanetNotOwnedOf(get(clientGameModel), fromPlanetId),
 		buildLastShipState: (planetId) => buildLastShipStateOf(get(clientGameModel), planetId),
 		starshipTypeCount: (planetId, type) =>
 			starshipTypeCountOf(get(clientGameModel), planetId, type),
