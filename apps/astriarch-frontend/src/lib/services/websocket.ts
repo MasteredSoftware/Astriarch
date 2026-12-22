@@ -111,9 +111,14 @@ class WebSocketService {
 	 * A RESUME_GAME sent after a reconnect (or a NOT_IN_GAME answer) has not been answered yet.
 	 * Its answer replaces the model as a full sync, and keeps the view and the selection.
 	 * A failed resume (RESUME_FAILED, or an answer without a model) also clears it, so a later
-	 * NOT_IN_GAME resumes again.
+	 * NOT_IN_GAME resumes again. See resumeFailureShown for how repeated failures are reported.
 	 */
 	private rejoiningAfterReconnect = false;
+	/**
+	 * A failed reconnect resume has been shown on this socket. Later failures in a row are only
+	 * logged, until a resume succeeds or the socket closes (#96).
+	 */
+	private resumeFailureShown = false;
 	/** When an unanswered command last asked for a state sync, so several don't ask at once. */
 	private lastUnansweredSyncAt = -Infinity;
 	private gameSyncInterval: number | null = null;
@@ -307,6 +312,7 @@ class WebSocketService {
 		this.autoQueue.onSocketClosed((commandId) => this.isCommandUnsent(commandId));
 		// A resume sent on this socket will never be answered; the next connection resumes again
 		this.rejoiningAfterReconnect = false;
+		this.resumeFailureShown = false;
 		this.attemptReconnect();
 	}
 
@@ -344,6 +350,16 @@ class WebSocketService {
 		console.log('Reconnected - resuming game', gameId);
 		this.rejoiningAfterReconnect = true;
 		this.send(new Message(MESSAGE_TYPE.RESUME_GAME, { gameId }));
+	}
+
+	/** A resume failed: end it. Returns whether to tell the player (once per reconnect failure streak). */
+	private endFailedResume(): boolean {
+		const reconnecting = this.rejoiningAfterReconnect;
+		this.rejoiningAfterReconnect = false;
+		if (!reconnecting) return true;
+		if (this.resumeFailureShown) return false;
+		this.resumeFailureShown = true;
+		return true;
 	}
 
 	private attemptReconnect() {
@@ -947,6 +963,7 @@ class WebSocketService {
 					if (payload.clientGameModel) {
 						const rejoined = this.rejoiningAfterReconnect;
 						this.rejoiningAfterReconnect = false;
+						this.resumeFailureShown = false;
 						this.gameStore.setCurrentView('game');
 						// The resumed model replaces any launches pending from before
 						clearPendingLaunches();
@@ -996,12 +1013,13 @@ class WebSocketService {
 						// Start game sync interval if this player is the host and game is in progress
 						this.startGameSyncInterval();
 					} else {
-						this.rejoiningAfterReconnect = false;
-						this.gameStore.addNotification({
-							type: 'error',
-							message: 'Failed to resume game - invalid response',
-							timestamp: Date.now()
-						});
+						if (this.endFailedResume()) {
+							this.gameStore.addNotification({
+								type: 'error',
+								message: 'Failed to resume game - invalid response',
+								timestamp: Date.now()
+							});
+						}
 					}
 				} else {
 					console.warn('Unexpected RESUME_GAME payload format:', message.payload);
@@ -1542,9 +1560,13 @@ class WebSocketService {
 					}
 
 					// The pending resume failed: end it so a later NOT_IN_GAME resumes again (#96).
-					// Falls through to the generic notification below.
+					// A reconnect resume that keeps failing is shown once per streak; the rest are only logged.
+					// Otherwise falls through to the generic notification below.
 					if (message.payload.errorType === ERROR_TYPE.RESUME_FAILED) {
-						this.rejoiningAfterReconnect = false;
+						if (!this.endFailedResume()) {
+							console.warn('Resume failed again:', errorMessage);
+							break;
+						}
 					}
 
 					// Check if this error is for a command we optimistically applied

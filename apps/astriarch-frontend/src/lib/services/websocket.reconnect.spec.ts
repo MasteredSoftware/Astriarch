@@ -347,6 +347,62 @@ describe('WebSocketService reconnects (#96)', () => {
 
 			expect(second.types()).toContain(MESSAGE_TYPE.SYNC_STATE);
 		});
+
+		describe('the error toast', () => {
+			const notInGame = { error: 'Not in a game', errorType: ERROR_TYPE.NOT_IN_GAME };
+			const toasts = (gameStore: { notifications: Parameters<typeof get>[0] }) =>
+				(get(gameStore.notifications) as { type: string; message: string }[]).filter(
+					(n) => n.type === 'error' && n.message === 'Failed to resume game'
+				).length;
+
+			it('is shown once for failures in a row', async () => {
+				const { gameStore, second } = await reconnected();
+
+				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				second.answer(MESSAGE_TYPE.ERROR, notInGame);
+				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				await flush();
+
+				expect(resumes(second)).toBe(2);
+				expect(toasts(gameStore)).toBe(1);
+			});
+
+			it('is shown again after a resume succeeds', async () => {
+				const { gameStore, second } = await reconnected();
+
+				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				second.answer(MESSAGE_TYPE.ERROR, notInGame);
+				second.answer(MESSAGE_TYPE.RESUME_GAME, { clientGameModel: model(1) });
+				second.answer(MESSAGE_TYPE.ERROR, notInGame);
+				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				await flush();
+
+				expect(toasts(gameStore)).toBe(2);
+			});
+
+			it('is shown again on the next connection', async () => {
+				const { gameStore, second } = await reconnected();
+
+				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				second.closedByPeer();
+				const third = await reconnect();
+				third.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				await flush();
+
+				expect(toasts(gameStore)).toBe(2);
+			});
+
+			it("is shown every time for a failed resume that wasn't after a reconnect", async () => {
+				const { gameStore } = await inGame();
+				const ws = FakeWebSocket.last;
+
+				ws.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				ws.answer(MESSAGE_TYPE.ERROR, resumeFailed);
+				await flush();
+
+				expect(toasts(gameStore)).toBe(2);
+			});
+		});
 	});
 
 	describe('a command the server never answers', () => {
