@@ -1760,11 +1760,7 @@ export class WebSocketServer {
     if (result?.success && result.game) {
       const advancedGame = result.game;
       const leaver = advancedGame.players?.find((p) => p.sessionId === client.sessionId);
-      if (
-        advancedGame.status !== "in_progress" ||
-        result.gameEndConditions?.gameEnded ||
-        leaver?.destroyed
-      ) {
+      if (advancedGame.status !== "in_progress" || result.gameEndConditions?.gameEnded || leaver?.destroyed) {
         return;
       }
     }
