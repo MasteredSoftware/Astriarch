@@ -22,14 +22,23 @@ const FALLBACK_BACKEND_WS_URL = 'ws://localhost:8001';
  * same origin as the page (the Docker frontend's nginx proxies /api and /ws to it).
  * This lets players on a LAN open http://<host-ip>:3000 with no config changes.
  */
-function sameOriginHttpUrl(): string {
-	return browser ? window.location.origin : FALLBACK_BACKEND_HTTP_URL;
-}
-
-function sameOriginWsUrl(): string {
-	if (!browser) return FALLBACK_BACKEND_WS_URL;
-	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-	return `${protocol}//${window.location.host}/ws`;
+export function resolveBackendUrls(
+	publicEnv: {
+		PUBLIC_BACKEND_HTTP_URL: string | undefined;
+		PUBLIC_BACKEND_WS_URL: string | undefined;
+	},
+	location: Pick<Location, 'origin' | 'protocol' | 'host'> | undefined
+): { httpUrl: string; wsUrl: string } {
+	const sameOriginHttpUrl = location ? location.origin : FALLBACK_BACKEND_HTTP_URL;
+	let sameOriginWsUrl = FALLBACK_BACKEND_WS_URL;
+	if (location) {
+		const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+		sameOriginWsUrl = `${protocol}//${location.host}/ws`;
+	}
+	return {
+		httpUrl: publicEnv.PUBLIC_BACKEND_HTTP_URL || sameOriginHttpUrl,
+		wsUrl: publicEnv.PUBLIC_BACKEND_WS_URL || sameOriginWsUrl
+	};
 }
 
 /**
@@ -38,8 +47,10 @@ function sameOriginWsUrl(): string {
  */
 function createEnvironmentConfig(): EnvironmentConfig {
 	// Get backend URLs from environment variables
-	const backendHttpUrl = env['PUBLIC_BACKEND_HTTP_URL'] || sameOriginHttpUrl();
-	const backendWsUrl = env['PUBLIC_BACKEND_WS_URL'] || sameOriginWsUrl();
+	const { httpUrl: backendHttpUrl, wsUrl: backendWsUrl } = resolveBackendUrls(
+		env,
+		browser ? window.location : undefined
+	);
 
 	// Determine environment
 	const isDev = env['PUBLIC_NODE_ENV'] === 'development' || (!env['PUBLIC_NODE_ENV'] && browser);
