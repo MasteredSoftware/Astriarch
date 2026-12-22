@@ -48,16 +48,22 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # Docker's embedded DNS. Together with the variable upstreams below, nginx looks the
+    # backend name up again (valid=10s) so a recreated backend container is picked up.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
     # Proxy the backend so the browser only needs this origin (no CORS, no host config)
     location /api/ {
-        proxy_pass http://astriarch-backend:8001;
+        set \$backend_upstream http://astriarch-backend:8001;
+        proxy_pass \$backend_upstream;
         proxy_set_header Host \$host;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
 
     location = /ws {
-        proxy_pass http://astriarch-backend:8001;
+        set \$backend_upstream http://astriarch-backend:8001;
+        proxy_pass \$backend_upstream;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection \$connection_upgrade;
