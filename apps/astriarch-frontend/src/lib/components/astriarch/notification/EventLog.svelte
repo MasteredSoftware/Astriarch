@@ -41,8 +41,9 @@
 	const entries = $derived(recentEntries($activityLog));
 	const newest = $derived(entries.at(-1));
 
-	// Entries that arrived before the log mounted (e.g. on a view switch) do not flash.
-	const mountedAt = Date.now();
+	// Only entries that arrive while the log is open flash: not those from before it mounted
+	// (e.g. on a view switch), nor older ones redrawn when it is expanded again.
+	let flashSince = $state(Date.now());
 	let previousNewestId: string | undefined;
 
 	// Runs when the newest entry changes (a new event), not on a timer.
@@ -85,6 +86,7 @@
 
 	function toggleCollapsed() {
 		collapsed = !collapsed;
+		if (!collapsed) flashSince = Date.now();
 		if (browser) localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
 	}
 
@@ -220,7 +222,7 @@
 					aria-live="polite"
 				>
 					{#each entries as entry (entry.id)}
-						<li class:flash={isUrgentEntry(entry) && entry.timestamp >= mountedAt}>
+						<li class:flash={isUrgentEntry(entry) && entry.timestamp >= flashSince}>
 							<button
 								type="button"
 								data-testid="event-log-entry"

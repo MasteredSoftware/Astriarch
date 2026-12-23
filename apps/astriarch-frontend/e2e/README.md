@@ -115,7 +115,7 @@ The test fails immediately with `ISSUE #83: each_key_duplicate after capturing p
 
 It attaches `scenario-g-timeline.json`, which holds the setup result, websocket frames and client events, console output, task snapshots before and after, and Fleet Command samples recorded from Send onwards. If `each_key_duplicate` fired, it also adds an `issue-80-observation` annotation. That annotation says what the Fleet Command view did after the error.
 
-The test page hook also exposes `taskNotifications()`, which lists (type, planetId) pairs in panel order, and `allStarshipIds()`, which covers every owned planet's ships plus fleets in transit. The task panel shows one group per task type, `data-testid="task-group"` with `data-task-type` and `data-planet-ids` (comma-separated, in display order); the scenario reads its DOM tasks from those.
+The test page hook also exposes `taskNotifications()`, which lists (type, planetId) pairs in panel order, and `allStarshipIds()`, which covers every owned planet's ships plus fleets in transit. The task panel shows one group per task type, `data-testid="task-group"` with `data-task-type` and `data-planet-ids` (comma-separated, in display order); the scenario opens every group with a `task-group-toggle` and reads its rendered `task-item` rows, and reads a group with one planet from `data-planet-ids`.
 
 ## Scenario I: Build Next Ship Auto-Queue
 

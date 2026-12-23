@@ -106,13 +106,28 @@ function describePageState(s: PageState): string {
 const pairKey = (t: TaskNotificationSample) => `${t.type}:${t.planetId}`;
 const sorted = (ids: string[]) => [...ids].sort();
 
-function readDomTasks(page: Page): Promise<TaskNotificationSample[]> {
-	// The panel groups tasks by type (#115); each group lists its planets in data-planet-ids.
+/**
+ * The tasks the panel renders. The panel groups tasks by type (#115): a group with several
+ * planets is opened so its keyed task-item rows render (a duplicate key would break them,
+ * #83) and those rows are read; a group with one planet has no list, so its one id is read.
+ */
+async function readDomTasks(page: Page): Promise<TaskNotificationSample[]> {
+	await page
+		.locator('[data-testid="task-group-toggle"][aria-expanded="false"]')
+		.evaluateAll((els) => els.forEach((el) => (el as HTMLElement).click()));
 	return page.locator('[data-testid="task-group"]').evaluateAll((els) =>
 		els.flatMap((el) => {
 			const type = Number(el.getAttribute('data-task-type'));
-			const ids = el.getAttribute('data-planet-ids') ?? '';
-			return ids === '' ? [] : ids.split(',').map((id) => ({ type, planetId: Number(id) }));
+			if (el.querySelector('[data-testid="task-group-toggle"]')) {
+				// Several planets: only rendered rows count, so a list that has not opened yet
+				// reads as missing tasks and the caller polls again.
+				return Array.from(el.querySelectorAll('[data-testid="task-item"]')).map((row) => ({
+					type: Number(row.getAttribute('data-task-type')),
+					planetId: Number(row.getAttribute('data-planet-id'))
+				}));
+			}
+			const id = el.getAttribute('data-planet-ids') ?? '';
+			return id === '' ? [] : [{ type, planetId: Number(id) }];
 		})
 	);
 }
@@ -417,7 +432,7 @@ test.describe('Scenario G — large fleet captures the AI home planet (#83)', ()
 				.toEqual(sorted(await page.evaluate((t) => window.__astriarchTest!.mobileShipIds(t), T)));
 
 			// 5. The task panel renders the model's tasks, each (type, planet) once, including
-			//    the pair whose old key collided.
+			//    the pair whose old key collided. readDomTasks opens every group to read its rows.
 			await expect
 				.poll(async () => {
 					const dom = sorted((await readDomTasks(page)).map(pairKey));

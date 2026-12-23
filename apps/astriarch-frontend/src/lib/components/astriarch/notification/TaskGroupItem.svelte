@@ -12,6 +12,12 @@
 	let expanded = $state(false);
 
 	const isGroup = $derived(group.tasks.length > 1);
+
+	// Close the list when the group drops to one planet, so it does not reopen by itself
+	// when a second planet joins.
+	$effect(() => {
+		if (!isGroup) expanded = false;
+	});
 	const first = $derived(group.tasks[0]);
 	const color = $derived(getTaskNotificationColor(group.type));
 	const label = $derived(getShortTaskLabel(group.type));
