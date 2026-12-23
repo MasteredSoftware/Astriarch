@@ -30,6 +30,7 @@
 	} from '#lib/components/astriarch/index.ts';
 	import NotificationItem from '#lib/components/astriarch/notification/NotificationItem.svelte';
 	import TaskNotificationPanel from '#lib/components/astriarch/notification/TaskNotificationPanel.svelte';
+	import EventLog from '#lib/components/astriarch/notification/EventLog.svelte';
 	import { Logo } from '#lib/components/atoms/index.ts';
 
 	// Import game view components
@@ -59,6 +60,12 @@
 
 	// Computed values
 	const gameStarted = $derived($clientGameModel !== null);
+	const inGameView = $derived(gameStarted && multiplayerState?.currentView === 'game');
+	// In a game, events go to the event log; only errors (feedback on what you just did)
+	// still pop up as toasts. Elsewhere (lobby) every notification is a toast (#115).
+	const toasts = $derived(
+		(inGameView ? $notifications.filter((n) => n.type === 'error') : $notifications).slice(-3)
+	);
 
 	$effect(() => {
 		if (browser && !GalaxyCanvas) {
@@ -184,20 +191,6 @@
 				MAIN_NAVIGATION_PRIORITY
 			);
 		}
-
-		// Debug: Add a test notification to see if the system works
-		multiplayerGameStore.addNotification({
-			type: 'info',
-			message: 'Welcome to Astriarch! Event system is active.',
-			timestamp: Date.now()
-		});
-
-		// Debug: Log notifications store changes
-		const unsubscribe = notifications.subscribe((notifs) => {
-			console.log('Notifications updated:', notifs);
-		});
-
-		return () => unsubscribe();
 	});
 
 	// Keep multiplayerState reactive by subscribing to the store
@@ -428,6 +421,11 @@
 						<div class="absolute top-4 right-4 z-20">
 							<TaskNotificationPanel />
 						</div>
+
+						<!-- Event Log - Bottom Left of canvas -->
+						<div class="absolute bottom-4 left-4 z-20 max-w-[calc(100%-2rem)]">
+							<EventLog />
+						</div>
 					</div>
 
 					<!-- Right Sidebar with Navigation and View Panel -->
@@ -481,6 +479,15 @@
 						<!-- Task Notifications Panel - Top Right -->
 						<div class="absolute top-4 right-4 z-20">
 							<TaskNotificationPanel />
+						</div>
+
+						<!-- Event Log - just above the bottom-half view panel -->
+						<div
+							class="absolute left-4 z-20 max-w-[calc(100%-2rem)]"
+							style="bottom: calc(50% + 1.5rem);"
+						>
+							<!-- Collapsed by default: the canvas is only half the screen here -->
+							<EventLog defaultCollapsed />
 						</div>
 
 						<!-- Overlay Panels for different views -->
@@ -577,35 +584,23 @@
 		/>
 	{/if}
 
-	<!-- Notifications Panel -->
-	{#if $notifications.length > 0}
+	<!-- Toasts: errors in a game, everything elsewhere -->
+	{#if toasts.length > 0}
 		<div
 			class="fixed z-20 max-w-sm space-y-2"
-			class:right-4={$layoutMode === 'portrait' || multiplayerState?.currentView !== 'game'}
+			class:right-4={$layoutMode === 'portrait' || !inGameView}
 			class:bottom-4={true}
-			style={$layoutMode === 'landscape' && multiplayerState?.currentView === 'game'
+			style={$layoutMode === 'landscape' && inGameView
 				? `right: calc(600px + 1rem); bottom: 1rem;`
 				: undefined}
 		>
-			{#each $notifications.slice(-5) as notification (notification.id)}
+			{#each toasts as notification (notification.id)}
 				<NotificationItem
 					{notification}
 					testid={notification.type === 'error' ? 'notification-error' : undefined}
 					onDismiss={() => multiplayerGameStore.dismissNotification(notification.id)}
 				/>
 			{/each}
-		</div>
-	{:else}
-		<!-- Debug: Show when no notifications -->
-		<div
-			class="fixed z-20 text-xs text-gray-400"
-			class:right-4={$layoutMode === 'portrait' || multiplayerState?.currentView !== 'game'}
-			class:bottom-4={true}
-			style={$layoutMode === 'landscape' && multiplayerState?.currentView === 'game'
-				? `right: calc(600px + 1rem); bottom: 1rem;`
-				: undefined}
-		>
-			No notifications ({$notifications.length})
 		</div>
 	{/if}
 </main>

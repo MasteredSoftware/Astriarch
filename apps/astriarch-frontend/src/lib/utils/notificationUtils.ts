@@ -29,6 +29,18 @@ export interface UINotification {
 	message: string;
 	timestamp: number;
 	duration?: number;
+	planetId?: number;
+	planetName?: string;
+}
+
+/** The planet an engine notification or event is about, if its data names one. */
+export function planetRefOf(data: unknown): { planetId?: number; planetName?: string } {
+	if (!data || typeof data !== 'object') return {};
+	const { planetId, planetName } = data as { planetId?: unknown; planetName?: unknown };
+	return {
+		...(typeof planetId === 'number' ? { planetId } : {}),
+		...(typeof planetName === 'string' ? { planetName } : {})
+	};
 }
 
 /**
@@ -131,7 +143,8 @@ export function convertClientNotificationToUINotification(
 	return {
 		type: notificationType,
 		message,
-		timestamp: Date.now()
+		timestamp: Date.now(),
+		...planetRefOf(notification.data)
 	};
 }
 

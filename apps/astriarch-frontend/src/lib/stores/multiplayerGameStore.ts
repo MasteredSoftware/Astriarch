@@ -71,6 +71,9 @@ export interface GameNotification {
 	actionText?: string;
 	actionType?: string;
 	duration?: number; // Duration in milliseconds before auto-removal (default: 5000ms)
+	// The planet the notification is about, if any (links it in the event log and activity view)
+	planetId?: number;
+	planetName?: string;
 	// Enhanced data for activity store
 	clientEvent?: ClientEvent;
 	conflictData?: PlanetaryConflictData;

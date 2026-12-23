@@ -201,5 +201,6 @@ The scenarios rely on these stable selectors:
 - Konva node name `fleet-icon` (with the `fleetId` attribute) on the galaxy canvas `fleet` layer, one per drawn fleet
 - `task-group` (with `data-task-type` and `data-planet-ids`, one per task type that has tasks); inside it `task-group-next` (selects the next planet) and, for two or more planets, `task-group-toggle`
 - `task-item` (with `data-task-type` and `data-planet-id`, one per planet in an expanded task group)
+- `event-log` (the in-game event log), with `event-log-entry` (with `data-planet-id` when the event names a planet), `event-log-toggle` (collapse/expand) and `event-log-new` (the "N new" pill shown while scrolled up)
 
 When changing UI components, preserve these ids or update helpers/scenarios in the same change.
