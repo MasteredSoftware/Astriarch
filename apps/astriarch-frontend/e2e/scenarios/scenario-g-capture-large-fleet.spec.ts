@@ -107,11 +107,13 @@ const pairKey = (t: TaskNotificationSample) => `${t.type}:${t.planetId}`;
 const sorted = (ids: string[]) => [...ids].sort();
 
 function readDomTasks(page: Page): Promise<TaskNotificationSample[]> {
-	return page.locator('[data-testid="task-item"]').evaluateAll((els) =>
-		els.map((el) => ({
-			type: Number(el.getAttribute('data-task-type')),
-			planetId: Number(el.getAttribute('data-planet-id'))
-		}))
+	// The panel groups tasks by type (#115); each group lists its planets in data-planet-ids.
+	return page.locator('[data-testid="task-group"]').evaluateAll((els) =>
+		els.flatMap((el) => {
+			const type = Number(el.getAttribute('data-task-type'));
+			const ids = el.getAttribute('data-planet-ids') ?? '';
+			return ids === '' ? [] : ids.split(',').map((id) => ({ type, planetId: Number(id) }));
+		})
 	);
 }
 
