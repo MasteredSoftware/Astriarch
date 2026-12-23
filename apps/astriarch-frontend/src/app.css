@@ -198,3 +198,15 @@
 
 @layer utilities {
 }
+
+/*
+ * Thin, dark native scrollbar for small overlay lists (event log, task groups).
+ * Standard properties, no ::-webkit-scrollbar: color-scheme darkens the native
+ * scrollbar where scrollbar-color is not supported. Not applied globally because in
+ * Chromium scrollbar-color overrides the ::-webkit-scrollbar styles used elsewhere.
+ */
+.scrollbar-dark {
+	color-scheme: dark;
+	scrollbar-width: thin;
+	scrollbar-color: rgb(34 211 238 / 0.35) transparent;
+}
