@@ -121,7 +121,7 @@
 	</div>
 
 	{#if isGroup && expanded}
-		<ul class="scrollbar-dark relative max-h-40 overflow-y-auto border-t border-gray-600/50 py-1">
+		<ul class="relative max-h-40 overflow-y-auto border-t border-gray-600/50 py-1">
 			{#each group.tasks as task (task.planetId)}
 				<li>
 					<button

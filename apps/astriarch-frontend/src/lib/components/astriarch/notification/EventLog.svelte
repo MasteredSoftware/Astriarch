@@ -209,7 +209,7 @@
 				<ul
 					bind:this={scroller}
 					onscroll={handleScroll}
-					class="scrollbar-dark max-h-28 overflow-y-auto py-0.5"
+					class="max-h-28 overflow-y-auto py-0.5"
 					aria-live="polite"
 				>
 					{#each entries as entry (entry.id)}

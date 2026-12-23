@@ -200,13 +200,12 @@
 }
 
 /*
- * Thin, dark native scrollbar for small overlay lists (event log, task groups).
- * Standard properties, no ::-webkit-scrollbar: color-scheme darkens the native
- * scrollbar where scrollbar-color is not supported. Not applied globally because in
- * Chromium scrollbar-color overrides the ::-webkit-scrollbar styles used elsewhere.
+ * Thin native scrollbar with a faint cyan thumb, everywhere. Standard properties only
+ * (no ::-webkit-scrollbar), so Chrome, Edge and Firefox all draw the same thing; a
+ * component can tint its own with scrollbar-color (see GamePausedModal).
+ * scrollbar-color is inherited, scrollbar-width is not, hence the universal selector.
  */
-.scrollbar-dark {
-	color-scheme: dark;
+* {
 	scrollbar-width: thin;
-	scrollbar-color: rgb(34 211 238 / 0.35) transparent;
+	scrollbar-color: rgb(6 182 212 / 0.4) transparent;
 }

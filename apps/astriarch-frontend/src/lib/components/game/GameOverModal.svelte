@@ -117,23 +117,4 @@
 	:global(.font-mono) {
 		font-family: 'Courier New', monospace;
 	}
-
-	/* Custom scrollbar for content area */
-	.max-h-\[280px\]::-webkit-scrollbar {
-		width: 6px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-track {
-		background: rgba(0, 0, 0, 0.3);
-		border-radius: 3px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-thumb {
-		background: rgba(0, 255, 255, 0.4);
-		border-radius: 3px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-thumb:hover {
-		background: rgba(0, 255, 255, 0.6);
-	}
 </style>

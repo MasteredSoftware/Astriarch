@@ -77,23 +77,3 @@
 		{/if}
 	</div>
 </div>
-
-<style>
-	/* Custom scrollbar styling for the content area */
-	div::-webkit-scrollbar {
-		width: 8px;
-	}
-
-	div::-webkit-scrollbar-track {
-		background: rgba(0, 0, 0, 0.3);
-	}
-
-	div::-webkit-scrollbar-thumb {
-		background: rgba(6, 182, 212, 0.3);
-		border-radius: 4px;
-	}
-
-	div::-webkit-scrollbar-thumb:hover {
-		background: rgba(6, 182, 212, 0.5);
-	}
-</style>
