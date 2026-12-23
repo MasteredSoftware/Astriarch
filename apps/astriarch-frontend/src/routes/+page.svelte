@@ -31,6 +31,7 @@
 	import NotificationItem from '#lib/components/astriarch/notification/NotificationItem.svelte';
 	import TaskNotificationPanel from '#lib/components/astriarch/notification/TaskNotificationPanel.svelte';
 	import EventLog from '#lib/components/astriarch/notification/EventLog.svelte';
+	import { selectToasts } from '#lib/components/astriarch/notification/eventLog.ts';
 	import { Logo } from '#lib/components/atoms/index.ts';
 
 	// Import game view components
@@ -61,11 +62,7 @@
 	// Computed values
 	const gameStarted = $derived($clientGameModel !== null);
 	const inGameView = $derived(gameStarted && multiplayerState?.currentView === 'game');
-	// In a game, events go to the event log; only errors (feedback on what you just did)
-	// still pop up as toasts. Elsewhere (lobby) every notification is a toast (#115).
-	const toasts = $derived(
-		(inGameView ? $notifications.filter((n) => n.type === 'error') : $notifications).slice(-3)
-	);
+	const toasts = $derived(selectToasts($notifications, inGameView));
 
 	$effect(() => {
 		if (browser && !GalaxyCanvas) {

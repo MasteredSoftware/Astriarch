@@ -1,4 +1,24 @@
 import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
+import type { GameNotification } from '#lib/stores/multiplayerGameStore.ts';
+
+/** How many toasts show at once. */
+export const MAX_TOASTS = 3;
+
+/**
+ * The notifications to show as toasts, newest last. In a game, events go to the event log and
+ * only feedback on the player's own action pops up: errors, and anything flagged
+ * `toastInGame` (#115). Elsewhere (lobby) every notification is a toast.
+ */
+export function selectToasts(
+	notifications: readonly GameNotification[],
+	inGame: boolean,
+	max: number = MAX_TOASTS
+): GameNotification[] {
+	const shown = inGame
+		? notifications.filter((n) => n.type === 'error' || n.toastInGame)
+		: notifications;
+	return shown.slice(-max);
+}
 
 /** How many entries the in-game event log keeps on screen; the Activity view has the rest. */
 export const EVENT_LOG_MAX_ENTRIES = 50;

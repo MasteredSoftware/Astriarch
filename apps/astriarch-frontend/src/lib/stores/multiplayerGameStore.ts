@@ -71,6 +71,9 @@ export interface GameNotification {
 	actionText?: string;
 	actionType?: string;
 	duration?: number; // Duration in milliseconds before auto-removal (default: 5000ms)
+	// Feedback on the player's own action (e.g. a failed trade): still pops up as a toast in a
+	// game, where other notifications only go to the event log. Errors always toast.
+	toastInGame?: boolean;
 	// The planet the notification is about, if any (links it in the event log and activity view)
 	planetId?: number;
 	planetName?: string;

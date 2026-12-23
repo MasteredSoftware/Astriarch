@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
+import type { GameNotification } from '#lib/stores/multiplayerGameStore.ts';
 import {
 	countAddedSince,
 	formatClockTime,
 	isUrgentEntry,
 	recentEntries,
+	selectToasts,
 	splitOnPlanetName
 } from './eventLog';
 
@@ -72,5 +74,36 @@ describe('formatClockTime', () => {
 	it('gives 24-hour HH:MM', () => {
 		expect(formatClockTime(new Date(2026, 0, 1, 9, 5).getTime())).toBe('09:05');
 		expect(formatClockTime(new Date(2026, 0, 1, 21, 40).getTime())).toBe('21:40');
+	});
+});
+
+describe('selectToasts', () => {
+	function note(
+		id: string,
+		type: GameNotification['type'],
+		toastInGame?: boolean
+	): GameNotification {
+		return { id, type, message: id, timestamp: 0, ...(toastInGame ? { toastInGame } : {}) };
+	}
+
+	const mixed = [
+		note('battle', 'battle'),
+		note('destroyed', 'warning'),
+		note('trade-failed', 'warning', true),
+		note('info', 'info'),
+		note('rejected', 'error')
+	];
+
+	it('in a game, toasts only errors and action feedback flagged toastInGame', () => {
+		expect(selectToasts(mixed, true).map((n) => n.id)).toEqual(['trade-failed', 'rejected']);
+	});
+
+	it('outside a game, toasts every notification', () => {
+		expect(selectToasts(mixed, false, 10).map((n) => n.id)).toEqual(mixed.map((n) => n.id));
+	});
+
+	it('keeps only the newest toasts', () => {
+		const errors = ['e1', 'e2', 'e3', 'e4'].map((id) => note(id, 'error'));
+		expect(selectToasts(errors, true).map((n) => n.id)).toEqual(['e2', 'e3', 'e4']);
 	});
 });

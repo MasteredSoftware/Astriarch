@@ -711,7 +711,8 @@ class WebSocketService {
 			this.gameStore.addNotification({
 				type: 'warning',
 				message: failedMessage,
-				timestamp: Date.now()
+				timestamp: Date.now(),
+				toastInGame: true
 			});
 		}
 	}
@@ -1605,7 +1606,8 @@ class WebSocketService {
 						this.gameStore.addNotification({
 							type: 'warning',
 							message: `${errorMessage} - Syncing with server...`,
-							timestamp: Date.now()
+							timestamp: Date.now(),
+							toastInGame: true
 						});
 					} else if (message.payload.possibleDesync) {
 						console.error('⚠️ POSSIBLE DESYNC DETECTED - Requesting full state sync');
@@ -1619,7 +1621,8 @@ class WebSocketService {
 						this.gameStore.addNotification({
 							type: 'warning',
 							message: `${errorMessage} - Syncing with server...`,
-							timestamp: Date.now()
+							timestamp: Date.now(),
+							toastInGame: true
 						});
 					} else {
 						// Normal error - just show notification
