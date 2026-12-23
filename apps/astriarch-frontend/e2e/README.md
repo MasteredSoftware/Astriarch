@@ -115,7 +115,7 @@ The test fails immediately with `ISSUE #83: each_key_duplicate after capturing p
 
 It attaches `scenario-g-timeline.json`, which holds the setup result, websocket frames and client events, console output, task snapshots before and after, and Fleet Command samples recorded from Send onwards. If `each_key_duplicate` fired, it also adds an `issue-80-observation` annotation. That annotation says what the Fleet Command view did after the error.
 
-The test page hook also exposes `taskNotifications()`, which lists (type, planetId) pairs in panel order, and `allStarshipIds()`, which covers every owned planet's ships plus fleets in transit. Task items carry `data-testid="task-item"`, `data-task-type` and `data-planet-id`.
+The test page hook also exposes `taskNotifications()`, which lists (type, planetId) pairs in panel order, and `allStarshipIds()`, which covers every owned planet's ships plus fleets in transit. The task panel shows one group per task type, `data-testid="task-group"` with `data-task-type` and `data-planet-ids` (comma-separated, in display order); the scenario opens every group with a `task-group-toggle` and reads its rendered `task-item` rows, and reads a group with one planet from `data-planet-ids`.
 
 ## Scenario I: Build Next Ship Auto-Queue
 
@@ -199,6 +199,8 @@ The scenarios rely on these stable selectors:
 - `view-fleet-command` (with `data-selected-planet-id`, the planet Fleet Command is showing)
 - `ship-card` (with `data-ship-id`, one per rendered ship in Fleet Command)
 - Konva node name `fleet-icon` (with the `fleetId` attribute) on the galaxy canvas `fleet` layer, one per drawn fleet
-- `task-item` (with `data-task-type` and `data-planet-id`, one per rendered task notification)
+- `task-group` (with `data-task-type` and `data-planet-ids`, one per task type that has tasks); inside it `task-group-next` (selects the next planet) and, for two or more planets, `task-group-toggle`
+- `task-item` (with `data-task-type` and `data-planet-id`, one per planet in an expanded task group)
+- `event-log` (the in-game event log), with `event-log-entry` (with `data-planet-id` when the event names a planet), `event-log-toggle` (collapse/expand) and `event-log-new` (the "N new" pill shown while scrolled up)
 
 When changing UI components, preserve these ids or update helpers/scenarios in the same change.

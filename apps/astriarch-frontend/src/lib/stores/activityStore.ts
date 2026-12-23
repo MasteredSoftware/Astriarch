@@ -1,5 +1,6 @@
-import { writable, derived } from 'svelte/store';
+import { writable, derived, get } from 'svelte/store';
 import { multiplayerGameStore, type GameNotification } from './multiplayerGameStore';
+import { planetRefOf } from '#lib/utils/notificationUtils.ts';
 import type { PlanetaryConflictData, ClientEvent, ClientNotification } from 'astriarch-engine';
 
 export interface ActivityLogEntry {
@@ -32,42 +33,44 @@ function createActivityStore() {
 
 	const { subscribe, set, update } = writable(initialState);
 
+	// Ids in the notifications store at the last update. A notification only ever arrives once
+	// and leaves when dismissed, so an id not in here is new; keeping only the current ids
+	// keeps the set small.
+	let currentIds = new Set<string>();
+
 	// Subscribe to notifications from the multiplayerGameStore to automatically add them to the activity log
 	multiplayerGameStore.notifications.subscribe((notifications) => {
-		// For each notification, check if it's already in our activity log
-		notifications.forEach((notification) => {
-			update((store) => {
-				// Check if this notification is already in the activity log
-				const exists = store.activityLog.some((entry) => entry.id === notification.id);
-				if (!exists) {
-					// Add new notification to activity log with enhanced data
-					const newEntry: ActivityLogEntry = {
-						id: notification.id,
-						type: notification.type,
-						message: notification.message,
-						timestamp: notification.timestamp,
-						read: false,
-						// Extract enhanced data from notification
-						clientEvent: notification.clientEvent,
-						conflictData: notification.conflictData,
-						// Extract planet info if available from event data
-						planetId: (notification.clientEvent?.data as Record<string, unknown>)?.['planetId'] as
-							| number
-							| undefined,
-						planetName: (notification.clientEvent?.data as Record<string, unknown>)?.[
-							'planetName'
-						] as string | undefined
-					};
+		const previousIds = currentIds;
+		currentIds = new Set(notifications.map((n) => n.id));
 
-					return {
-						...store,
-						activityLog: [newEntry, ...store.activityLog], // Add to beginning for newest first
-						unreadCount: store.unreadCount + 1
-					};
-				}
-				return store;
-			});
-		});
+		// Only record what happens in a game. Lobby messages ("Game options updated" and so on)
+		// are toasts only: the activity log and the in-game event log are about the game (#115).
+		// They are skipped as they arrive, so a later in-game update does not pick them up.
+		if (get(multiplayerGameStore).currentView !== 'game') return;
+
+		const added = notifications.filter((n) => !previousIds.has(n.id));
+		if (added.length === 0) return;
+
+		// Newest first, like the rest of the log
+		const newEntries: ActivityLogEntry[] = added.reverse().map((notification) => ({
+			id: notification.id,
+			type: notification.type,
+			message: notification.message,
+			timestamp: notification.timestamp,
+			read: false,
+			// Extract enhanced data from notification
+			clientEvent: notification.clientEvent,
+			conflictData: notification.conflictData,
+			// The notification names its planet; older callers only set it on the event data
+			planetId: notification.planetId ?? planetRefOf(notification.clientEvent?.data).planetId,
+			planetName: notification.planetName ?? planetRefOf(notification.clientEvent?.data).planetName
+		}));
+
+		update((store) => ({
+			...store,
+			activityLog: [...newEntries, ...store.activityLog],
+			unreadCount: store.unreadCount + newEntries.length
+		}));
 	});
 
 	return {

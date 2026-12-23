@@ -37,6 +37,7 @@ import {
 // Import the main game stores to update them when receiving multiplayer game state
 import { clientGameModel, isGameRunning, gameActions, gameGrid } from '#lib/stores/gameStore.ts';
 import { PlayerStorage } from '#lib/utils/playerStorage.ts';
+import { planetRefOf } from '#lib/utils/notificationUtils.ts';
 import { preserveNextFleetId } from '#lib/utils/fleetIdCounter.ts';
 import { buildSendShipsCommand } from '#lib/utils/sendShipsCommand.ts';
 import { resolvedOwnFleetId } from '#lib/utils/conflictFleetCleanup.ts';
@@ -710,7 +711,8 @@ class WebSocketService {
 			this.gameStore.addNotification({
 				type: 'warning',
 				message: failedMessage,
-				timestamp: Date.now()
+				timestamp: Date.now(),
+				toastInGame: true
 			});
 		}
 	}
@@ -816,7 +818,8 @@ class WebSocketService {
 		const notification = {
 			type: notificationType,
 			message,
-			timestamp: Date.now()
+			timestamp: Date.now(),
+			...planetRefOf(event.data)
 		};
 
 		// For battle events with conflict data, pass event data through game store
@@ -1603,7 +1606,8 @@ class WebSocketService {
 						this.gameStore.addNotification({
 							type: 'warning',
 							message: `${errorMessage} - Syncing with server...`,
-							timestamp: Date.now()
+							timestamp: Date.now(),
+							toastInGame: true
 						});
 					} else if (message.payload.possibleDesync) {
 						console.error('⚠️ POSSIBLE DESYNC DETECTED - Requesting full state sync');
@@ -1617,7 +1621,8 @@ class WebSocketService {
 						this.gameStore.addNotification({
 							type: 'warning',
 							message: `${errorMessage} - Syncing with server...`,
-							timestamp: Date.now()
+							timestamp: Date.now(),
+							toastInGame: true
 						});
 					} else {
 						// Normal error - just show notification

@@ -198,3 +198,17 @@
 
 @layer utilities {
 }
+
+/*
+ * Thin native scrollbar with a faint cyan thumb, everywhere. Standard properties only
+ * (no ::-webkit-scrollbar), so Chrome, Edge and Firefox all draw the same thing; a
+ * component can tint its own with scrollbar-color (see GamePausedModal).
+ * scrollbar-color is inherited, scrollbar-width is not, hence the universal selector.
+ * In @layer base so Tailwind utilities can still override it.
+ */
+@layer base {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: rgb(6 182 212 / 0.4) transparent;
+	}
+}

@@ -70,22 +70,8 @@
 		animation-delay: 400ms;
 	}
 
-	/* Custom scrollbar for content area */
-	.max-h-\[280px\]::-webkit-scrollbar {
-		width: 6px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-track {
-		background: rgba(0, 0, 0, 0.3);
-		border-radius: 3px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-thumb {
-		background: rgba(251, 191, 36, 0.4);
-		border-radius: 3px;
-	}
-
-	.max-h-\[280px\]::-webkit-scrollbar-thumb:hover {
-		background: rgba(251, 191, 36, 0.6);
+	/* Amber scrollbar to match the pause theme (the app default is cyan, in app.css) */
+	.max-h-\[280px\] {
+		scrollbar-color: rgb(251 191 36 / 0.4) transparent;
 	}
 </style>

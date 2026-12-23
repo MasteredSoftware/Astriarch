@@ -126,6 +126,37 @@ describe("WebSocketServer lobby broadcasts", () => {
     expect(gameLists(ws2)).toEqual([[{ _id: "g1", started: true, isMember: false }]]);
   });
 
+  it("sends each human player one START_GAME, the host included", async () => {
+    vi.spyOn(GameController, "listLobbyGamesForSessions").mockResolvedValue(new Map());
+    const ws1 = connect();
+    const ws2 = connect();
+    const ws3 = connect();
+    const [host, guest] = sessionIds();
+    vi.spyOn(GameController, "startGame").mockResolvedValue({
+      success: true,
+      game: {
+        _id: "g1",
+        gameState: {},
+        players: [
+          { Id: "p0", position: 0, isAI: false, sessionId: host },
+          { Id: "p1", position: 1, isAI: false, sessionId: guest },
+          { Id: "p2", position: 2, isAI: true },
+        ],
+      },
+    } as any);
+
+    emit(ws1, MESSAGE_TYPE.START_GAME, { gameId: "g1" });
+    await flush();
+
+    const starts = (ws: FakeSocket) => sent(ws).filter((m) => m.type === MESSAGE_TYPE.START_GAME);
+    expect(starts(ws1)).toHaveLength(1);
+    expect(starts(ws1)[0].payload.success).toBe(true);
+    expect(starts(ws2)).toHaveLength(1);
+    expect(starts(ws3)).toHaveLength(0);
+    // The host still joins the game room even though the loop sends it nothing
+    expect([...(server as any).gameRooms.get("g1")].sort()).toEqual([host, guest].sort());
+  });
+
   it("sends no lobby refresh when the game fails to start", async () => {
     const listLobby = vi.spyOn(GameController, "listLobbyGamesForSessions").mockResolvedValue(new Map());
     vi.spyOn(GameController, "startGame").mockResolvedValue({ success: false, error: "nope" } as any);
