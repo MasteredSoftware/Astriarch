@@ -41,8 +41,8 @@
 	const entries = $derived(recentEntries($activityLog));
 	const newest = $derived(entries.at(-1));
 
-	// Only entries that arrive while the log is open flash: not those from before it mounted
-	// (e.g. on a view switch), nor older ones redrawn when it is expanded again.
+	// Only entries that arrive while the log is showing flash: not those from before it mounted
+	// (e.g. on a view switch), nor older ones redrawn when it is expanded or collapsed.
 	let flashSince = $state(Date.now());
 	let previousNewestId: string | undefined;
 
@@ -86,7 +86,7 @@
 
 	function toggleCollapsed() {
 		collapsed = !collapsed;
-		if (!collapsed) flashSince = Date.now();
+		flashSince = Date.now();
 		if (browser) localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
 	}
 
@@ -153,7 +153,7 @@
 	{@const mention = splitOnPlanetName(entry.message, entry.planetName)}
 	<!-- Fixed-width time and icon columns, so every message starts at the same x
 	     whatever the digits or the emoji's glyph width -->
-	<span class="inline-block w-[5ch] font-['Azeret_Mono'] text-[10px] text-gray-500"
+	<span class="inline-block w-[5ch] font-['Azeret_Mono',monospace] text-[10px] text-gray-500"
 		>{formatClockTime(entry.timestamp)}</span
 	><span
 		class="mr-1 inline-block w-5 text-center"
@@ -199,19 +199,25 @@
 
 		{#if collapsed}
 			{#if newest}
-				<!-- Collapsed: the newest entry only -->
-				<button
-					type="button"
-					data-testid="event-log-entry"
-					data-planet-id={newest.planetId}
-					class="group block w-full truncate px-2 py-1 text-left leading-5"
-					class:cursor-pointer={isClickable(newest)}
-					disabled={!isClickable(newest)}
-					title={newest.message}
-					onclick={() => handleEntryClick(newest)}
-				>
-					{@render entryLine(newest)}
-				</button>
+				<!-- Collapsed: the newest entry only. Keyed on its id so a new entry mounts a fresh
+				     button, which (re)starts the flash for battles and errors. -->
+				<div aria-live="polite">
+					{#key newest.id}
+						<button
+							type="button"
+							data-testid="event-log-entry"
+							data-planet-id={newest.planetId}
+							class="group block w-full truncate px-2 py-1 text-left leading-5"
+							class:cursor-pointer={isClickable(newest)}
+							class:flash={isUrgentEntry(newest) && newest.timestamp >= flashSince}
+							disabled={!isClickable(newest)}
+							title={newest.message}
+							onclick={() => handleEntryClick(newest)}
+						>
+							{@render entryLine(newest)}
+						</button>
+					{/key}
+				</div>
 			{/if}
 		{:else}
 			<div class="relative">
