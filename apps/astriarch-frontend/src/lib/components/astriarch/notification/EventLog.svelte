@@ -149,8 +149,15 @@
 
 {#snippet entryLine(entry: ActivityLogEntry)}
 	{@const mention = splitOnPlanetName(entry.message, entry.planetName)}
-	<span class="mr-1.5 text-gray-500 tabular-nums">{formatClockTime(entry.timestamp)}</span>
-	<span class="mr-1" style="color: {entryColor(entry.type)};">{entryIcon(entry.type)}</span>
+	<!-- Fixed-width time and icon columns, so every message starts at the same x
+	     whatever the digits or the emoji's glyph width -->
+	<span class="inline-block w-[5ch] font-['Azeret_Mono'] text-[10px] text-gray-500"
+		>{formatClockTime(entry.timestamp)}</span
+	><span
+		class="mr-1 inline-block w-5 text-center"
+		style="color: {entryColor(entry.type)};"
+		aria-hidden="true">{entryIcon(entry.type)}</span
+	>
 	{#if mention}
 		<span class="text-gray-200">{mention.before}</span><span
 			class="text-cyan-300 underline-offset-2 group-hover:underline">{mention.planet}</span
