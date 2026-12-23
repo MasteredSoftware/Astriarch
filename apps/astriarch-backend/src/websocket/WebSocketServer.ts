@@ -732,6 +732,12 @@ export class WebSocketServer {
                 this.gameRooms.get(gameId)!.add(player.sessionId);
               }
 
+              // The host already had its START_GAME above; a second one made its client
+              // handle the start twice (two "Game started!" notifications)
+              if (playerClientId === clientId) {
+                continue;
+              }
+
               // The game state might be a GameModelData object with a modelData property,
               // or it might be the ModelData directly. Handle both cases.
               let modelData: any;
