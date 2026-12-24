@@ -15,10 +15,9 @@
 		...restProps
 	}: ButtonProps = $props();
 
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function handleClick(event: any) {
+	function handleClick(event: MouseEvent & { currentTarget: EventTarget & HTMLButtonElement }) {
 		onclick?.(event);
-		if (!event.defaultPrevented) playFeedback(event.currentTarget, 'fired');
+		playFeedback(event.currentTarget, 'fired');
 	}
 </script>
 

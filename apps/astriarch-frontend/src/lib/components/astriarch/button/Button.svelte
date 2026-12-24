@@ -11,6 +11,10 @@
 		size?: Size;
 		variant?: 'primary' | 'outline' | 'secondary' | 'warning' | 'danger';
 		onclick?: () => void;
+		/**
+		 * Stays a native disabled <button>, so clicks never reach it and the rejected shake plays
+		 * only through its hotkey. (Card uses aria-disabled instead, so it can shake on click.)
+		 */
 		disabled?: boolean;
 		class?: string;
 		hotkey?: string; // Single character hotkey (e.g., 'a', 's', 'o')
@@ -94,6 +98,7 @@
 
 	let buttonEl: HTMLButtonElement | undefined = $state();
 
+	/** Runs from a click or the hotkey; a click can't get here while disabled */
 	function activate() {
 		if (disabled) {
 			playFeedback(buttonEl, 'rejected');
@@ -103,10 +108,7 @@
 		playFeedback(buttonEl, 'fired');
 	}
 
-	// Enter and Space on a <button> already fire a click, so the click handler covers keyboards
-	function handleClick() {
-		if (!disabled) activate();
-	}
+	// Enter and Space on a <button> already fire a click, so onclick covers keyboards
 </script>
 
 <button
@@ -117,7 +119,7 @@
 		context: hotkeyContext,
 		onPress: activate
 	}}
-	onclick={handleClick}
+	onclick={activate}
 	style={buttonStyle}
 	class="fx svg-button {className || ''}"
 	data-variant={variant}
