@@ -288,6 +288,8 @@ async function runScenarioF(
 	await openFleetCommandView(page);
 	await selectPlanetInFleetCommand(page, B);
 	await expect(page.locator('[data-testid="ship-card"]')).toHaveCount(1);
+	// Fleet Command selects no ships on its own; pick the Scout to start destination selection.
+	await page.locator('[data-testid="ship-card"]').first().click();
 	await clickDestinationPlanet(page, A);
 
 	// --- Optionally time Send so the landing falls landingOffsetMs after a host advance ---

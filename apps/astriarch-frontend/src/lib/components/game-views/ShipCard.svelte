@@ -6,6 +6,8 @@
 	export let ship: StarshipData;
 	export let isSelected: boolean = false;
 	export let onToggleSelection: () => void;
+	/** Number key that selects the first N ships up to this one (shown as a badge), if any */
+	export let hotkeyNumber: number | undefined = undefined;
 
 	// Map StarShipType to IconImageType, considering if it's a custom ship
 	function getShipIconType(shipType: StarShipType, isCustom: boolean = false): IconImageType {
@@ -190,6 +192,15 @@
 				<span class="text-[8px] leading-none font-bold text-[#23BDFF]">
 					{Fleet.starShipLevel(ship, Fleet.getStarshipTypeBaseStrength(ship.type)).level}
 				</span>
+			</div>
+		</div>
+	{/if}
+
+	<!-- Number-key hint - Top right corner -->
+	{#if hotkeyNumber !== undefined}
+		<div class="absolute top-[5%] right-[8%]" aria-hidden="true">
+			<div class="min-w-[14px] rounded-sm bg-[rgba(27,31,37,0.8)] px-1 py-0.5 text-center">
+				<span class="text-[8px] leading-none font-bold text-white/60">{hotkeyNumber}</span>
 			</div>
 		</div>
 	{/if}

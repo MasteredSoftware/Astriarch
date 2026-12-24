@@ -119,11 +119,12 @@ test.describe('Scenario H — prospective travel line follows the clicked destin
 		await waitForGameView(page);
 		await page.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
 
-		// Fleet Command on the home planet auto-selects its Scout and starts destination selection.
+		// Selecting the home Scout in Fleet Command starts destination selection.
 		await openFleetCommandView(page);
 		const source = await page.evaluate(() => window.__astriarchTest!.selectedPlanetId());
 		expect(source, 'home planet selected').not.toBeNull();
 		await expect(page.locator('[data-testid="ship-card"]').first()).toBeVisible();
+		await page.locator('[data-testid="ship-card"]').first().click();
 		await expect(page.getByText('Change Destination')).toHaveCount(0);
 
 		const box = (await page.locator('canvas').first().boundingBox())!;
