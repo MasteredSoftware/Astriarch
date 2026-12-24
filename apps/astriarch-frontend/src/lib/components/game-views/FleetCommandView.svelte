@@ -6,7 +6,11 @@
 		selectedPlanet,
 		gameActions
 	} from '#lib/stores/gameStore.ts';
-	import { fleetCommandStore, hasStaleSource } from '#lib/stores/fleetCommandStore.ts';
+	import {
+		fleetCommandStore,
+		hasPendingSend,
+		hasStaleSource
+	} from '#lib/stores/fleetCommandStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
@@ -32,9 +36,9 @@
 		}
 	}
 
-	// The selected planet isn't ours (no controls shown): drop ships and end destination selection.
-	$: if (!currentSelectedPlanet && $fleetCommandStore.selectedShipIds.size > 0) {
-		fleetCommandStore.clearSelectedShips();
+	// The selected planet isn't ours (no controls shown): drop ships, destination and selection mode.
+	$: if (!currentSelectedPlanet && hasPendingSend($fleetCommandStore)) {
+		fleetCommandStore.clearSelection();
 	}
 
 	// Switching source planet (e.g. via PlanetSelector) invalidates the chosen destination.

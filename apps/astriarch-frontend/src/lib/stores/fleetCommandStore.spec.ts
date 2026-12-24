@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import {
 	fleetCommandStore,
 	firstShipIds,
+	hasPendingSend,
 	hasStaleSource,
 	type FleetCommandState
 } from './fleetCommandStore.ts';
@@ -49,8 +50,44 @@ describe('hasStaleSource', () => {
 	});
 });
 
+describe('hasPendingSend', () => {
+	const base: FleetCommandState = {
+		isSelectingDestination: false,
+		sourcePlanetId: 1,
+		selectedShipIds: new Set(),
+		destinationPlanetId: null,
+		isViewActive: true
+	};
+
+	it('is false with nothing selected, no destination and not selecting', () => {
+		expect(hasPendingSend(base)).toBe(false);
+	});
+
+	it('is true with ships only', () => {
+		expect(hasPendingSend({ ...base, selectedShipIds: new Set(['a']) })).toBe(true);
+	});
+
+	it('is true with a destination only', () => {
+		expect(hasPendingSend({ ...base, destinationPlanetId: 5 })).toBe(true);
+	});
+
+	it('is true while selecting only', () => {
+		expect(hasPendingSend({ ...base, isSelectingDestination: true })).toBe(true);
+	});
+});
+
 describe('fleetCommandStore selection', () => {
 	beforeEach(() => fleetCommandStore.reset());
+
+	it('keeps a chosen destination pending after deselecting ships, until cleared', () => {
+		fleetCommandStore.setSelectedShips(['a']);
+		fleetCommandStore.startSelectingDestination(1, new Set(['a']));
+		fleetCommandStore.setDestinationPlanet(2);
+		fleetCommandStore.clearSelectedShips();
+		expect(hasPendingSend(get(fleetCommandStore))).toBe(true);
+		fleetCommandStore.clearSelection();
+		expect(hasPendingSend(get(fleetCommandStore))).toBe(false);
+	});
 
 	it('selectFirstShips replaces the selection', () => {
 		fleetCommandStore.setSelectedShips(['c']);

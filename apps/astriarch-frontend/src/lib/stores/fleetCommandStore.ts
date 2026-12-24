@@ -46,6 +46,15 @@ export function hasStaleSource(state: FleetCommandState, planetId: number): bool
 	);
 }
 
+/** True while there is anything to drop: selected ships, a chosen destination, or destination selection. */
+export function hasPendingSend(state: FleetCommandState): boolean {
+	return (
+		state.selectedShipIds.size > 0 ||
+		state.destinationPlanetId !== null ||
+		state.isSelectingDestination
+	);
+}
+
 function createFleetCommandStore() {
 	const { subscribe, set, update } = writable(initialState);
 
