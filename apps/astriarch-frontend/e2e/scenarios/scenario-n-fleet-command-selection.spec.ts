@@ -8,7 +8,9 @@
  *   - a planet we don't own shows "not under your control" instead of "Unknown";
  *   - number keys select the first N ships (0 selects none), and selecting ships starts
  *     destination selection, which ends again when the selection empties;
- *   - Select All becomes Deselect All while every ship is selected.
+ *   - Select All becomes Deselect All while every ship is selected;
+ *   - after reopening, a map click on another planet selects it (it can't pick a destination);
+ *   - switching planets with the PlanetSelector drops a destination chosen for the old planet.
  */
 
 import { test, expect, type Page } from '@playwright/test';
@@ -16,13 +18,14 @@ import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView, openFleetCommandView } from '../helpers/inGame';
 import { cleanupTestData, testGameName } from '../helpers/cleanup';
-import { setGalaxySeed } from '../helpers/testBackend';
+import { setGalaxySeed, grantPlanet } from '../helpers/testBackend';
 import { PAGE_HELPERS_SCRIPT } from '../perf/perfScenario';
 import {
 	GAME,
 	selectById,
 	setCheckbox,
 	waitForStablePlanetPosition,
+	selectPlanetInFleetCommand,
 	canvasIsTopmostAt
 } from '../helpers/fleetScenario';
 
@@ -60,7 +63,8 @@ test.describe('Scenario N — Fleet Command ship selection', () => {
 		await openLobby(page);
 		await waitForConnected(page);
 		await createGame(page, 'Navigator');
-		await page.locator('[data-testid="game-name-input"]').fill(testGameName('scenN_selection'));
+		const gameName = testGameName('scenN_selection');
+		await page.locator('[data-testid="game-name-input"]').fill(gameName);
 		await page.locator('[data-testid="game-name-input"]').blur();
 		await selectById(page, 'galaxySize', GAME.galaxySize);
 		await selectById(page, 'systemsToGenerate', GAME.systemsToGenerate);
@@ -133,9 +137,31 @@ test.describe('Scenario N — Fleet Command ship selection', () => {
 		await expect(card).toHaveAttribute('aria-pressed', 'false');
 		await expect(page.locator('[data-testid="select-ships-prompt"]')).toBeVisible();
 		expect(await destination(), 'no destination after reopening').toBeNull();
-		await page.mouse.click(homePoint!.x, homePoint!.y);
-		expect(await page.evaluate(() => window.__astriarchTest!.selectedPlanetId())).toBe(home);
+		// The map click selects the (unowned) planet instead of picking a destination
+		await expect
+			.poll(async () => (target = await clickablePlanetPoint(page, unowned!)) !== null, {
+				message: `planet ${unowned} clickable after reopening`,
+				timeout: 20_000
+			})
+			.toBe(true);
+		await page.mouse.click(target!.x, target!.y);
+		await expect
+			.poll(() => page.evaluate(() => window.__astriarchTest!.selectedPlanetId()))
+			.toBe(unowned);
 		expect(await destination(), 'map click selects, not picks a destination').toBeNull();
+		// Back home for the steps below
+		await expect
+			.poll(async () => (homePoint = await clickablePlanetPoint(page, home!)) !== null, {
+				message: 'home planet clickable after reopening',
+				timeout: 20_000
+			})
+			.toBe(true);
+		await page.mouse.click(homePoint!.x, homePoint!.y);
+		await expect(page.locator('[data-testid="view-fleet-command"]')).toHaveAttribute(
+			'data-selected-planet-id',
+			String(home)
+		);
+		await expect(card).toHaveAttribute('aria-pressed', 'false');
 
 		// A modified digit is left to the browser and doesn't change the selection
 		await page.keyboard.press('1');
@@ -165,5 +191,34 @@ test.describe('Scenario N — Fleet Command ship selection', () => {
 		await expect.poll(destination).toBe(unowned);
 		expect(await page.evaluate(() => window.__astriarchTest!.selectedPlanetId())).toBe(home);
 		await expect(page.locator('[data-testid="send-ships-btn"]')).toBeEnabled();
+
+		// --- A destination survives deselecting, but not switching the source planet -------
+		await page.keyboard.press('0');
+		await expect(card).toHaveAttribute('aria-pressed', 'false');
+		expect(await destination(), 'kept destination survives deselect').toBe(unowned);
+
+		const grant = await grantPlanet(gameName);
+		expect(grant.homePlanetId).toBe(home);
+		const B = grant.grantedPlanetId;
+		await page.evaluate(() => window.__astriarchTest!.requestStateSync());
+		await page.evaluate(
+			([b, ms]) => {
+				const a = window.__astriarchTest!;
+				return Promise.all([a.waitForOwnedPlanet(b, ms), a.waitForMobileShipCount(b, 1, ms)]).then(
+					() => {}
+				);
+			},
+			[B, 15_000] as const
+		);
+
+		// PlanetSelector "Next planet (N)" switches the source to B
+		await selectPlanetInFleetCommand(page, B);
+		expect(await destination(), 'destination dropped on source switch').toBeNull();
+		await expect(page.locator('[data-testid="send-ships-btn"]')).toBeDisabled();
+		await page.keyboard.press('1');
+		await expect(card).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByText('Select a destination planet on the galaxy map')).toBeVisible();
+		await expect(page.locator('[data-testid="send-ships-btn"]')).toBeDisabled();
+		expect(await destination(), 'no stale destination from the old source').toBeNull();
 	});
 });
