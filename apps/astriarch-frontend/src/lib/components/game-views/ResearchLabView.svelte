@@ -229,6 +229,12 @@
 	}
 
 	// Function to get the current level for a research type (for level indicators)
+	/** Accessible name of a tile: the level badge is inside the button, so aria-label must include it */
+	function tileLabel(name: string, researchType: ResearchType): string {
+		const level = getResearchLevel(researchType);
+		return level > 0 ? `${name}, level ${level}` : name;
+	}
+
 	function getResearchLevel(researchType: ResearchType): number {
 		if (!progressData || !progressData[researchType]) return 0;
 		// Convert from engine level (-1 to 9) to display level (0 to 10)
@@ -431,7 +437,7 @@
 										variant="icon"
 										selected={selectedCustomShipType === ship.researchType ||
 											currentType === ship.researchType}
-										aria-label={ship.name}
+										aria-label={tileLabel(ship.name, ship.researchType)}
 										title={ship.name}
 										onclick={() => selectCustomShipResearch(ship.researchType)}
 									>
@@ -466,7 +472,7 @@
 									<ToggleButton
 										variant="icon"
 										selected={currentType === improvement.researchType}
-										aria-label={improvement.name}
+										aria-label={tileLabel(improvement.name, improvement.researchType)}
 										title={improvement.name}
 										onclick={() => submitResearchItem(improvement.researchType)}
 									>
@@ -496,7 +502,7 @@
 									<ToggleButton
 										variant="icon"
 										selected={currentType === infra.researchType}
-										aria-label={infra.name}
+										aria-label={tileLabel(infra.name, infra.researchType)}
 										title={infra.name}
 										onclick={() => submitResearchItem(infra.researchType)}
 									>
