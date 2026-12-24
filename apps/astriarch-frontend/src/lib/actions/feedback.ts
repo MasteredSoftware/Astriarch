@@ -8,7 +8,9 @@
  *
  * Fired and rejected are a `data-feedback` attribute that lib/styles/feedback.css animates on
  * any element with the `fx` class. The `feedback` action clears the attribute when that
- * animation ends, so nothing runs on a timer.
+ * animation ends, so nothing runs on a timer. One frame after playing, the attribute is also
+ * dropped if no animation started (e.g. the element was hidden), since neither end event
+ * would ever fire then.
  */
 import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 
@@ -21,6 +23,7 @@ export interface FeedbackTarget {
 	setAttribute(name: string, value: string): void;
 	removeAttribute(name: string): void;
 	getBoundingClientRect(): unknown;
+	getAnimations?(): ArrayLike<unknown>;
 	addEventListener(type: string, listener: (event: Event) => void): void;
 	removeEventListener(type: string, listener: (event: Event) => void): void;
 }
@@ -33,6 +36,30 @@ export function playFeedback(node: FeedbackTarget | null | undefined, kind: Feed
 	// a second click mid-animation starts it again instead of being ignored
 	node.getBoundingClientRect();
 	node.setAttribute(FEEDBACK_ATTRIBUTE, kind);
+
+	// One-shot check: if the animation never started, neither end event will fire to clear
+	// the attribute. A newer play that is animating keeps the count above zero.
+	if (typeof requestAnimationFrame === 'function' && typeof node.getAnimations === 'function') {
+		requestAnimationFrame(() => {
+			if (node.getAnimations!().length === 0) node.removeAttribute(FEEDBACK_ATTRIBUTE);
+		});
+	}
+}
+
+/**
+ * Decide what feedback an activation earns, running `run` only when enabled. A disabled
+ * target calls `reject` instead; an enabled one is rejected when `run` returns false.
+ */
+export function resolveActivation(
+	enabled: boolean,
+	run: () => void | boolean,
+	reject?: () => void
+): FeedbackKind {
+	if (!enabled) {
+		reject?.();
+		return 'rejected';
+	}
+	return run() === false ? 'rejected' : 'fired';
 }
 
 /**

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('#lib/services/keyboardShortcuts.ts', () => ({
 	keyboardShortcutService: {
@@ -12,6 +12,7 @@ import {
 	feedback,
 	hotkey,
 	playFeedback,
+	resolveActivation,
 	FEEDBACK_ATTRIBUTE,
 	type FeedbackTarget
 } from './feedback';
@@ -84,6 +85,73 @@ describe('playFeedback', () => {
 	it('ignores a missing element', () => {
 		expect(() => playFeedback(undefined, 'fired')).not.toThrow();
 		expect(() => playFeedback(null, 'rejected')).not.toThrow();
+	});
+});
+
+describe('playFeedback animation check', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	function stubFrame() {
+		let frame: (() => void) | undefined;
+		const raf = vi.fn((cb: () => void) => {
+			frame = cb;
+			return 1;
+		});
+		vi.stubGlobal('requestAnimationFrame', raf);
+		return { raf, run: () => frame!() };
+	}
+
+	it('removes the attribute when no animation started by the next frame', () => {
+		const { run } = stubFrame();
+		const node = Object.assign(fakeElement(), { getAnimations: () => [] });
+		playFeedback(node, 'fired');
+		expect(node.attributes.get(FEEDBACK_ATTRIBUTE)).toBe('fired');
+		run();
+		expect(node.attributes.has(FEEDBACK_ATTRIBUTE)).toBe(false);
+	});
+
+	it('keeps the attribute while an animation is running', () => {
+		const { run } = stubFrame();
+		const node = Object.assign(fakeElement(), { getAnimations: () => [{}] });
+		playFeedback(node, 'fired');
+		run();
+		expect(node.attributes.get(FEEDBACK_ATTRIBUTE)).toBe('fired');
+	});
+
+	it('schedules nothing when the target has no getAnimations', () => {
+		const { raf } = stubFrame();
+		const node = fakeElement();
+		expect(() => playFeedback(node, 'fired')).not.toThrow();
+		expect(raf).not.toHaveBeenCalled();
+	});
+});
+
+describe('resolveActivation', () => {
+	it('rejects a disabled target, calling reject but not run', () => {
+		const run = vi.fn();
+		const reject = vi.fn();
+		expect(resolveActivation(false, run, reject)).toBe('rejected');
+		expect(reject).toHaveBeenCalledOnce();
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it('rejects a disabled target without a reject handler', () => {
+		const run = vi.fn();
+		expect(() => resolveActivation(false, run)).not.toThrow();
+		expect(resolveActivation(false, run)).toBe('rejected');
+	});
+
+	it('rejects when run returns false', () => {
+		const reject = vi.fn();
+		expect(resolveActivation(true, () => false, reject)).toBe('rejected');
+		expect(reject).not.toHaveBeenCalled();
+	});
+
+	it('fires when run returns undefined or true', () => {
+		expect(resolveActivation(true, () => undefined)).toBe('fired');
+		expect(resolveActivation(true, () => true)).toBe('fired');
 	});
 });
 

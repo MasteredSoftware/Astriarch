@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { feedback, hotkey as hotkeyAction, playFeedback } from '#lib/actions/feedback.ts';
+	import {
+		feedback,
+		hotkey as hotkeyAction,
+		playFeedback,
+		resolveActivation
+	} from '#lib/actions/feedback.ts';
 	import type { Size } from '../types.js';
 	import CardSvg from './CardSvg.svelte';
 
@@ -56,13 +61,7 @@
 
 	function handleClick() {
 		if (!onclick) return;
-		if (!enabled) {
-			onreject?.();
-			playFeedback(cardEl, 'rejected');
-			return;
-		}
-		const accepted = onclick() !== false;
-		playFeedback(cardEl, accepted ? 'fired' : 'rejected');
+		playFeedback(cardEl, resolveActivation(enabled, onclick, onreject));
 	}
 </script>
 
