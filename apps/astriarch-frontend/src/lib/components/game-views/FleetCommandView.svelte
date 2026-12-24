@@ -1,9 +1,19 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { clientGameModel, selectedPlanetId, gameActions } from '#lib/stores/gameStore.ts';
-	import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
+	import {
+		clientGameModel,
+		selectedPlanetId,
+		selectedPlanet,
+		gameActions
+	} from '#lib/stores/gameStore.ts';
+	import {
+		fleetCommandStore,
+		hasPendingSend,
+		hasStaleSource
+	} from '#lib/stores/fleetCommandStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
+	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 	import { StarShipType, type StarshipData } from 'astriarch-engine';
 	import { PlanetSelector, Button } from '#lib/components/astriarch/index.ts';
 	import ShipCard from './ShipCard.svelte';
@@ -14,36 +24,46 @@
 	$: planetList = Object.values(planets);
 	$: currentSelectedPlanet = $selectedPlanetId ? planets[$selectedPlanetId] : null;
 
-	// Auto-select first ship and start destination selection when appropriate
-	$: if (currentSelectedPlanet && ships.length > 0) {
-		const selectedShipIds = Array.from($fleetCommandStore.selectedShipIds);
-		const currentShipIds = ships.map((s) => s.id);
-		const validSelections = selectedShipIds.filter((id) => currentShipIds.includes(id));
-
-		// Clear invalid selections (ships that no longer exist)
-		if (validSelections.length !== selectedShipIds.length) {
-			fleetCommandStore.setSelectedShips(validSelections);
-		}
-
-		// Auto-select first ship if no valid ships are currently selected
-		if (validSelections.length === 0 && ships[0]) {
-			fleetCommandStore.toggleShipSelection(ships[0].id);
-		}
-
-		// Start destination selection if we have ships selected and no destination
-		if ($fleetCommandStore.selectedShipIds.size > 0 && !$fleetCommandStore.destinationPlanetId) {
-			fleetCommandStore.startSelectingDestination(
-				currentSelectedPlanet.id,
-				$fleetCommandStore.selectedShipIds
-			);
+	// Selecting a planet doesn't select any ships, so galaxy clicks keep selecting
+	// planets until the player picks ships (issue #114).
+	// Drop selections of ships that are no longer on the planet / in this tab.
+	$: if (currentSelectedPlanet) {
+		const currentShipIds = new Set(ships.map((s) => s.id));
+		const selected = Array.from($fleetCommandStore.selectedShipIds);
+		const valid = selected.filter((id) => currentShipIds.has(id));
+		if (valid.length !== selected.length) {
+			fleetCommandStore.setSelectedShips(valid);
 		}
 	}
 
-	// Cancel destination selection when no ships are available in current tab
-	$: if (currentSelectedPlanet && ships.length === 0 && $fleetCommandStore.isSelectingDestination) {
-		fleetCommandStore.cancelDestinationSelection();
-		fleetCommandStore.clearSelectedShips();
+	// The selected planet isn't ours (no controls shown): drop ships, destination and selection mode.
+	$: if (!currentSelectedPlanet && hasPendingSend($fleetCommandStore)) {
+		fleetCommandStore.clearSelection();
 	}
+
+	// Switching source planet (e.g. via PlanetSelector) invalidates the chosen destination.
+	$: if (currentSelectedPlanet && hasStaleSource($fleetCommandStore, currentSelectedPlanet.id)) {
+		fleetCommandStore.clearDestination();
+	}
+
+	// Picking ships starts destination selection; the store ends it when the selection empties.
+	$: if (
+		currentSelectedPlanet &&
+		$fleetCommandStore.selectedShipIds.size > 0 &&
+		!$fleetCommandStore.destinationPlanetId &&
+		!$fleetCommandStore.isSelectingDestination
+	) {
+		fleetCommandStore.startSelectingDestination(
+			currentSelectedPlanet.id,
+			$fleetCommandStore.selectedShipIds
+		);
+	}
+
+	// The selected planet exists but isn't one of ours
+	$: unownedSelectedPlanet = !currentSelectedPlanet && $selectedPlanet ? $selectedPlanet : null;
+
+	$: allShipsSelected =
+		ships.length > 0 && ships.every((s) => $fleetCommandStore.selectedShipIds.has(s.id));
 
 	// Get ships of the selected type from the selected planet (excluding defenders and space platforms which can't leave)
 	$: ships =
@@ -77,20 +97,17 @@
 		fleetCommandStore.toggleShipSelection(shipId);
 	}
 
-	function selectAllShips() {
-		fleetCommandStore.setSelectedShips(ships.map((ship: StarshipData) => ship.id));
-		// Start destination selection if we have ships and no destination
-		if (
-			currentSelectedPlanet &&
-			$fleetCommandStore.selectedShipIds.size > 0 &&
-			!$fleetCommandStore.destinationPlanetId
-		) {
-			fleetCommandStore.startSelectingDestination(
-				currentSelectedPlanet.id,
-				$fleetCommandStore.selectedShipIds
-			);
+	// Select All, or Deselect All once every ship in the tab is selected
+	function toggleSelectAll() {
+		if (allShipsSelected) {
+			fleetCommandStore.clearSelectedShips();
+		} else {
+			fleetCommandStore.setSelectedShips(ships.map((ship: StarshipData) => ship.id));
 		}
 	}
+
+	const SHIP_COUNT_KEYS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+	const HOTKEY_CONTEXT = 'fleet-command';
 
 	async function sendShips() {
 		if (
@@ -189,13 +206,30 @@
 	// Activate view when component mounts
 	onMount(() => {
 		fleetCommandStore.activateView();
-		// Note: Auto-selection will happen via reactive statement
+		// Key N selects the first N ships in the current tab; 0 selects none
+		for (const key of SHIP_COUNT_KEYS) {
+			keyboardShortcutService.registerShortcut(
+				key,
+				(event: KeyboardEvent) => {
+					if (!currentSelectedPlanet || event.ctrlKey || event.metaKey || event.altKey) return;
+					event.preventDefault();
+					fleetCommandStore.selectFirstShips(
+						ships.map((s) => s.id),
+						Number(key)
+					);
+				},
+				HOTKEY_CONTEXT
+			);
+		}
 	});
 
 	// Cleanup when component is destroyed (user switches views)
 	onDestroy(() => {
+		for (const key of SHIP_COUNT_KEYS) {
+			keyboardShortcutService.unregisterShortcut(key, HOTKEY_CONTEXT);
+		}
 		fleetCommandStore.deactivateView();
-		fleetCommandStore.cancelDestinationSelection();
+		fleetCommandStore.clearSelection();
 	});
 </script>
 
@@ -209,7 +243,7 @@
 	<div class="flex items-center justify-between p-8 pb-0">
 		<div>
 			<h1 class="text-[32px] leading-[40px] font-bold tracking-[0.64px] text-white">
-				Send ships from {currentSelectedPlanet?.name || 'Unknown'}
+				{currentSelectedPlanet ? `Send ships from ${currentSelectedPlanet.name}` : 'Send ships'}
 			</h1>
 			<p class="mt-2 text-[14px] leading-[28px] tracking-[0.14px] text-white/75 opacity-80">
 				Select ships to explore or attack
@@ -217,100 +251,121 @@
 		</div>
 
 		<!-- Destination Selection Status -->
-		<div class="px-4">
-			{#if $fleetCommandStore.destinationPlanetId}
-				<!-- Destination Selected -->
-				<div class="rounded border border-green-500/40 bg-green-600/20 p-4">
-					<div class="flex items-center justify-between">
-						<div>
-							<p class="text-sm text-green-200">
-								Destination: <strong>{destinationPlanet?.name || 'Unknown Planet'}</strong>
-							</p>
-							<p class="mt-1 text-xs text-green-300/80">Send Ships to launch selected fleet</p>
-						</div>
-						<button
-							class="rounded bg-gray-600 px-3 py-1 text-sm hover:bg-gray-500"
-							onclick={() => {
-								if (currentSelectedPlanet) {
-									fleetCommandStore.startSelectingDestination(
-										currentSelectedPlanet.id,
-										$fleetCommandStore.selectedShipIds
-									);
-								}
-							}}
-						>
-							Change Destination
-						</button>
-					</div>
-				</div>
-			{:else}
-				<!-- No Destination Selected -->
-				<div class="rounded border border-cyan-500/40 bg-cyan-600/20 p-4">
-					<div class="flex items-center justify-between">
-						<div>
-							<p class="text-sm font-medium text-cyan-200">
-								Select a destination planet on the galaxy map
-							</p>
-							<p class="mt-1 text-xs text-cyan-300/80">
-								Click on any planet in the galaxy view to set a destination
-							</p>
-						</div>
-						<div class="text-cyan-400">
-							<svg class="destination-prompt-pulse h-6 w-6" fill="currentColor" viewBox="0 0 20 20">
-								<path
-									fill-rule="evenodd"
-									d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"
-									clip-rule="evenodd"
-								/>
-							</svg>
+		{#if currentSelectedPlanet}
+			<div class="px-4">
+				{#if $fleetCommandStore.destinationPlanetId}
+					<!-- Destination Selected -->
+					<div class="rounded border border-green-500/40 bg-green-600/20 p-4">
+						<div class="flex items-center justify-between">
+							<div>
+								<p class="text-sm text-green-200">
+									Destination: <strong>{destinationPlanet?.name || 'Unknown Planet'}</strong>
+								</p>
+								<p class="mt-1 text-xs text-green-300/80">Send Ships to launch selected fleet</p>
+							</div>
+							<button
+								class="rounded bg-gray-600 px-3 py-1 text-sm hover:bg-gray-500"
+								onclick={() => {
+									if (currentSelectedPlanet) {
+										fleetCommandStore.startSelectingDestination(
+											currentSelectedPlanet.id,
+											$fleetCommandStore.selectedShipIds
+										);
+									}
+								}}
+							>
+								Change Destination
+							</button>
 						</div>
 					</div>
-				</div>
-			{/if}
-		</div>
+				{:else if $fleetCommandStore.selectedShipIds.size === 0}
+					<!-- No Ships Selected -->
+					<div
+						class="rounded border border-white/20 bg-white/5 p-4"
+						data-testid="select-ships-prompt"
+					>
+						<p class="text-sm font-medium text-white/85">Select ships to send</p>
+						<p class="mt-1 text-xs text-white/60">
+							Click ships, or press 1–9 to select the first N ships (0 for none)
+						</p>
+					</div>
+				{:else}
+					<!-- No Destination Selected -->
+					<div class="rounded border border-cyan-500/40 bg-cyan-600/20 p-4">
+						<div class="flex items-center justify-between">
+							<div>
+								<p class="text-sm font-medium text-cyan-200">
+									Select a destination planet on the galaxy map
+								</p>
+								<p class="mt-1 text-xs text-cyan-300/80">
+									Click on any planet in the galaxy view to set a destination
+								</p>
+							</div>
+							<div class="text-cyan-400">
+								<svg
+									class="destination-prompt-pulse h-6 w-6"
+									fill="currentColor"
+									viewBox="0 0 20 20"
+								>
+									<path
+										fill-rule="evenodd"
+										d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"
+										clip-rule="evenodd"
+									/>
+								</svg>
+							</div>
+						</div>
+					</div>
+				{/if}
+			</div>
+		{/if}
 
 		<!-- Action Buttons -->
-		<div class={$layoutMode === 'landscape' ? 'flex flex-col gap-3' : 'flex gap-3'}>
-			<!-- Waypoint Buttons - only show when planet and destination are selected -->
-			{#if currentSelectedPlanet?.waypointBoundingHexMidPoint}
+		{#if currentSelectedPlanet}
+			<div class={$layoutMode === 'landscape' ? 'flex flex-col gap-3' : 'flex gap-3'}>
+				<!-- Waypoint Buttons - only show when planet and destination are selected -->
+				{#if currentSelectedPlanet?.waypointBoundingHexMidPoint}
+					<Button
+						label="Clear Waypoint"
+						hotkey="c"
+						hotkeyContext="fleet-command"
+						variant="danger"
+						size="md"
+						onclick={clearWaypoint}
+					/>
+				{/if}
+				{#if currentSelectedPlanet && $fleetCommandStore.destinationPlanetId}
+					<Button
+						label="Set Waypoint"
+						hotkey="w"
+						hotkeyContext="fleet-command"
+						variant="warning"
+						size="md"
+						onclick={setWaypoint}
+					/>
+				{/if}
 				<Button
-					label="Clear Waypoint"
-					hotkey="c"
+					label={allShipsSelected ? 'Deselect All' : 'Select All'}
+					hotkey="a"
 					hotkeyContext="fleet-command"
-					variant="danger"
+					variant="secondary"
 					size="md"
-					onclick={clearWaypoint}
+					data-testid="select-all-btn"
+					onclick={toggleSelectAll}
+					disabled={ships.length === 0}
 				/>
-			{/if}
-			{#if currentSelectedPlanet && $fleetCommandStore.destinationPlanetId}
 				<Button
-					label="Set Waypoint"
-					hotkey="w"
+					label="Send Ships"
+					hotkey="s"
 					hotkeyContext="fleet-command"
-					variant="warning"
 					size="md"
-					onclick={setWaypoint}
+					data-testid="send-ships-btn"
+					onclick={sendShips}
+					disabled={$fleetCommandStore.selectedShipIds.size === 0 ||
+						!$fleetCommandStore.destinationPlanetId}
 				/>
-			{/if}
-			<Button
-				label="Select All"
-				hotkey="a"
-				hotkeyContext="fleet-command"
-				variant="secondary"
-				size="md"
-				onclick={selectAllShips}
-			/>
-			<Button
-				label="Send Ships"
-				hotkey="s"
-				hotkeyContext="fleet-command"
-				size="md"
-				data-testid="send-ships-btn"
-				onclick={sendShips}
-				disabled={$fleetCommandStore.selectedShipIds.size === 0 ||
-					!$fleetCommandStore.destinationPlanetId}
-			/>
-		</div>
+			</div>
+		{/if}
 	</div>
 
 	<!-- Planet Selector -->
@@ -324,60 +379,81 @@
 		</div>
 	{/if}
 
-	<!-- Ship Type Tabs -->
-	<div class="relative mb-6 px-8">
-		<div class="flex h-[35px] items-end">
-			{#each shipTypeTabs as tab (tab.type)}
-				<button
-					class="relative mr-1 h-[33px] w-[200px] {selectedShipType === tab.type
-						? 'border-b-2 border-[#00FFFF] bg-gradient-to-b from-[#313E46] to-[#1B1F25]'
-						: 'border-b border-white/20 bg-transparent'}"
-					onclick={() => {
-						selectedShipType = tab.type;
-						fleetCommandStore.clearSelectedShips();
-						// The reactive statements will handle auto-selection and destination logic
-					}}
-				>
-					<span
-						class="text-[14px] font-extrabold tracking-[2px] uppercase {selectedShipType ===
-						tab.type
-							? 'text-white'
-							: 'text-white/70'}"
-					>
-						{tab.label}
-					</span>
-				</button>
-			{/each}
-		</div>
-		<!-- Base line -->
-		<div class="absolute right-0 bottom-0 left-0 h-[1px] bg-white/20"></div>
-	</div>
-
-	<!-- Ships Grid -->
-	<div class="px-8 pb-8 {$layoutMode === 'landscape' ? 'max-h-[60vh] overflow-y-auto' : ''}">
-		{#if ships.length === 0}
-			<div class="flex h-32 items-center justify-center text-white/60">
-				{#if selectedShipType === 'all'}
-					No mobile ships available on this planet
+	{#if !currentSelectedPlanet}
+		<!-- Selected planet isn't ours (or there's nothing to select) -->
+		<div class="flex h-32 items-center justify-center" data-testid="fleet-planet-not-owned">
+			<div class="text-center">
+				{#if unownedSelectedPlanet}
+					<p class="text-[14px] text-[#94A3B8]">
+						Planet "{unownedSelectedPlanet.name}" is not under your control
+					</p>
+					<p class="mt-1 text-[12px] text-[#64748B]">
+						Select one of your planets to send ships from it
+					</p>
 				{:else}
-					No {shipTypeTabs.find((t) => t.type === selectedShipType)?.label?.toLowerCase() ||
-						'ships'} available on this planet
+					<p class="text-[14px] text-[#94A3B8]">No planets under your control</p>
+					<p class="mt-1 text-[12px] text-[#64748B]">Expand your empire to send ships</p>
 				{/if}
 			</div>
-		{:else}
-			<div class={$layoutMode === 'landscape' ? 'pb-6' : 'overflow-x-auto pb-6'}>
-				<div class={$layoutMode === 'landscape' ? 'flex flex-wrap gap-4' : 'flex min-w-max gap-4'}>
-					{#each ships as ship (ship.id)}
-						<ShipCard
-							{ship}
-							isSelected={$fleetCommandStore.selectedShipIds.has(ship.id)}
-							onToggleSelection={() => toggleShipSelection(ship.id)}
-						/>
-					{/each}
-				</div>
+		</div>
+	{:else}
+		<!-- Ship Type Tabs -->
+		<div class="relative mb-6 px-8">
+			<div class="flex h-[35px] items-end">
+				{#each shipTypeTabs as tab (tab.type)}
+					<button
+						class="relative mr-1 h-[33px] w-[200px] {selectedShipType === tab.type
+							? 'border-b-2 border-[#00FFFF] bg-gradient-to-b from-[#313E46] to-[#1B1F25]'
+							: 'border-b border-white/20 bg-transparent'}"
+						onclick={() => {
+							selectedShipType = tab.type;
+							fleetCommandStore.clearSelectedShips();
+						}}
+					>
+						<span
+							class="text-[14px] font-extrabold tracking-[2px] uppercase {selectedShipType ===
+							tab.type
+								? 'text-white'
+								: 'text-white/70'}"
+						>
+							{tab.label}
+						</span>
+					</button>
+				{/each}
 			</div>
-		{/if}
-	</div>
+			<!-- Base line -->
+			<div class="absolute right-0 bottom-0 left-0 h-[1px] bg-white/20"></div>
+		</div>
+
+		<!-- Ships Grid -->
+		<div class="px-8 pb-8 {$layoutMode === 'landscape' ? 'max-h-[60vh] overflow-y-auto' : ''}">
+			{#if ships.length === 0}
+				<div class="flex h-32 items-center justify-center text-white/60">
+					{#if selectedShipType === 'all'}
+						No mobile ships available on this planet
+					{:else}
+						No {shipTypeTabs.find((t) => t.type === selectedShipType)?.label?.toLowerCase() ||
+							'ships'} available on this planet
+					{/if}
+				</div>
+			{:else}
+				<div class={$layoutMode === 'landscape' ? 'pb-6' : 'overflow-x-auto pb-6'}>
+					<div
+						class={$layoutMode === 'landscape' ? 'flex flex-wrap gap-4' : 'flex min-w-max gap-4'}
+					>
+						{#each ships as ship, i (ship.id)}
+							<ShipCard
+								{ship}
+								hotkeyNumber={i < 9 ? i + 1 : undefined}
+								isSelected={$fleetCommandStore.selectedShipIds.has(ship.id)}
+								onToggleSelection={() => toggleShipSelection(ship.id)}
+							/>
+						{/each}
+					</div>
+				</div>
+			{/if}
+		</div>
+	{/if}
 </div>
 
 <style>

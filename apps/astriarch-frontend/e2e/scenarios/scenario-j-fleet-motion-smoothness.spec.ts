@@ -552,6 +552,7 @@ async function runScenarioJ(page: Page, context: BrowserContext, v: Variant): Pr
 		.not.toBeNull();
 	const home = (await page.evaluate(() => window.__astriarchTest!.selectedPlanetId()))!;
 	await expect(page.locator('[data-testid="ship-card"]').first()).toBeVisible();
+	await page.locator('[data-testid="ship-card"]').first().click(); // starts destination selection
 	const dest = await nearbyUnownedPlanet(page, home, v.destinationRank);
 	expect(dest, 'an unowned planet to fly to').not.toBeNull();
 	await clickDestinationPlanet(page, dest!);
