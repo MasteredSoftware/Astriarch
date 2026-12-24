@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { feedback, playFeedback } from '#lib/actions/feedback.ts';
+
 	export let onclick: (() => void) | undefined = undefined;
 	export let disabled: boolean = false;
 	export let title: string = '';
@@ -13,9 +15,12 @@
 		[key: string]: any;
 	};
 
+	let buttonEl: HTMLButtonElement | undefined;
+
 	function handleClick() {
 		if (!disabled && onclick) {
 			onclick();
+			playFeedback(buttonEl, 'fired');
 		}
 	}
 </script>
@@ -23,7 +28,9 @@
 <div class="relative h-12 w-8 {$$props['class'] || ''}" {...$$restProps}>
 	<!-- Button Content -->
 	<button
-		class="relative z-10 flex h-full w-full items-center justify-center transition-colors hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+		bind:this={buttonEl}
+		use:feedback
+		class="fx top-overview-button relative z-10 flex h-full w-full items-center justify-center disabled:cursor-not-allowed disabled:opacity-50"
 		on:click={handleClick}
 		{disabled}
 		{title}
@@ -35,3 +42,21 @@
 		</div>
 	</button>
 </div>
+
+<style>
+	.top-overview-button {
+		transition:
+			background-color 120ms ease-out,
+			transform 80ms ease-out,
+			filter 120ms ease-out;
+	}
+
+	.top-overview-button:hover:not(:disabled) {
+		background-color: rgb(6 182 212 / 0.1);
+	}
+
+	.top-overview-button:active:not(:disabled) {
+		background-color: rgb(6 182 212 / 0.25);
+		transform: scale(0.92);
+	}
+</style>

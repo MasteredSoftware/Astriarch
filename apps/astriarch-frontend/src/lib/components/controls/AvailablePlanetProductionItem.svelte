@@ -1,8 +1,6 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
 	import { Card } from '#lib/components/astriarch/index.ts';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
-	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 	import { getLabelParts } from '#lib/utils/hotkeyLabel.ts';
 
 	let {
@@ -10,7 +8,10 @@
 		description = '',
 		cost = {},
 		enabled = true,
+		disabledReason = undefined,
+		rejectedLabel = undefined,
 		onClick = undefined,
+		onReject = undefined,
 		hotkey = undefined,
 		hotkeyContext = 'planet-overview'
 	}: {
@@ -18,7 +19,14 @@
 		description?: string;
 		cost?: Record<string, number>;
 		enabled?: boolean;
-		onClick?: (() => void) | undefined;
+		/** Why it can't be built right now, shown in the tooltip */
+		disabledReason?: string;
+		/** A few words shown on the card when a click is rejected, e.g. "Can't afford" */
+		rejectedLabel?: string;
+		/** Return false if the item was not added after all (e.g. validation failed) */
+		onClick?: (() => void | boolean) | undefined;
+		/** Clicked or hotkeyed while not enabled */
+		onReject?: (() => void) | undefined;
 		hotkey?: string | undefined;
 		hotkeyContext?: string;
 	} = $props();
@@ -40,46 +48,34 @@
 			})
 	);
 
-	function handleClick() {
-		if (enabled && onClick) {
-			onClick();
-		}
-	}
-
 	const labelParts = $derived(getLabelParts(name, hotkey));
 
-	// Register hotkey on mount
-	onMount(() => {
-		if (hotkey && onClick) {
-			keyboardShortcutService.registerShortcut(
-				hotkey.toLowerCase(),
-				(event: KeyboardEvent) => {
-					event.preventDefault();
-					if (enabled) {
-						onClick();
-					}
-				},
-				hotkeyContext
-			);
-		}
-	});
+	// The rejection label replaces the cost row until its fade-out animation ends.
+	// Counting rejections restarts the fade on each one.
+	let rejection = $state<{ label: string; count: number } | undefined>();
 
-	// Unregister hotkey on destroy
-	onDestroy(() => {
-		if (hotkey) {
-			keyboardShortcutService.unregisterShortcut(hotkey.toLowerCase(), hotkeyContext);
-		}
-	});
+	function showRejection() {
+		rejection = { label: rejectedLabel ?? "Can't build", count: (rejection?.count ?? 0) + 1 };
+		onReject?.();
+	}
+
+	function handleClick(): boolean {
+		const accepted = onClick?.() !== false;
+		if (!accepted) showRejection();
+		return accepted;
+	}
 </script>
 
 <!-- Card content that's shared between tooltip and non-tooltip versions -->
 {#snippet cardContent()}
 	<Card
-		class="group relative w-full cursor-pointer text-left transition-all duration-200
-           {enabled ? 'hover:bg-astriarch-ui-dark-blue/20' : 'cursor-not-allowed'}"
+		class="group relative w-full text-left"
 		size="md"
 		{enabled}
-		onclick={handleClick}
+		onclick={onClick ? handleClick : undefined}
+		onreject={showRejection}
+		{hotkey}
+		{hotkeyContext}
 	>
 		<div class="p-3">
 			<!-- Item name -->
@@ -99,8 +95,18 @@
 				{/if}
 			</div>
 
-			<!-- Resource costs -->
-			{#if displayCosts.length > 0}
+			<!-- Resource costs, or why the last click was rejected -->
+			{#if rejection}
+				{#key rejection.count}
+					<div
+						class="rejection-label text-astriarch-caption-12-semibold"
+						role="status"
+						onanimationend={() => (rejection = undefined)}
+					>
+						{rejection.label}
+					</div>
+				{/key}
+			{:else if displayCosts.length > 0}
 				<div class="flex items-center gap-2">
 					{#each displayCosts as [resource, amount] (resource)}
 						<div class="flex items-center gap-1">
@@ -126,7 +132,7 @@
 	</Card>
 {/snippet}
 
-{#if description}
+{#if description || (!enabled && disabledReason)}
 	<Tooltip.Provider>
 		<Tooltip.Root>
 			<Tooltip.Trigger class="w-full">
@@ -138,6 +144,11 @@
 					style="box-shadow: 0 10px 15px -3px rgba(0, 255, 255, 0.2), 0 4px 6px -2px rgba(0, 255, 255, 0.1);"
 				>
 					{description}
+					{#if !enabled && disabledReason}
+						<div class="text-astriarch-ui-light-grey {description ? 'mt-1' : ''}">
+							{disabledReason}
+						</div>
+					{/if}
 				</div>
 			</Tooltip.Content>
 		</Tooltip.Root>
@@ -145,3 +156,21 @@
 {:else}
 	{@render cardContent()}
 {/if}
+
+<style>
+	.rejection-label {
+		color: #ff6b6b;
+		animation: rejection-fade 1.6s ease-in forwards;
+	}
+
+	/* Hold, then fade; the end of this animation removes the label */
+	@keyframes rejection-fade {
+		0%,
+		70% {
+			opacity: 1;
+		}
+		100% {
+			opacity: 0;
+		}
+	}
+</style>

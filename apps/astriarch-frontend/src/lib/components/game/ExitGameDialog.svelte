@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Dialog from '#lib/components/astriarch/dialog/Dialog.svelte';
+	import ChipButton from '#lib/components/astriarch/chip-button/ChipButton.svelte';
 
 	export let onExitToMainMenu: () => void = () => {};
 	export let onResignCommand: () => void = () => {};
@@ -44,26 +45,20 @@
 		<!-- Exit Options -->
 		<div class="space-y-3">
 			<!-- Exit to Main Menu -->
-			<button
-				onclick={handleExitToMainMenu}
-				class="font-orbitron w-full rounded border-2 border-cyan-500/50 bg-gradient-to-r from-slate-800 to-slate-700 px-4 py-3 text-sm font-bold tracking-wider text-white transition-all hover:border-cyan-400 hover:from-slate-700 hover:to-slate-600 hover:shadow-lg hover:shadow-cyan-500/25"
-			>
+			<ChipButton variant="accent" size="lg" onclick={handleExitToMainMenu}>
 				<div class="flex flex-col items-center gap-1">
 					<span class="text-base">Exit to Main Menu</span>
 					<span class="text-xs text-white/60">Return to lobby (game continues)</span>
 				</div>
-			</button>
+			</ChipButton>
 
 			<!-- Resign Command -->
-			<button
-				onclick={handleResignCommand}
-				class="font-orbitron w-full rounded border-2 border-red-500/50 bg-gradient-to-r from-slate-800 to-slate-700 px-4 py-3 text-sm font-bold tracking-wider text-white transition-all hover:border-red-400 hover:from-slate-700 hover:to-slate-600 hover:shadow-lg hover:shadow-red-500/25"
-			>
+			<ChipButton variant="danger" size="lg" onclick={handleResignCommand}>
 				<div class="flex flex-col items-center gap-1">
 					<span class="text-base">Resign Command</span>
 					<span class="text-xs text-white/60">Quit game and forfeit</span>
 				</div>
-			</button>
+			</ChipButton>
 		</div>
 
 		<!-- Warning Message -->

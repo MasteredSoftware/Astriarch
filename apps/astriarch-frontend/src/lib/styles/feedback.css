@@ -1,0 +1,83 @@
+/*
+ * Click feedback for Astriarch buttons (issue #113); see lib/actions/feedback.ts.
+ *
+ * Only elements with the `fx` class are affected, and button components opt in one by one.
+ * Each component writes its own hover and :active (press) styles to suit its shape. This file
+ * holds what they share: the fired / rejected animations and the keyboard focus ring.
+ *
+ * The glow is a drop-shadow filter rather than a box-shadow so it follows the angled SVG
+ * shapes of Button and Card, and the glyph of a bare icon button.
+ */
+
+.fx {
+	--fx-color: #00ffff;
+	--fx-reject-color: #ff4d4d;
+}
+
+.fx:focus-visible {
+	outline: 2px solid var(--fx-color);
+	outline-offset: 2px;
+}
+
+.fx[data-feedback='fired'] {
+	animation: astriarch-fx-fired 260ms ease-out;
+}
+
+.fx[data-feedback='rejected'] {
+	animation: astriarch-fx-rejected 240ms ease-in-out;
+}
+
+@keyframes astriarch-fx-fired {
+	0% {
+		filter: brightness(1.5) drop-shadow(0 0 0 var(--fx-color));
+	}
+	35% {
+		filter: brightness(1.25) drop-shadow(0 0 6px var(--fx-color));
+	}
+	100% {
+		filter: brightness(1) drop-shadow(0 0 0 transparent);
+	}
+}
+
+@keyframes astriarch-fx-rejected {
+	0%,
+	100% {
+		transform: translateX(0);
+		filter: drop-shadow(0 0 0 transparent);
+	}
+	20% {
+		transform: translateX(-3px);
+		filter: drop-shadow(0 0 6px var(--fx-reject-color));
+	}
+	40% {
+		transform: translateX(3px);
+	}
+	60% {
+		transform: translateX(-2px);
+	}
+	80% {
+		transform: translateX(2px);
+	}
+}
+
+/* Same red glow, without the shake */
+@keyframes astriarch-fx-rejected-still {
+	0%,
+	100% {
+		filter: drop-shadow(0 0 0 transparent);
+	}
+	30% {
+		filter: drop-shadow(0 0 6px var(--fx-reject-color));
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.fx[data-feedback='rejected'] {
+		animation-name: astriarch-fx-rejected-still;
+	}
+
+	/* Components may nudge or scale on press; keep only their colour change */
+	.fx:active {
+		transform: none !important;
+	}
+}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { audioActions, audioStatus } from '#lib/stores/audioStore.ts';
+	import { feedback, playFeedback } from '#lib/actions/feedback.ts';
 
 	// Component props for customization
 	interface Props {
@@ -19,8 +20,9 @@
 		volumeValue = $audioStatus.volume;
 	});
 
-	function handleMuteToggle() {
+	function handleMuteToggle(event: MouseEvent) {
 		audioActions.toggleMute();
+		playFeedback(event.currentTarget as HTMLElement, 'fired');
 	}
 
 	function handleVolumeChange(event: Event) {
@@ -30,8 +32,9 @@
 		audioActions.setVolume(newVolume);
 	}
 
-	function toggleVolumePanel() {
+	function toggleVolumePanel(event: MouseEvent) {
 		showVolumePanel = !showVolumePanel;
+		playFeedback(event.currentTarget as HTMLElement, 'fired');
 	}
 
 	// Position classes
@@ -48,7 +51,8 @@
 	<div class="controls-container">
 		<!-- Mute/Volume Button -->
 		<button
-			class="audio-button"
+			use:feedback
+			class="fx audio-button"
 			onclick={handleMuteToggle}
 			title={$audioStatus.muted ? 'Unmute Audio' : 'Mute Audio'}
 			aria-label={$audioStatus.muted ? 'Unmute Audio' : 'Mute Audio'}
@@ -108,7 +112,8 @@
 		<!-- Volume Panel Toggle (compact mode) -->
 		{#if compact}
 			<button
-				class="volume-toggle-button"
+				use:feedback
+				class="fx volume-toggle-button"
 				onclick={toggleVolumePanel}
 				title="Volume Settings"
 				aria-label="Volume Settings"

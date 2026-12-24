@@ -2,6 +2,7 @@
 	import { StarShipType, type StarshipData, Fleet, GameTools } from 'astriarch-engine';
 	import IconImage from '#lib/components/astriarch/icon-image/IconImage.svelte';
 	import type { IconImageType } from '#lib/components/astriarch/types.ts';
+	import { feedback, playFeedback } from '#lib/actions/feedback.ts';
 
 	export let ship: StarshipData;
 	export let isSelected: boolean = false;
@@ -88,6 +89,13 @@
 		return Math.round((expProgress / expForThisLevel) * 100);
 	}
 
+	let cardEl: HTMLButtonElement | undefined;
+
+	function handleClick() {
+		onToggleSelection();
+		playFeedback(cardEl, 'fired');
+	}
+
 	function getHealthColor(percentage: number): string {
 		if (percentage >= 75) return '#00FF38'; // Status/Good - Green
 		if (percentage >= 50) return '#FFF500'; // Status/Medium - Yellow
@@ -97,11 +105,13 @@
 </script>
 
 <button
+	bind:this={cardEl}
+	use:feedback
 	type="button"
 	data-testid="ship-card"
 	data-ship-id={ship.id}
-	class="relative h-[72px] w-[90px] cursor-pointer transition-all hover:scale-105 focus:ring-2 focus:ring-cyan-400 focus:outline-none"
-	onclick={onToggleSelection}
+	class="fx ship-card relative h-[72px] w-[90px]"
+	onclick={handleClick}
 	aria-label="Toggle selection of {GameTools.starShipTypeToFriendlyName(
 		ship.type,
 		!!ship.customShipData
@@ -212,3 +222,21 @@
 		</span>
 	</div>
 </button>
+
+<style>
+	.ship-card {
+		cursor: pointer;
+		transition:
+			transform 120ms ease-out,
+			filter 120ms ease-out;
+	}
+
+	.ship-card:hover {
+		transform: scale(1.05);
+	}
+
+	.ship-card:active {
+		transform: scale(0.97);
+		filter: brightness(1.3);
+	}
+</style>

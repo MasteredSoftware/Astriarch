@@ -2,6 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
+	import ChipButton from './chip-button/ChipButton.svelte';
 	import type { PlanetData, ClientPlanet } from 'astriarch-engine';
 
 	interface Props {
@@ -44,10 +45,27 @@
 		}
 	}
 
+	let previousButton: ChipButton | undefined = $state();
+	let nextButton: ChipButton | undefined = $state();
+
 	onMount(() => {
-		// Register keyboard shortcuts
-		keyboardShortcutService.registerShortcut('n', selectNext, CONTEXT);
-		keyboardShortcutService.registerShortcut('b', selectPrevious, CONTEXT);
+		// Register keyboard shortcuts; the button they stand for flashes as if clicked
+		keyboardShortcutService.registerShortcut(
+			'n',
+			() => {
+				if (canNavigate) nextButton?.flash();
+				selectNext();
+			},
+			CONTEXT
+		);
+		keyboardShortcutService.registerShortcut(
+			'b',
+			() => {
+				if (canNavigate) previousButton?.flash();
+				selectPrevious();
+			},
+			CONTEXT
+		);
 	});
 
 	onDestroy(() => {
@@ -58,15 +76,16 @@
 
 <div class="flex items-center gap-2">
 	<!-- Previous Button (B) -->
-	<button
-		class="flex h-8 items-center gap-1 rounded border border-slate-600 bg-slate-700 px-2 py-1 text-xs text-white transition-colors hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+	<ChipButton
+		bind:this={previousButton}
+		class="h-8"
 		onclick={selectPrevious}
 		disabled={!canNavigate}
 		title="Previous planet (B)"
 	>
 		<span class="text-cyan-400">←</span>
 		<span class="font-orbitron">B</span>
-	</button>
+	</ChipButton>
 
 	<!-- Planet Selector Dropdown -->
 	<Select.Root
@@ -97,13 +116,14 @@
 	</Select.Root>
 
 	<!-- Next Button (N) -->
-	<button
-		class="flex h-8 items-center gap-1 rounded border border-slate-600 bg-slate-700 px-2 py-1 text-xs text-white transition-colors hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+	<ChipButton
+		bind:this={nextButton}
+		class="h-8"
 		onclick={selectNext}
 		disabled={!canNavigate}
 		title="Next planet (N)"
 	>
 		<span class="font-orbitron">N</span>
 		<span class="text-cyan-400">→</span>
-	</button>
+	</ChipButton>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { feedback, hotkey as hotkeyAction, playFeedback } from '#lib/actions/feedback.ts';
 	import type { Size } from '../types.js';
 	import CardSvg from './CardSvg.svelte';
 
@@ -8,7 +9,12 @@
 		label?: string;
 		size?: Size;
 		enabled?: boolean;
-		onclick?: () => void;
+		/** Return false when the action turned out not to be possible, to show it was rejected */
+		onclick?: () => void | boolean;
+		/** Called instead of onclick when the card is clicked while not enabled */
+		onreject?: () => void;
+		hotkey?: string;
+		hotkeyContext?: string;
 		class?: string;
 	}
 
@@ -18,6 +24,9 @@
 		size = 'lg',
 		enabled = true,
 		onclick,
+		onreject,
+		hotkey,
+		hotkeyContext,
 		class: className,
 		...restProps
 	}: Props = $props();
@@ -43,15 +52,31 @@
     padding-left: 16px;
   `);
 
+	let cardEl: HTMLDivElement | undefined = $state();
+
 	function handleClick() {
-		onclick?.();
+		if (!onclick) return;
+		if (!enabled) {
+			onreject?.();
+			playFeedback(cardEl, 'rejected');
+			return;
+		}
+		const accepted = onclick() !== false;
+		playFeedback(cardEl, accepted ? 'fired' : 'rejected');
 	}
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
+	bind:this={cardEl}
+	use:feedback
+	use:hotkeyAction={{
+		key: onclick ? hotkey : undefined,
+		context: hotkeyContext,
+		onPress: handleClick
+	}}
 	style={cardStyle}
-	class="relative {className || ''}"
+	class="relative {onclick ? 'fx clickable-card' : ''} {className || ''}"
 	onclick={handleClick}
 	onkeydown={(e) => {
 		if (onclick && (e.key === 'Enter' || e.key === ' ')) {
@@ -61,6 +86,7 @@
 	}}
 	role={onclick ? 'button' : undefined}
 	tabindex={onclick ? 0 : undefined}
+	aria-disabled={onclick ? !enabled : undefined}
 	{...restProps}
 >
 	<!-- SVG Background (behind content) -->
@@ -78,3 +104,26 @@
 		{/if}
 	</div>
 </div>
+
+<style>
+	.clickable-card {
+		cursor: pointer;
+		transition:
+			transform 80ms ease-out,
+			filter 120ms ease-out;
+	}
+
+	.clickable-card[aria-disabled='true'] {
+		cursor: not-allowed;
+	}
+
+	.clickable-card:hover:not([aria-disabled='true']) {
+		filter: brightness(1.2);
+	}
+
+	/* Brightening alone barely shows on the dark card, so it also lights up its edge */
+	.clickable-card:active:not([aria-disabled='true']) {
+		transform: scale(0.96);
+		filter: brightness(1.6) drop-shadow(0 0 4px var(--fx-color));
+	}
+</style>

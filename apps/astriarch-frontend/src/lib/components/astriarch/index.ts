@@ -1,6 +1,10 @@
 // Button components
 export { default as Button } from './button/Button.svelte';
 export { default as ButtonSvg } from './button/ButtonSvg.svelte';
+export { default as IconButton } from './icon-button/IconButton.svelte';
+export { default as ChipButton } from './chip-button/ChipButton.svelte';
+export { default as ToggleButton } from './toggle-button/ToggleButton.svelte';
+export { default as RowButton } from './row-button/RowButton.svelte';
 
 // Card components
 export { default as Card } from './card/Card.svelte';

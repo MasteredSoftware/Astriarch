@@ -4,6 +4,9 @@
 	import { activityLog, type ActivityLogEntry } from '#lib/stores/activityStore.ts';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import { navigationActions } from '#lib/stores/navigationStore.ts';
+	import ChipButton from '../chip-button/ChipButton.svelte';
+	import IconButton from '../icon-button/IconButton.svelte';
+	import RowButton from '../row-button/RowButton.svelte';
 	import {
 		countAddedSince,
 		formatClockTime,
@@ -178,23 +181,23 @@
 			<span class="font-['Orbitron'] text-[10px] tracking-[1px] text-cyan-400 uppercase"
 				>Events</span
 			>
-			<button
-				type="button"
-				class="ml-auto cursor-pointer text-[10px] text-gray-400 hover:text-cyan-300"
+			<ChipButton
+				variant="ghost"
+				size="xs"
+				class="ml-auto"
 				onclick={() => navigationActions.setView('activity')}
 			>
 				See all ›
-			</button>
-			<button
-				type="button"
+			</ChipButton>
+			<IconButton
 				data-testid="event-log-toggle"
-				class="cursor-pointer px-1 text-gray-400 hover:text-cyan-300"
+				size="xs"
 				aria-expanded={!collapsed}
-				aria-label={collapsed ? 'Show event log' : 'Hide event log'}
+				label={collapsed ? 'Show event log' : 'Hide event log'}
 				onclick={toggleCollapsed}
 			>
 				{collapsed ? '▴' : '▾'}
-			</button>
+			</IconButton>
 		</div>
 
 		{#if collapsed}
@@ -203,19 +206,18 @@
 				     button, which (re)starts the flash for battles and errors. -->
 				<div aria-live="polite">
 					{#key newest.id}
-						<button
-							type="button"
-							data-testid="event-log-entry"
-							data-planet-id={newest.planetId}
-							class="group block w-full truncate px-2 py-1 text-left leading-5"
-							class:cursor-pointer={isClickable(newest)}
-							class:flash={isUrgentEntry(newest) && newest.timestamp >= flashSince}
-							disabled={!isClickable(newest)}
-							title={newest.message}
-							onclick={() => handleEntryClick(newest)}
-						>
-							{@render entryLine(newest)}
-						</button>
+						<div class:flash={isUrgentEntry(newest) && newest.timestamp >= flashSince}>
+							<RowButton
+								data-testid="event-log-entry"
+								data-planet-id={newest.planetId}
+								class="group block truncate px-2 py-1 leading-5"
+								disabled={!isClickable(newest)}
+								title={newest.message}
+								onclick={() => handleEntryClick(newest)}
+							>
+								{@render entryLine(newest)}
+							</RowButton>
+						</div>
 					{/key}
 				</div>
 			{/if}
@@ -229,31 +231,31 @@
 				>
 					{#each entries as entry (entry.id)}
 						<li class:flash={isUrgentEntry(entry) && entry.timestamp >= flashSince}>
-							<button
-								type="button"
+							<RowButton
 								data-testid="event-log-entry"
 								data-planet-id={entry.planetId}
-								class="group block w-full truncate px-2 text-left leading-5 hover:bg-cyan-400/10 disabled:hover:bg-transparent"
-								class:cursor-pointer={isClickable(entry)}
+								class="group block truncate px-2 leading-5"
 								disabled={!isClickable(entry)}
 								title={entry.message}
 								onclick={() => handleEntryClick(entry)}
 							>
 								{@render entryLine(entry)}
-							</button>
+							</RowButton>
 						</li>
 					{/each}
 				</ul>
 
 				{#if unseen > 0}
-					<button
-						type="button"
+					<ChipButton
 						data-testid="event-log-new"
-						class="absolute right-2 bottom-1 cursor-pointer rounded-full border border-cyan-500/50 bg-black/90 px-2 text-[10px] leading-4 text-cyan-300"
+						variant="accent"
+						size="xs"
+						pill
+						class="absolute right-2 bottom-1"
 						onclick={jumpToNewest}
 					>
 						↓ {unseen} new
-					</button>
+					</ChipButton>
 				{/if}
 			</div>
 		{/if}

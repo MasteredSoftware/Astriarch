@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button } from '#lib/components/astriarch/index.ts';
+	import { Button, ChipButton } from '#lib/components/astriarch/index.ts';
 	import TabController from '#lib/components/astriarch/tab-controller/TabController.svelte';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
@@ -337,8 +337,9 @@
 												<div class="font-['Orbitron'] text-[12px] text-cyan-400">
 													<strong>Planet:</strong>
 													{activity.planetName} (ID: {activity.planetId})
-													<button
-														class="ml-2 rounded bg-cyan-600/20 px-2 py-1 text-xs hover:bg-cyan-600/30"
+													<ChipButton
+														variant="accent"
+														class="ml-2"
 														onclick={(e) => {
 															e.stopPropagation();
 															if (activity.planetId !== undefined) {
@@ -347,7 +348,7 @@
 														}}
 													>
 														View Planet
-													</button>
+													</ChipButton>
 												</div>
 											{/if}
 

@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
+	import { feedback, hotkey as hotkeyAction, playFeedback } from '#lib/actions/feedback.ts';
 	import { getLabelParts } from '#lib/utils/hotkeyLabel.ts';
 	import type { Size } from '../types.js';
 	import ButtonSvg from './ButtonSvg.svelte';
@@ -93,48 +92,35 @@
 
 	const labelParts = $derived(getLabelParts(label, hotkey));
 
+	let buttonEl: HTMLButtonElement | undefined = $state();
+
+	function activate() {
+		if (disabled) {
+			playFeedback(buttonEl, 'rejected');
+			return;
+		}
+		onclick?.();
+		playFeedback(buttonEl, 'fired');
+	}
+
+	// Enter and Space on a <button> already fire a click, so the click handler covers keyboards
 	function handleClick() {
-		if (!disabled) {
-			onclick?.();
-		}
+		if (!disabled) activate();
 	}
-
-	function handleKeydown(event: KeyboardEvent) {
-		if (!disabled && (event.key === 'Enter' || event.key === ' ')) {
-			event.preventDefault();
-			onclick?.();
-		}
-	}
-
-	// Register hotkey on mount
-	onMount(() => {
-		if (hotkey && onclick) {
-			keyboardShortcutService.registerShortcut(
-				hotkey.toLowerCase(),
-				(event: KeyboardEvent) => {
-					event.preventDefault(); // Always prevent default browser behavior
-					if (!disabled) {
-						onclick();
-					}
-				},
-				hotkeyContext
-			);
-		}
-	});
-
-	// Unregister hotkey on destroy
-	onDestroy(() => {
-		if (hotkey) {
-			keyboardShortcutService.unregisterShortcut(hotkey.toLowerCase(), hotkeyContext);
-		}
-	});
 </script>
 
 <button
+	bind:this={buttonEl}
+	use:feedback
+	use:hotkeyAction={{
+		key: onclick ? hotkey : undefined,
+		context: hotkeyContext,
+		onPress: activate
+	}}
 	onclick={handleClick}
-	onkeydown={handleKeydown}
 	style={buttonStyle}
-	class="transition-opacity hover:opacity-90 active:opacity-100 {className || ''}"
+	class="fx svg-button {className || ''}"
+	data-variant={variant}
 	{disabled}
 	{...restProps}
 >
@@ -153,3 +139,26 @@
 	</span>
 	<ButtonSvg {size} {variant} />
 </button>
+
+<style>
+	.svg-button {
+		transition:
+			transform 80ms ease-out,
+			filter 120ms ease-out;
+	}
+
+	.svg-button[data-variant='danger'],
+	.svg-button[data-variant='warning'] {
+		--fx-color: #ff8a5c;
+	}
+
+	.svg-button:hover:not(:disabled) {
+		filter: brightness(1.1) drop-shadow(0 0 3px var(--fx-color));
+	}
+
+	/* Brightening does nothing to the pure cyan fill, so press dims it a little and glows */
+	.svg-button:active:not(:disabled) {
+		transform: translateY(1px) scale(0.97);
+		filter: brightness(0.85) drop-shadow(0 0 6px var(--fx-color));
+	}
+</style>
