@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './lib/styles/astriarch.css';
+/* Class-only (.fx): styles nothing until a button component opts in */
+@import './lib/styles/feedback.css';
 
 /* Load local Orbitron font */
 @font-face {

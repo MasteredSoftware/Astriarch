@@ -3,6 +3,7 @@
 		Text,
 		AvailablePlanetProductionItem,
 		Dialog,
+		IconButton,
 		PlanetSelector
 	} from '#lib/components/astriarch/index.ts';
 	import {
@@ -14,6 +15,7 @@
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import { buildBarKey, tickProgress } from './tickProgress.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
+	import { shortBuildRejection } from '#lib/utils/buildRejection.ts';
 	import {
 		GameTools,
 		PlanetProductionItem,
@@ -110,8 +112,9 @@
 		gameActions.selectPlanet(planet?.id || null);
 	}
 
-	function addBuildingToQueue(buildingType: PlanetImprovementType) {
-		if (!$selectedPlanet || !$clientGameModel || !isFullPlanetData($selectedPlanet)) return;
+	/** Returns false if the item can't be built, so its card shows the rejection */
+	function addBuildingToQueue(buildingType: PlanetImprovementType): boolean {
+		if (!$selectedPlanet || !$clientGameModel || !isFullPlanetData($selectedPlanet)) return false;
 
 		const item = PlanetProductionItem.constructPlanetImprovement(buildingType);
 
@@ -129,15 +132,17 @@
 				GameTools.planetImprovementTypeToFriendlyName(buildingType),
 				validation.reason
 			);
-			return;
+			return false;
 		}
 
 		// Send command to server - server will mutate and broadcast events
 		webSocketService.updatePlanetBuildQueue($selectedPlanet.id, 'add', item);
+		return true;
 	}
 
-	function addShipToQueue(shipType: StarShipType, customShipData?: StarshipAdvantageData) {
-		if (!$selectedPlanet || !$clientGameModel || !isFullPlanetData($selectedPlanet)) return;
+	/** Returns false if the item can't be built, so its card shows the rejection */
+	function addShipToQueue(shipType: StarShipType, customShipData?: StarshipAdvantageData): boolean {
+		if (!$selectedPlanet || !$clientGameModel || !isFullPlanetData($selectedPlanet)) return false;
 
 		const item = PlanetProductionItem.constructStarShipInProduction(shipType, customShipData);
 
@@ -155,11 +160,12 @@
 				GameTools.starShipTypeToFriendlyName(shipType, Boolean(customShipData)),
 				validation.reason
 			);
-			return;
+			return false;
 		}
 
 		// Send command to server - server will mutate and broadcast events
 		webSocketService.updatePlanetBuildQueue($selectedPlanet.id, 'add', item);
+		return true;
 	}
 
 	function removeFromBuildQueue(itemIndex: number) {
@@ -429,7 +435,8 @@
 					return {
 						type,
 						enabled: validation.result === CanBuildResult.CanBuild,
-						reason: validation.reason
+						reason: validation.reason,
+						rejectedLabel: shortBuildRejection(validation)
 					};
 				})
 			: []
@@ -453,7 +460,8 @@
 						type: ship.type,
 						isCustom: ship.isCustom,
 						enabled: validation.result === CanBuildResult.CanBuild,
-						reason: validation.reason
+						reason: validation.reason,
+						rejectedLabel: shortBuildRejection(validation)
 					};
 				})
 			: []
@@ -547,13 +555,12 @@
 								>
 									Farm: {$selectedPlanet.builtImprovements[PlanetImprovementType.Farm]}
 									{#if canDemolish(PlanetImprovementType.Farm)}
-										<button
-											class="ml-1 text-red-400 hover:text-red-300"
-											onclick={() => demolishImprovement(PlanetImprovementType.Farm)}
-											title="Demolish Farm"
+										<IconButton
+											variant="danger"
+											class="ml-1"
+											label="Demolish Farm"
+											onclick={() => demolishImprovement(PlanetImprovementType.Farm)}>✕</IconButton
 										>
-											✕
-										</button>
 									{/if}
 								</span>
 							{/if}
@@ -563,13 +570,12 @@
 								>
 									Mine: {$selectedPlanet.builtImprovements[PlanetImprovementType.Mine]}
 									{#if canDemolish(PlanetImprovementType.Mine)}
-										<button
-											class="ml-1 text-red-400 hover:text-red-300"
-											onclick={() => demolishImprovement(PlanetImprovementType.Mine)}
-											title="Demolish Mine"
+										<IconButton
+											variant="danger"
+											class="ml-1"
+											label="Demolish Mine"
+											onclick={() => demolishImprovement(PlanetImprovementType.Mine)}>✕</IconButton
 										>
-											✕
-										</button>
 									{/if}
 								</span>
 							{/if}
@@ -579,13 +585,13 @@
 								>
 									Factory: {$selectedPlanet.builtImprovements[PlanetImprovementType.Factory]}
 									{#if canDemolish(PlanetImprovementType.Factory)}
-										<button
-											class="ml-1 text-red-400 hover:text-red-300"
+										<IconButton
+											variant="danger"
+											class="ml-1"
+											label="Demolish Factory"
 											onclick={() => demolishImprovement(PlanetImprovementType.Factory)}
-											title="Demolish Factory"
+											>✕</IconButton
 										>
-											✕
-										</button>
 									{/if}
 								</span>
 							{/if}
@@ -595,13 +601,13 @@
 								>
 									Colony: {$selectedPlanet.builtImprovements[PlanetImprovementType.Colony]}
 									{#if canDemolish(PlanetImprovementType.Colony)}
-										<button
-											class="ml-1 text-red-400 hover:text-red-300"
+										<IconButton
+											variant="danger"
+											class="ml-1"
+											label="Demolish Colony"
 											onclick={() => demolishImprovement(PlanetImprovementType.Colony)}
-											title="Demolish Colony"
+											>✕</IconButton
 										>
-											✕
-										</button>
 									{/if}
 								</span>
 							{/if}
@@ -639,6 +645,8 @@
 								description={building.description}
 								cost={building.cost}
 								enabled={availability?.enabled ?? false}
+								disabledReason={availability?.reason}
+								rejectedLabel={availability?.rejectedLabel}
 								onClick={() => addBuildingToQueue(building.type)}
 								hotkey={building.hotkey}
 							/>
@@ -661,6 +669,8 @@
 								description={ship.description}
 								cost={ship.cost}
 								enabled={availability?.enabled ?? false}
+								disabledReason={availability?.reason}
+								rejectedLabel={availability?.rejectedLabel}
 								onClick={() => addShipToQueue(ship.type, ship.customShipData)}
 								hotkey={ship.hotkey}
 							/>
@@ -688,42 +698,49 @@
 						<div class="flex items-center justify-between rounded bg-slate-800/30 p-2">
 							<span class="text-green-400">Farmers:</span>
 							<div class="flex items-center space-x-1">
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Farmer, -1)}>-</button
+								<IconButton
+									variant="boxed"
+									label="Remove farmer"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Farmer, -1)}>−</IconButton
 								>
 								<span class="w-6 text-center text-white">{workerAssignments.farmers}</span>
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Farmer, 1)}>+</button
+								<IconButton
+									variant="boxed"
+									label="Add farmer"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Farmer, 1)}>+</IconButton
 								>
 							</div>
 						</div>
 						<div class="flex items-center justify-between rounded bg-slate-800/30 p-2">
 							<span class="text-orange-400">Miners:</span>
 							<div class="flex items-center space-x-1">
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Miner, -1)}>-</button
+								<IconButton
+									variant="boxed"
+									label="Remove miner"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Miner, -1)}>−</IconButton
 								>
 								<span class="w-6 text-center text-white">{workerAssignments.miners}</span>
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Miner, 1)}>+</button
+								<IconButton
+									variant="boxed"
+									label="Add miner"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Miner, 1)}>+</IconButton
 								>
 							</div>
 						</div>
 						<div class="flex items-center justify-between rounded bg-slate-800/30 p-2">
 							<span class="text-blue-400">Builders:</span>
 							<div class="flex items-center space-x-1">
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Builder, -1)}>-</button
+								<IconButton
+									variant="boxed"
+									label="Remove builder"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Builder, -1)}
+									>−</IconButton
 								>
 								<span class="w-6 text-center text-white">{workerAssignments.builders}</span>
-								<button
-									class="h-5 w-5 rounded bg-slate-600 text-xs hover:bg-slate-500"
-									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Builder, 1)}>+</button
+								<IconButton
+									variant="boxed"
+									label="Add builder"
+									onclick={() => adjustWorkerAssignment(CitizenWorkerType.Builder, 1)}>+</IconButton
 								>
 							</div>
 						</div>
@@ -912,9 +929,10 @@
 											{/if}
 										</div>
 									</div>
-									<button
-										class="text-xs text-red-400 hover:text-red-300"
-										onclick={() => removeFromBuildQueue(index)}>✕</button
+									<IconButton
+										variant="danger"
+										label="Remove from build queue"
+										onclick={() => removeFromBuildQueue(index)}>✕</IconButton
 									>
 								</div>
 

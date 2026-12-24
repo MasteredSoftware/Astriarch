@@ -2,6 +2,8 @@
 	import { TaskNotificationType } from 'astriarch-engine';
 	import { gameActions, selectedPlanetId } from '#lib/stores/gameStore.ts';
 	import { nextTaskPlanetId, type TaskNotificationGroup } from './taskNotificationList.ts';
+	import IconButton from '../icon-button/IconButton.svelte';
+	import RowButton from '../row-button/RowButton.svelte';
 
 	interface Props {
 		group: TaskNotificationGroup;
@@ -87,10 +89,9 @@
 	></div>
 
 	<div class="relative flex items-stretch">
-		<button
-			type="button"
+		<RowButton
 			data-testid="task-group-next"
-			class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 p-2 text-left"
+			class="flex min-w-0 flex-1 items-center gap-2 p-2"
 			{title}
 			onclick={handleClick}
 		>
@@ -110,19 +111,18 @@
 					{/if}
 				</span>
 			</span>
-		</button>
+		</RowButton>
 
 		{#if isGroup}
-			<button
-				type="button"
+			<IconButton
 				data-testid="task-group-toggle"
-				class="flex w-7 flex-shrink-0 cursor-pointer items-center justify-center border-l border-gray-600/50 text-xs text-gray-300 hover:text-cyan-300"
+				class="w-7 border-l border-gray-600/50"
 				aria-expanded={expanded}
-				aria-label={expanded ? `Hide ${label} planets` : `Show ${label} planets`}
+				label={expanded ? `Hide ${label} planets` : `Show ${label} planets`}
 				onclick={() => (expanded = !expanded)}
 			>
 				{expanded ? '▴' : '▾'}
-			</button>
+			</IconButton>
 		{/if}
 	</div>
 
@@ -130,19 +130,17 @@
 		<ul class="relative max-h-40 overflow-y-auto border-t border-gray-600/50 py-1">
 			{#each group.tasks as task (task.planetId)}
 				<li>
-					<button
-						type="button"
+					<RowButton
 						data-testid="task-item"
 						data-task-type={task.type}
 						data-planet-id={task.planetId}
-						class="block w-full cursor-pointer truncate px-3 py-0.5 text-left text-xs hover:bg-cyan-400/10"
-						class:text-cyan-300={task.planetId === $selectedPlanetId}
-						class:text-gray-300={task.planetId !== $selectedPlanetId}
+						class="block truncate px-3 py-0.5 text-xs text-gray-300"
+						selected={task.planetId === $selectedPlanetId}
 						title={task.message}
 						onclick={() => gameActions.selectPlanet(task.planetId)}
 					>
 						{task.planetName}
-					</button>
+					</RowButton>
 				</li>
 			{/each}
 		</ul>

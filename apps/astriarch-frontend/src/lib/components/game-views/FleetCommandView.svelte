@@ -15,7 +15,12 @@
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 	import { StarShipType, type StarshipData } from 'astriarch-engine';
-	import { PlanetSelector, Button } from '#lib/components/astriarch/index.ts';
+	import {
+		PlanetSelector,
+		Button,
+		ChipButton,
+		ToggleButton
+	} from '#lib/components/astriarch/index.ts';
 	import ShipCard from './ShipCard.svelte';
 
 	let selectedShipType: StarShipType | 'all' = 'all'; // ALL SHIPS tab selected by default
@@ -263,8 +268,7 @@
 								</p>
 								<p class="mt-1 text-xs text-green-300/80">Send Ships to launch selected fleet</p>
 							</div>
-							<button
-								class="rounded bg-gray-600 px-3 py-1 text-sm hover:bg-gray-500"
+							<ChipButton
 								onclick={() => {
 									if (currentSelectedPlanet) {
 										fleetCommandStore.startSelectingDestination(
@@ -275,7 +279,7 @@
 								}}
 							>
 								Change Destination
-							</button>
+							</ChipButton>
 						</div>
 					</div>
 				{:else if $fleetCommandStore.selectedShipIds.size === 0}
@@ -401,10 +405,10 @@
 		<div class="relative mb-6 px-8">
 			<div class="flex h-[35px] items-end">
 				{#each shipTypeTabs as tab (tab.type)}
-					<button
-						class="relative mr-1 h-[33px] w-[200px] {selectedShipType === tab.type
-							? 'border-b-2 border-[#00FFFF] bg-gradient-to-b from-[#313E46] to-[#1B1F25]'
-							: 'border-b border-white/20 bg-transparent'}"
+					<ToggleButton
+						variant="underline"
+						class="mr-1 w-[200px]"
+						selected={selectedShipType === tab.type}
 						onclick={() => {
 							selectedShipType = tab.type;
 							fleetCommandStore.clearSelectedShips();
@@ -418,7 +422,7 @@
 						>
 							{tab.label}
 						</span>
-					</button>
+					</ToggleButton>
 				{/each}
 			</div>
 			<!-- Base line -->

@@ -261,14 +261,14 @@ const buildersRow = (page: Page) =>
 
 /**
  * Moves citizens to Builders on the selected planet (Planet Overview open)
- * with the Builders "+" button until it has `builders`, so it makes production.
+ * with the Builders "+" (Add builder) button until it has `builders`, so it makes production.
  */
 async function assignBuilders(page: Page, builders: number): Promise<void> {
 	const row = buildersRow(page);
 	const count = row.locator('span.w-6');
 	await count.waitFor({ timeout: 5_000 });
 	for (let i = Number(await count.textContent()); i < builders; i++) {
-		await row.getByRole('button', { name: '+', exact: true }).click();
+		await row.getByRole('button', { name: 'Add builder', exact: true }).click();
 		// The server applies it and syncs the planet back
 		await expect(count).toHaveText(String(i + 1), { timeout: 5_000 });
 	}

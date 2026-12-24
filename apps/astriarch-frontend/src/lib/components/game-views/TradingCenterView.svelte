@@ -8,7 +8,7 @@
 		TradingCenterResourceType,
 		type PlanetData
 	} from 'astriarch-engine';
-	import { IconImage } from '#lib/components/astriarch/index.ts';
+	import { Button, IconButton, IconImage, ToggleButton } from '#lib/components/astriarch/index.ts';
 
 	// Trading state
 	let selectedTradeType: TradeType = TradeType.BUY;
@@ -352,24 +352,20 @@
 		<div class="flex-1">
 			<!-- Buy/Sell Tabs -->
 			<div class="mb-6 flex">
-				<button
-					class="relative px-8 py-3 font-['Orbitron'] text-sm font-extrabold tracking-widest uppercase
-						{selectedTradeType === TradeType.BUY
-						? 'bg-cyan-400 text-slate-900 shadow-lg shadow-cyan-400/25'
-						: 'bg-transparent text-white/70 hover:text-white'}"
-					on:click={() => selectTradeType(TradeType.BUY)}
+				<ToggleButton
+					variant="segment"
+					selected={selectedTradeType === TradeType.BUY}
+					onclick={() => selectTradeType(TradeType.BUY)}
 				>
 					Buy
-				</button>
-				<button
-					class="relative px-8 py-3 font-['Orbitron'] text-sm font-extrabold tracking-widest uppercase
-						{selectedTradeType === TradeType.SELL
-						? 'bg-cyan-400 text-slate-900 shadow-lg shadow-cyan-400/25'
-						: 'bg-transparent text-white/70 hover:text-white'}"
-					on:click={() => selectTradeType(TradeType.SELL)}
+				</ToggleButton>
+				<ToggleButton
+					variant="segment"
+					selected={selectedTradeType === TradeType.SELL}
+					onclick={() => selectTradeType(TradeType.SELL)}
 				>
 					Sell
-				</button>
+				</ToggleButton>
 			</div>
 
 			<!-- Three Column Layout -->
@@ -384,44 +380,38 @@
 
 					<!-- Resource Selection Cards -->
 					<div class="mb-8 flex gap-4">
-						<button
-							class="group relative h-34 w-28 rounded-lg bg-gradient-to-b from-slate-700/50 to-slate-800/50 p-4
-								{selectedResourceType === TradingCenterResourceType.FOOD
-								? 'shadow-lg ring-2 shadow-cyan-400/25 ring-cyan-400'
-								: 'hover:from-slate-600/50 hover:to-slate-700/50'}"
-							on:click={() => selectResource(TradingCenterResourceType.FOOD)}
+						<ToggleButton
+							variant="tile"
+							selected={selectedResourceType === TradingCenterResourceType.FOOD}
+							onclick={() => selectResource(TradingCenterResourceType.FOOD)}
 						>
 							<div class="flex flex-col items-center gap-2">
 								<IconImage type="food" size={32} />
 								<span class="font-['Orbitron'] text-sm font-semibold text-white">Food</span>
 							</div>
-						</button>
+						</ToggleButton>
 
-						<button
-							class="group relative h-34 w-28 rounded-lg bg-gradient-to-b from-slate-700/50 to-slate-800/50 p-4
-								{selectedResourceType === TradingCenterResourceType.ORE
-								? 'shadow-lg ring-2 shadow-cyan-400/25 ring-cyan-400'
-								: 'hover:from-slate-600/50 hover:to-slate-700/50'}"
-							on:click={() => selectResource(TradingCenterResourceType.ORE)}
+						<ToggleButton
+							variant="tile"
+							selected={selectedResourceType === TradingCenterResourceType.ORE}
+							onclick={() => selectResource(TradingCenterResourceType.ORE)}
 						>
 							<div class="flex flex-col items-center gap-2">
 								<IconImage type="ore" size={32} />
 								<span class="font-['Orbitron'] text-sm font-semibold text-white">Ore</span>
 							</div>
-						</button>
+						</ToggleButton>
 
-						<button
-							class="group relative h-34 w-28 rounded-lg bg-gradient-to-b from-slate-700/50 to-slate-800/50 p-4
-								{selectedResourceType === TradingCenterResourceType.IRIDIUM
-								? 'shadow-lg ring-2 shadow-cyan-400/25 ring-cyan-400'
-								: 'hover:from-slate-600/50 hover:to-slate-700/50'}"
-							on:click={() => selectResource(TradingCenterResourceType.IRIDIUM)}
+						<ToggleButton
+							variant="tile"
+							selected={selectedResourceType === TradingCenterResourceType.IRIDIUM}
+							onclick={() => selectResource(TradingCenterResourceType.IRIDIUM)}
 						>
 							<div class="flex flex-col items-center gap-2">
 								<IconImage type="iridium" size={32} />
 								<span class="font-['Orbitron'] text-sm font-semibold text-white">Iridium</span>
 							</div>
-						</button>
+						</ToggleButton>
 					</div>
 				</div>
 
@@ -489,13 +479,12 @@
 											{trade.amount}
 											{getResourceName(trade.resourceType)}
 										</span>
-										<button
-											class="ml-2 text-xs text-red-400 hover:text-red-300"
-											on:click={() => retractTrade(trade)}
-											title="Retract Trade"
+										<IconButton
+											variant="danger"
+											class="ml-2"
+											label="Retract trade"
+											onclick={() => retractTrade(trade)}>✕</IconButton
 										>
-											✕
-										</button>
 									</div>
 								{/each}
 							</div>
@@ -503,15 +492,11 @@
 					{/if}
 				</div>
 				<div>
-					<button
-						class="rounded bg-cyan-400 px-8 py-3 font-['Orbitron']
-							text-sm font-extrabold tracking-widest text-slate-900 uppercase shadow-lg shadow-cyan-400/25 hover:bg-cyan-300
-							disabled:cursor-not-allowed disabled:opacity-50"
+					<Button
+						label="Submit Trade"
 						disabled={tradeAmount <= 0 || !currentPlanet}
-						on:click={submitTrade}
-					>
-						Submit Trade
-					</button>
+						onclick={submitTrade}
+					/>
 				</div>
 			</div>
 		</div>

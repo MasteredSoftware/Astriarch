@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { Text, Button, IconImage, Dropdown } from '#lib/components/astriarch/index.ts';
+	import {
+		Text,
+		Button,
+		IconImage,
+		Dropdown,
+		ToggleButton
+	} from '#lib/components/astriarch/index.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import {
@@ -223,6 +229,12 @@
 	}
 
 	// Function to get the current level for a research type (for level indicators)
+	/** Accessible name of a tile: the level badge is inside the button, so aria-label must include it */
+	function tileLabel(name: string, researchType: ResearchType): string {
+		const level = getResearchLevel(researchType);
+		return level > 0 ? `${name}, level ${level}` : name;
+	}
+
 	function getResearchLevel(researchType: ResearchType): number {
 		if (!progressData || !progressData[researchType]) return 0;
 		// Convert from engine level (-1 to 9) to display level (0 to 10)
@@ -421,14 +433,13 @@
 
 							<div class="grid grid-cols-2 gap-2">
 								{#each shipTypes as ship (ship.researchType)}
-									<div
-										class="relative flex h-12 w-12 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-cyan-500/40 hover:bg-gray-600/50 {selectedCustomShipType ===
-											ship.researchType || currentType === ship.researchType
-											? 'border-2 border-cyan-500 bg-gray-700'
-											: 'border-transparent bg-gray-700/50'}"
-										on:click={() => selectCustomShipResearch(ship.researchType)}
-										role="button"
-										tabindex="0"
+									<ToggleButton
+										variant="icon"
+										selected={selectedCustomShipType === ship.researchType ||
+											currentType === ship.researchType}
+										aria-label={tileLabel(ship.name, ship.researchType)}
+										title={ship.name}
+										onclick={() => selectCustomShipResearch(ship.researchType)}
 									>
 										<IconImage
 											type={ship.icon}
@@ -447,7 +458,7 @@
 												</span>
 											</div>
 										{/if}
-									</div>
+									</ToggleButton>
 								{/each}
 							</div>
 						</div>
@@ -458,13 +469,12 @@
 
 							<div class="grid grid-cols-1 gap-2">
 								{#each improvements as improvement (improvement.researchType)}
-									<div
-										class="relative h-12 w-12 rounded-lg {currentType === improvement.researchType
-											? 'border-2 border-cyan-500 bg-gray-700'
-											: 'bg-gray-700/50'} flex cursor-pointer items-center justify-center transition-colors hover:bg-gray-600/50"
-										on:click={() => submitResearchItem(improvement.researchType)}
-										role="button"
-										tabindex="0"
+									<ToggleButton
+										variant="icon"
+										selected={currentType === improvement.researchType}
+										aria-label={tileLabel(improvement.name, improvement.researchType)}
+										title={improvement.name}
+										onclick={() => submitResearchItem(improvement.researchType)}
 									>
 										<IconImage type={improvement.icon} size={32} />
 
@@ -478,7 +488,7 @@
 												</span>
 											</div>
 										{/if}
-									</div>
+									</ToggleButton>
 								{/each}
 							</div>
 						</div>
@@ -489,13 +499,12 @@
 
 							<div class="grid grid-cols-2 gap-2">
 								{#each infrastructure as infra (infra.researchType)}
-									<div
-										class="relative h-12 w-12 rounded-lg {currentType === infra.researchType
-											? 'border-2 border-cyan-500 bg-gray-700'
-											: 'bg-gray-700/50'} flex cursor-pointer items-center justify-center transition-colors hover:bg-gray-600/50"
-										on:click={() => submitResearchItem(infra.researchType)}
-										role="button"
-										tabindex="0"
+									<ToggleButton
+										variant="icon"
+										selected={currentType === infra.researchType}
+										aria-label={tileLabel(infra.name, infra.researchType)}
+										title={infra.name}
+										onclick={() => submitResearchItem(infra.researchType)}
 									>
 										<IconImage type={infra.icon} size={32} />
 
@@ -509,7 +518,7 @@
 												</span>
 											</div>
 										{/if}
-									</div>
+									</ToggleButton>
 								{/each}
 							</div>
 						</div>

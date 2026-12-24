@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
+	import { feedback, hotkey as hotkeyAction, playFeedback } from '#lib/actions/feedback.ts';
 	import { getLabelParts } from '#lib/utils/hotkeyLabel.ts';
 	import type { Size } from '../types.js';
 	import ButtonSvg from './ButtonSvg.svelte';
@@ -12,6 +11,10 @@
 		size?: Size;
 		variant?: 'primary' | 'outline' | 'secondary' | 'warning' | 'danger';
 		onclick?: () => void;
+		/**
+		 * Stays a native disabled <button>, so clicks never reach it and the rejected shake plays
+		 * only through its hotkey. (Card uses aria-disabled instead, so it can shake on click.)
+		 */
 		disabled?: boolean;
 		class?: string;
 		hotkey?: string; // Single character hotkey (e.g., 'a', 's', 'o')
@@ -93,48 +96,33 @@
 
 	const labelParts = $derived(getLabelParts(label, hotkey));
 
-	function handleClick() {
-		if (!disabled) {
-			onclick?.();
+	let buttonEl: HTMLButtonElement | undefined = $state();
+
+	/** Runs from a click or the hotkey; a click can't get here while disabled */
+	function activate() {
+		if (disabled) {
+			playFeedback(buttonEl, 'rejected');
+			return;
 		}
+		onclick?.();
+		playFeedback(buttonEl, 'fired');
 	}
 
-	function handleKeydown(event: KeyboardEvent) {
-		if (!disabled && (event.key === 'Enter' || event.key === ' ')) {
-			event.preventDefault();
-			onclick?.();
-		}
-	}
-
-	// Register hotkey on mount
-	onMount(() => {
-		if (hotkey && onclick) {
-			keyboardShortcutService.registerShortcut(
-				hotkey.toLowerCase(),
-				(event: KeyboardEvent) => {
-					event.preventDefault(); // Always prevent default browser behavior
-					if (!disabled) {
-						onclick();
-					}
-				},
-				hotkeyContext
-			);
-		}
-	});
-
-	// Unregister hotkey on destroy
-	onDestroy(() => {
-		if (hotkey) {
-			keyboardShortcutService.unregisterShortcut(hotkey.toLowerCase(), hotkeyContext);
-		}
-	});
+	// Enter and Space on a <button> already fire a click, so onclick covers keyboards
 </script>
 
 <button
-	onclick={handleClick}
-	onkeydown={handleKeydown}
+	bind:this={buttonEl}
+	use:feedback
+	use:hotkeyAction={{
+		key: onclick ? hotkey : undefined,
+		context: hotkeyContext,
+		onPress: activate
+	}}
+	onclick={activate}
 	style={buttonStyle}
-	class="transition-opacity hover:opacity-90 active:opacity-100 {className || ''}"
+	class="fx svg-button {className || ''}"
+	data-variant={variant}
 	{disabled}
 	{...restProps}
 >
@@ -153,3 +141,26 @@
 	</span>
 	<ButtonSvg {size} {variant} />
 </button>
+
+<style>
+	.svg-button {
+		transition:
+			transform 80ms ease-out,
+			filter 120ms ease-out;
+	}
+
+	.svg-button[data-variant='danger'],
+	.svg-button[data-variant='warning'] {
+		--fx-color: #ff8a5c;
+	}
+
+	.svg-button:hover:not(:disabled) {
+		filter: brightness(1.1) drop-shadow(0 0 3px var(--fx-color));
+	}
+
+	/* Brightening does nothing to the pure cyan fill, so press dims it a little and glows */
+	.svg-button:active:not(:disabled) {
+		transform: translateY(1px) scale(0.97);
+		filter: brightness(0.85) drop-shadow(0 0 6px var(--fx-color));
+	}
+</style>
