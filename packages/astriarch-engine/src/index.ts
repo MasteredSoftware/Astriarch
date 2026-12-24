@@ -15,7 +15,12 @@ import {
 import { ClientNotification } from './engine/GameCommands';
 import { Player } from './engine/player';
 import { Planet } from './engine/planet';
-import { PlanetProductionItem, CanBuildResult, CanBuildValidationResult } from './engine/planetProductionItem';
+import {
+  PlanetProductionItem,
+  CanBuildResult,
+  CanBuildValidationResult,
+  BuildPrerequisite,
+} from './engine/planetProductionItem';
 import { Research } from './engine/research';
 import { TradingCenter } from './engine/tradingCenter';
 import {
@@ -97,6 +102,7 @@ export { PlanetType };
 export { PlanetImprovementType };
 export { PlanetHappinessType };
 export { CanBuildResult };
+export { BuildPrerequisite };
 export { playerColors };
 export { GALAXY_WIDTH };
 export { GALAXY_HEIGHT };

@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach } from 'vitest';
-import { PlanetProductionItem, CanBuildResult } from './planetProductionItem';
+import { PlanetProductionItem, CanBuildResult, BuildPrerequisite } from './planetProductionItem';
 import { Planet } from './planet';
 import { Player } from './player';
 import { Fleet } from './fleet';
@@ -248,6 +248,20 @@ describe('PlanetProductionItem validation', () => {
       const result = PlanetProductionItem.canBuild(planet, player, ownedPlanets, item);
       expect(result.result).toBe(CanBuildResult.CannotBuildPrerequisitesNotMet);
       expect(result.reason).toContain('Requires a Factory');
+      expect(result.missingPrerequisite).toBe(BuildPrerequisite.Factory);
+    });
+
+    test('should name the Space Platform as the missing prerequisite for a Cruiser', () => {
+      const item = PlanetProductionItem.constructStarShipInProduction(StarShipType.Cruiser);
+      const result = PlanetProductionItem.canBuild(planet, player, ownedPlanets, item);
+      expect(result.result).toBe(CanBuildResult.CannotBuildPrerequisitesNotMet);
+      expect(result.missingPrerequisite).toBe(BuildPrerequisite.SpacePlatform);
+    });
+
+    test('should not name a prerequisite when the item can be built', () => {
+      const item = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Farm);
+      const result = PlanetProductionItem.canBuild(planet, player, ownedPlanets, item);
+      expect(result.missingPrerequisite).toBeUndefined();
     });
 
     test('should return CannotBuildSpacePlatformLimit when space platform limit reached', () => {

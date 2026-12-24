@@ -1,21 +1,45 @@
 import { describe, it, expect } from 'vitest';
-import { CanBuildResult } from 'astriarch-engine';
+import { BuildPrerequisite, CanBuildResult, type CanBuildValidationResult } from 'astriarch-engine';
 import { shortBuildRejection } from './buildRejection';
 
 describe('shortBuildRejection', () => {
-	it.each([
-		[CanBuildResult.CannotBuildInsufficientResources, 'Insufficient resources: …', "Can't afford"],
-		[CanBuildResult.CannotBuildInsufficientSlots, 'No available building slots', 'No free slots'],
-		[CanBuildResult.CannotBuildSpacePlatformLimit, 'Maximum space platforms', 'Platform limit'],
-		[CanBuildResult.CannotBuildPrerequisitesNotMet, 'Requires a Factory to build', 'Needs Factory'],
+	it.each<[string, CanBuildValidationResult, string]>([
+		['resources', { result: CanBuildResult.CannotBuildInsufficientResources }, "Can't afford"],
+		['slots', { result: CanBuildResult.CannotBuildInsufficientSlots }, 'No free slots'],
+		['platform limit', { result: CanBuildResult.CannotBuildSpacePlatformLimit }, 'Platform limit'],
 		[
-			CanBuildResult.CannotBuildPrerequisitesNotMet,
-			'Requires a Space Platform to build',
+			'missing Factory',
+			{
+				result: CanBuildResult.CannotBuildPrerequisitesNotMet,
+				missingPrerequisite: BuildPrerequisite.Factory
+			},
+			'Needs Factory'
+		],
+		[
+			'missing Space Platform',
+			{
+				result: CanBuildResult.CannotBuildPrerequisitesNotMet,
+				missingPrerequisite: BuildPrerequisite.SpacePlatform
+			},
 			'Needs Platform'
 		],
-		[CanBuildResult.CannotBuildPrerequisitesNotMet, 'Prerequisites not met', 'Not available']
-	])('%s (%s) -> %s', (result, reason, expected) => {
-		expect(shortBuildRejection({ result, reason })).toBe(expected);
+		[
+			'unnamed prerequisite',
+			{ result: CanBuildResult.CannotBuildPrerequisitesNotMet },
+			'Not available'
+		]
+	])('%s -> %s', (_case, validation, expected) => {
+		expect(shortBuildRejection(validation)).toBe(expected);
+	});
+
+	it('ignores the wording of the reason sentence', () => {
+		expect(
+			shortBuildRejection({
+				result: CanBuildResult.CannotBuildPrerequisitesNotMet,
+				reason: 'Build a Space Platform first',
+				missingPrerequisite: BuildPrerequisite.Factory
+			})
+		).toBe('Needs Factory');
 	});
 
 	it('falls back when there is no validation', () => {

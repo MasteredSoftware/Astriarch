@@ -15,9 +15,18 @@ export enum CanBuildResult {
   CannotBuildSpacePlatformLimit = 'cannot-build-space-platform-limit',
 }
 
+/** What an item needs on the planet before it can be built */
+export enum BuildPrerequisite {
+  Factory = 'factory',
+  SpacePlatform = 'space-platform',
+}
+
 export interface CanBuildValidationResult {
   result: CanBuildResult;
+  /** A sentence for display (e.g. a tooltip); match on the structured fields, not this */
   reason?: string;
+  /** With CannotBuildPrerequisitesNotMet: what the planet is missing */
+  missingPrerequisite?: BuildPrerequisite;
 }
 
 export class PlanetProductionItem {
@@ -300,12 +309,14 @@ export class PlanetProductionItem {
           return {
             result: CanBuildResult.CannotBuildPrerequisitesNotMet,
             reason: 'Requires a Factory to build',
+            missingPrerequisite: BuildPrerequisite.Factory,
           };
         }
         if (shipType === StarShipType.Cruiser || shipType === StarShipType.Battleship) {
           return {
             result: CanBuildResult.CannotBuildPrerequisitesNotMet,
             reason: 'Requires a Space Platform to build',
+            missingPrerequisite: BuildPrerequisite.SpacePlatform,
           };
         }
       }
