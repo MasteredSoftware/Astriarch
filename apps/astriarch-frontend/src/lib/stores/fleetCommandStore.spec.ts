@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
-import { fleetCommandStore, firstShipIds } from './fleetCommandStore.ts';
+import {
+	fleetCommandStore,
+	firstShipIds,
+	hasStaleSource,
+	type FleetCommandState
+} from './fleetCommandStore.ts';
 
 const ids = ['a', 'b', 'c'];
 
@@ -9,6 +14,38 @@ describe('firstShipIds', () => {
 		expect(firstShipIds(ids, 2)).toEqual(['a', 'b']);
 		expect(firstShipIds(ids, 9)).toEqual(ids);
 		expect(firstShipIds(ids, 0)).toEqual([]);
+	});
+});
+
+describe('hasStaleSource', () => {
+	const base: FleetCommandState = {
+		isSelectingDestination: false,
+		sourcePlanetId: 1,
+		selectedShipIds: new Set(['a']),
+		destinationPlanetId: null,
+		isViewActive: true
+	};
+
+	it('is false with no source planet', () => {
+		expect(hasStaleSource({ ...base, sourcePlanetId: null, destinationPlanetId: 5 }, 2)).toBe(
+			false
+		);
+	});
+
+	it('is false on the same planet', () => {
+		expect(hasStaleSource({ ...base, destinationPlanetId: 5 }, 1)).toBe(false);
+	});
+
+	it('is true on another planet with a chosen destination', () => {
+		expect(hasStaleSource({ ...base, destinationPlanetId: 5 }, 2)).toBe(true);
+	});
+
+	it('is true on another planet while selecting a destination', () => {
+		expect(hasStaleSource({ ...base, isSelectingDestination: true }, 2)).toBe(true);
+	});
+
+	it('is false on another planet with no destination and not selecting', () => {
+		expect(hasStaleSource(base, 2)).toBe(false);
 	});
 });
 
@@ -53,6 +90,18 @@ describe('fleetCommandStore selection', () => {
 		fleetCommandStore.clearSelectedShips();
 		const state = get(fleetCommandStore);
 		expect(state.destinationPlanetId).toBe(2);
+		expect(state.isSelectingDestination).toBe(false);
+	});
+
+	it('clearSelection empties ships and resets source, destination and selecting', () => {
+		fleetCommandStore.setSelectedShips(['a']);
+		fleetCommandStore.startSelectingDestination(1, new Set(['a']));
+		fleetCommandStore.setDestinationPlanet(2);
+		fleetCommandStore.clearSelection();
+		const state = get(fleetCommandStore);
+		expect(state.selectedShipIds.size).toBe(0);
+		expect(state.sourcePlanetId).toBeNull();
+		expect(state.destinationPlanetId).toBeNull();
 		expect(state.isSelectingDestination).toBe(false);
 	});
 });

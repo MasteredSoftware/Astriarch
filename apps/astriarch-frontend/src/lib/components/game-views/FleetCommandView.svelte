@@ -6,7 +6,7 @@
 		selectedPlanet,
 		gameActions
 	} from '#lib/stores/gameStore.ts';
-	import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
+	import { fleetCommandStore, hasStaleSource } from '#lib/stores/fleetCommandStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
@@ -30,6 +30,16 @@
 		if (valid.length !== selected.length) {
 			fleetCommandStore.setSelectedShips(valid);
 		}
+	}
+
+	// The selected planet isn't ours (no controls shown): drop ships and end destination selection.
+	$: if (!currentSelectedPlanet && $fleetCommandStore.selectedShipIds.size > 0) {
+		fleetCommandStore.clearSelectedShips();
+	}
+
+	// Switching source planet (e.g. via PlanetSelector) invalidates the chosen destination.
+	$: if (currentSelectedPlanet && hasStaleSource($fleetCommandStore, currentSelectedPlanet.id)) {
+		fleetCommandStore.clearDestination();
 	}
 
 	// Picking ships starts destination selection; the store ends it when the selection empties.
@@ -197,7 +207,7 @@
 			keyboardShortcutService.registerShortcut(
 				key,
 				(event: KeyboardEvent) => {
-					if (!currentSelectedPlanet) return;
+					if (!currentSelectedPlanet || event.ctrlKey || event.metaKey || event.altKey) return;
 					event.preventDefault();
 					fleetCommandStore.selectFirstShips(
 						ships.map((s) => s.id),
@@ -215,7 +225,7 @@
 			keyboardShortcutService.unregisterShortcut(key, HOTKEY_CONTEXT);
 		}
 		fleetCommandStore.deactivateView();
-		fleetCommandStore.cancelDestinationSelection();
+		fleetCommandStore.clearSelection();
 	});
 </script>
 

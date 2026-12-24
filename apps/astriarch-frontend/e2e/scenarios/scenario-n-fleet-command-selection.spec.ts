@@ -126,6 +126,22 @@ test.describe('Scenario N — Fleet Command ship selection', () => {
 		await page.keyboard.press('1');
 		await expect(card).toHaveAttribute('aria-pressed', 'true');
 		await expect(page.getByText('Select a destination planet on the galaxy map')).toBeVisible();
+
+		// Leaving Fleet Command and reopening it starts with nothing selected
+		await page.getByRole('button', { name: 'Planets', exact: true }).first().click();
+		await openFleetCommandView(page);
+		await expect(card).toHaveAttribute('aria-pressed', 'false');
+		await expect(page.locator('[data-testid="select-ships-prompt"]')).toBeVisible();
+		expect(await destination(), 'no destination after reopening').toBeNull();
+		await page.mouse.click(homePoint!.x, homePoint!.y);
+		expect(await page.evaluate(() => window.__astriarchTest!.selectedPlanetId())).toBe(home);
+		expect(await destination(), 'map click selects, not picks a destination').toBeNull();
+
+		// A modified digit is left to the browser and doesn't change the selection
+		await page.keyboard.press('1');
+		await expect(card).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Control+0');
+		await expect(card).toHaveAttribute('aria-pressed', 'true');
 		await page.keyboard.press('0');
 		await expect(card).toHaveAttribute('aria-pressed', 'false');
 		await expect(page.locator('[data-testid="select-ships-prompt"]')).toBeVisible();

@@ -34,6 +34,18 @@ export function firstShipIds(shipIds: string[], count: number): string[] {
 	return shipIds.slice(0, Math.max(0, count));
 }
 
+/**
+ * True when a destination was chosen (or is being chosen) for a source planet other than
+ * `planetId`, e.g. after the PlanetSelector switched planets.
+ */
+export function hasStaleSource(state: FleetCommandState, planetId: number): boolean {
+	return (
+		state.sourcePlanetId !== null &&
+		state.sourcePlanetId !== planetId &&
+		(state.destinationPlanetId !== null || state.isSelectingDestination)
+	);
+}
+
 function createFleetCommandStore() {
 	const { subscribe, set, update } = writable(initialState);
 
