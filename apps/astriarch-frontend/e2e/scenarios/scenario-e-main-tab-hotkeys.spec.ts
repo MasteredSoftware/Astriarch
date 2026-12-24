@@ -2,7 +2,8 @@
  * Scenario E — Main tab hotkeys and key-collision behavior
  *
  * Validates that in-game main tab shortcuts navigate as expected and that
- * gameplay hotkeys remain available (A in Fleet Command).
+ * gameplay hotkeys remain available (A in Fleet Command). Also checks that a build card
+ * rejected for cost shows its "Can't afford" label (hotkey and click) and then restores it.
  */
 
 import { test, expect, type Page } from '@playwright/test';
@@ -96,6 +97,31 @@ test('main tab hotkeys navigate views and preserve fleet select-all on A', async
 	// (A new game can't afford a Space Platform, so we don't expect it to be queued.)
 	await page.keyboard.press('p');
 	await expectTabSelected(page, 'Planets', ['Fleets', 'Research', 'Trading', 'Activity']);
+
+	// The rejected hotkey press shows why, then the cost row comes back
+	const platformCard = page.locator('div[role="button"][aria-disabled="true"]', {
+		hasText: 'Space Platform'
+	});
+	const rejectionLabel = platformCard.locator('.rejection-label');
+	const costAmount = platformCard.locator('span.text-astriarch-caption-12-semibold').first();
+	await expect(rejectionLabel).toHaveText("Can't afford");
+	await expect(rejectionLabel).toHaveCount(0, { timeout: 5_000 });
+	await expect(costAmount).toBeVisible();
+
+	// Clicking it shakes (astriarch-fx-rejected) and shows the same label. Listen for the
+	// animation start rather than polling the attribute, which clears after 240ms.
+	await platformCard.evaluate((el) => {
+		el.addEventListener('animationstart', (e) => {
+			if (e.target === el)
+				el.setAttribute('data-test-animation', (e as AnimationEvent).animationName);
+		});
+	});
+	// aria-disabled makes Playwright wait for "enabled"; the card is meant to take this click
+	await platformCard.click({ force: true });
+	await expect(platformCard).toHaveAttribute('data-test-animation', 'astriarch-fx-rejected');
+	await expect(rejectionLabel).toHaveText("Can't afford");
+	await expect(rejectionLabel).toHaveCount(0, { timeout: 5_000 });
+	await expect(costAmount).toBeVisible();
 
 	// Remapped build hotkeys still work: Farm moved from R (now Research) to M and is
 	// affordable at game start, so pressing M should enqueue it.

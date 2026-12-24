@@ -100,7 +100,7 @@
 				{#key rejection.count}
 					<div
 						class="rejection-label text-astriarch-caption-12-semibold"
-						role="status"
+						aria-hidden="true"
 						onanimationend={() => (rejection = undefined)}
 					>
 						{rejection.label}
@@ -131,6 +131,10 @@
 		</div>
 	</Card>
 {/snippet}
+
+<!-- One persistent live region, outside the Card (whose role="button" makes its children
+     presentational), so screen readers announce text written into it -->
+<span class="sr-only" role="status">{rejection?.label ?? ''}</span>
 
 {#if description || (!enabled && disabledReason)}
 	<Tooltip.Provider>
