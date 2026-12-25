@@ -6,7 +6,7 @@
 	 */
 	import type { Snippet } from 'svelte';
 	import type { HTMLButtonAttributes } from 'svelte/elements';
-	import { feedback, playFeedback, type FeedbackKind } from '#lib/actions/feedback.ts';
+	import { feedback, hotkey as hotkeyAction, playFeedback } from '#lib/actions/feedback.ts';
 
 	interface Props extends Omit<HTMLButtonAttributes, 'onclick' | 'children'> {
 		/** neutral: slate with a border; accent: cyan tint; danger: red border; ghost: text only */
@@ -16,6 +16,8 @@
 		/** Rounded ends, for a pill floating over content */
 		pill?: boolean;
 		onclick?: (event: MouseEvent) => void;
+		hotkey?: string; // Single character hotkey (e.g., 'n')
+		hotkeyContext?: string; // Optional context for the hotkey
 		children: Snippet;
 	}
 
@@ -24,6 +26,8 @@
 		size = 'sm',
 		pill = false,
 		onclick,
+		hotkey,
+		hotkeyContext,
 		children,
 		class: className = '',
 		...restProps
@@ -31,9 +35,10 @@
 
 	let buttonEl: HTMLButtonElement | undefined = $state();
 
-	/** Play the feedback without a click, e.g. when a shortcut does the same thing */
-	export function flash(kind: FeedbackKind = 'fired') {
-		playFeedback(buttonEl, kind);
+	/** A hotkey press acts as a click, so it runs the same handler and feedback */
+	function pressHotkey() {
+		if (restProps.disabled) playFeedback(buttonEl, 'rejected');
+		else buttonEl?.click();
 	}
 
 	function handleClick(event: MouseEvent) {
@@ -45,6 +50,11 @@
 <button
 	bind:this={buttonEl}
 	use:feedback
+	use:hotkeyAction={{
+		key: onclick ? hotkey : undefined,
+		context: hotkeyContext,
+		onPress: pressHotkey
+	}}
 	type="button"
 	class="fx chip-button variant-{variant} size-{size} {className}"
 	class:pill

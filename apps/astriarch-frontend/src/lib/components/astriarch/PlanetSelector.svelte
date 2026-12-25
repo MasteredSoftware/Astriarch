@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { hotkey } from '#lib/actions/feedback.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import ChipButton from './chip-button/ChipButton.svelte';
 	import type { PlanetData, ClientPlanet } from 'astriarch-engine';
@@ -43,29 +42,15 @@
 			onSelectPlanet(prevPlanet.id);
 		}
 	}
-
-	let previousButton: ChipButton | undefined = $state();
-	let nextButton: ChipButton | undefined = $state();
-
-	// Shortcuts: the button they stand for flashes as if clicked
-	function pressNext() {
-		if (canNavigate) nextButton?.flash();
-		selectNext();
-	}
-
-	function pressPrevious() {
-		if (canNavigate) previousButton?.flash();
-		selectPrevious();
-	}
 </script>
 
 <div class="flex items-center gap-2">
 	<!-- Previous Button (B) -->
-	<span class="contents" use:hotkey={{ key: 'b', context: CONTEXT, onPress: pressPrevious }}></span>
 	<ChipButton
-		bind:this={previousButton}
 		class="h-8"
 		onclick={selectPrevious}
+		hotkey="b"
+		hotkeyContext={CONTEXT}
 		disabled={!canNavigate}
 		title="Previous planet (B)"
 	>
@@ -102,11 +87,11 @@
 	</Select.Root>
 
 	<!-- Next Button (N) -->
-	<span class="contents" use:hotkey={{ key: 'n', context: CONTEXT, onPress: pressNext }}></span>
 	<ChipButton
-		bind:this={nextButton}
 		class="h-8"
 		onclick={selectNext}
+		hotkey="n"
+		hotkeyContext={CONTEXT}
 		disabled={!canNavigate}
 		title="Next planet (N)"
 	>
