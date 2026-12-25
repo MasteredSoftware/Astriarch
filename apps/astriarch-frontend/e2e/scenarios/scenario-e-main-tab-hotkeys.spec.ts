@@ -136,4 +136,20 @@ test('main tab hotkeys navigate views and preserve fleet select-all on A', async
 		.poll(async () => await buildQueueRemoveButtons.count(), { timeout: 10_000 })
 		.toBe(initialQueueCount + 1);
 	await expectTabSelected(page, 'Planets', ['Fleets', 'Research', 'Trading', 'Activity']);
+
+	// N is only "next planet" (issue #119): it must not also queue a Defender. D builds one.
+	// Press N twice so the old behavior would show up as two queued Defenders, not one.
+	// A queue row's name sits next to its remove button
+	const queuedDefenders = page
+		.getByRole('button', { name: 'Remove from build queue' })
+		.locator('..')
+		.getByText('Defender', { exact: true });
+	await page.keyboard.press('n');
+	await page.keyboard.press('n');
+	await page.keyboard.press('d');
+	await expect
+		.poll(async () => await buildQueueRemoveButtons.count(), { timeout: 10_000 })
+		.toBeGreaterThanOrEqual(initialQueueCount + 2);
+	expect(await buildQueueRemoveButtons.count()).toBe(initialQueueCount + 2);
+	await expect(queuedDefenders).toHaveCount(1);
 });

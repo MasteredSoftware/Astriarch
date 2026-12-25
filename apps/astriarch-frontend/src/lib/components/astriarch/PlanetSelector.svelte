@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
+	import { hotkey } from '#lib/actions/feedback.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import ChipButton from './chip-button/ChipButton.svelte';
 	import type { PlanetData, ClientPlanet } from 'astriarch-engine';
@@ -48,34 +47,21 @@
 	let previousButton: ChipButton | undefined = $state();
 	let nextButton: ChipButton | undefined = $state();
 
-	onMount(() => {
-		// Register keyboard shortcuts; the button they stand for flashes as if clicked
-		keyboardShortcutService.registerShortcut(
-			'n',
-			() => {
-				if (canNavigate) nextButton?.flash();
-				selectNext();
-			},
-			CONTEXT
-		);
-		keyboardShortcutService.registerShortcut(
-			'b',
-			() => {
-				if (canNavigate) previousButton?.flash();
-				selectPrevious();
-			},
-			CONTEXT
-		);
-	});
+	// Shortcuts: the button they stand for flashes as if clicked
+	function pressNext() {
+		if (canNavigate) nextButton?.flash();
+		selectNext();
+	}
 
-	onDestroy(() => {
-		// Unregister shortcuts when component is destroyed
-		keyboardShortcutService.unregisterContext(CONTEXT);
-	});
+	function pressPrevious() {
+		if (canNavigate) previousButton?.flash();
+		selectPrevious();
+	}
 </script>
 
 <div class="flex items-center gap-2">
 	<!-- Previous Button (B) -->
+	<span class="contents" use:hotkey={{ key: 'b', context: CONTEXT, onPress: pressPrevious }}></span>
 	<ChipButton
 		bind:this={previousButton}
 		class="h-8"
@@ -116,6 +102,7 @@
 	</Select.Root>
 
 	<!-- Next Button (N) -->
+	<span class="contents" use:hotkey={{ key: 'n', context: CONTEXT, onPress: pressNext }}></span>
 	<ChipButton
 		bind:this={nextButton}
 		class="h-8"
