@@ -197,6 +197,15 @@ class WebSocketService {
 		return storeState.playerPosition === 0;
 	}
 
+	/**
+	 * True once the whole game has ended (a winner, or every human destroyed). A destroyed or
+	 * resigned player also gets GAME_OVER, but the game goes on for the others.
+	 */
+	private isGameEnded(): boolean {
+		const gameOver = get(this.gameStore).gameOver;
+		return !!gameOver && (!!gameOver.winningPlayer || !!gameOver.allHumansDestroyed);
+	}
+
 	// Helper method to establish session via HTTP before WebSocket connection
 	private async establishSession(): Promise<void> {
 		try {
@@ -1161,22 +1170,31 @@ class WebSocketService {
 					gameData?: unknown;
 					allHumansDestroyed: boolean;
 				};
-				const currentPlayerPosition = get(multiplayerGameStore).playerPosition;
+				// The server decides who won (comparing positions told every player of one game they
+				// won: winningPlayer.position used to be the recipient's own)
+				const playerWon = gameOverData.playerWon === true;
 
-				// Determine if current player won
-				const playerWon =
-					gameOverData.winningPlayer &&
-					gameOverData.winningPlayer.position === currentPlayerPosition;
+				// When the whole game is over there is nothing more for the server to do: stop
+				// advancing time and auto-queuing builds. A destroyed host keeps advancing time
+				// for the players still in the game.
+				if (!!gameOverData.winningPlayer || gameOverData.allHumansDestroyed === true) {
+					this.stopGameSyncInterval();
+					this.autoQueue.reset();
+					this.timeAdvance.reset();
+				}
 
 				// Play end game music
 				if (audioService) {
 					audioService.endGame();
 				}
 
+				// The game over modal replaces any "player destroyed" modal ("the game continues")
+				multiplayerGameStore.setPlayerEliminatedModal(null);
+
 				// Set game over state
 				multiplayerGameStore.setGameOver({
 					gameEnded: true,
-					playerWon: playerWon || false,
+					playerWon,
 					finalScore: gameOverData.score || 0,
 					winningPlayer: gameOverData.winningPlayer || null,
 					allHumansDestroyed: gameOverData.allHumansDestroyed || false
@@ -1212,13 +1230,16 @@ class WebSocketService {
 						reason: 'resigned' | 'destroyed';
 					};
 
-					// Show a modal to inform the player about the elimination
-					this.gameStore.setPlayerEliminatedModal({
-						show: true,
-						playerName: payload.playerName,
-						playerId: payload.playerId,
-						reason: payload.reason
-					});
+					// Show a modal to inform the player about the elimination (not once the game
+					// is over: it says the game continues)
+					if (!get(this.gameStore).gameOver) {
+						this.gameStore.setPlayerEliminatedModal({
+							show: true,
+							playerName: payload.playerName,
+							playerId: payload.playerId,
+							reason: payload.reason
+						});
+					}
 
 					// Also add a notification for the activity log
 					const notificationMessage =
@@ -2107,6 +2128,8 @@ class WebSocketService {
 	 * failed or there is no active game).
 	 */
 	sendCommand(command: GameCommand): string | null {
+		// The server rejects every command once the game is over
+		if (this.isGameEnded()) return null;
 		try {
 			const gameId = this.requireGameId();
 			const cgm = get(clientGameModel);
@@ -2280,6 +2303,8 @@ class WebSocketService {
 	}
 
 	requestGameTimeAdvancement() {
+		// The server no longer advances a game that is over
+		if (this.isGameEnded()) return;
 		try {
 			// Only one request in flight: one made while waiting is sent after the answer
 			if (!this.timeAdvance.request()) {
@@ -2390,7 +2415,7 @@ class WebSocketService {
 
 	private startGameSyncInterval() {
 		// Only start sync interval if player is the host and there's an active game
-		if (!this.isHost() || !this.getCurrentGameId()) {
+		if (!this.isHost() || !this.getCurrentGameId() || this.isGameEnded()) {
 			return;
 		}
 

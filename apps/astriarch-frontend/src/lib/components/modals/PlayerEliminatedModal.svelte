@@ -5,20 +5,23 @@
 	} from '#lib/stores/multiplayerGameStore.ts';
 	import Dialog from '#lib/components/astriarch/dialog/Dialog.svelte';
 
-	export let modalState: PlayerEliminatedModalState;
+	export let modalState: PlayerEliminatedModalState | null;
 	export let onClose: () => void = () => {};
 
 	let open = true;
 
-	$: title = modalState.reason === 'resigned' ? 'PLAYER RESIGNED' : 'PLAYER DESTROYED';
+	$: title = modalState?.reason === 'resigned' ? 'PLAYER RESIGNED' : 'PLAYER DESTROYED';
 	$: description =
-		modalState.reason === 'resigned' ? 'has resigned from the game' : 'has been destroyed';
+		modalState?.reason === 'resigned' ? 'has resigned from the game' : 'has been destroyed';
 
 	function handleClose() {
 		open = false;
 		onClose();
-		multiplayerGameStore.setPlayerEliminatedModal(null);
 	}
+
+	// However it closes (Continue, Escape or a click outside), clear the store so the next
+	// elimination opens a new modal
+	$: if (!open) multiplayerGameStore.setPlayerEliminatedModal(null);
 </script>
 
 <Dialog
@@ -34,7 +37,7 @@
 	<div class="space-y-4">
 		<div class="text-center">
 			<p class="font-orbitron text-lg font-bold tracking-wide text-orange-400">
-				<span class="text-white">{modalState.playerName}</span>
+				<span class="text-white">{modalState?.playerName}</span>
 				{description}
 			</p>
 		</div>
