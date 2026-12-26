@@ -7,19 +7,24 @@
 		activityLog,
 		importantActivities,
 		combatActivities,
-		activityStore
+		activityStore,
+		focusedActivityId,
+		hasBattleReport
 	} from '#lib/stores/activityStore.ts';
+	import { tick } from 'svelte';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
 	import { Fleet, GameTools } from 'astriarch-engine';
 	import type { StarshipData } from 'astriarch-engine';
 	import { webSocketService } from '#lib/services/websocket.ts';
+	import { scrollTopToPlace, entryIntersectsView } from '#lib/utils/listScroll.ts';
 
 	// State for tab selection and UI
 	let currentTabIndex = $state(0); // Track the current tab index
 	let chatMessage = $state('');
 	let expandedActivity = $state<string | null>(null);
 	let chatScrollContainer: HTMLDivElement;
+	let activityListContainer = $state<HTMLDivElement | undefined>();
 
 	// Get chat messages from multiplayer store
 	const { chatMessages } = multiplayerGameStore;
@@ -64,6 +69,76 @@
 		expandedActivity = expandedActivity === activityId ? null : activityId;
 	}
 
+	// The expanded entry's offset from the list's visible top, kept only while the entry shows in
+	// the list. New events are prepended above it, so the list re-places it at this offset after
+	// each update and it stays put on screen. Off screen, no anchor: new events show at the top.
+	// Plain (non-reactive): it is recorded on scroll, focus and expand, and read when the list
+	// changes. Between those events only a list update can move the entry.
+	let anchor: { id: string; offset: number } | null = null;
+
+	function entryElement(id: string): Element | null | undefined {
+		return activityListContainer?.querySelector(`[data-activity-id="${CSS.escape(id)}"]`);
+	}
+
+	function recordAnchor() {
+		const list = activityListContainer;
+		const el = expandedActivity ? entryElement(expandedActivity) : null;
+		if (!list || !expandedActivity || !el) {
+			anchor = null;
+			return;
+		}
+		const rect = el.getBoundingClientRect();
+		const offset = rect.top - list.getBoundingClientRect().top;
+		// Off screen: let new events show at the top instead of pinning an entry nobody sees
+		anchor = entryIntersectsView(offset, rect.height, list.clientHeight)
+			? { id: expandedActivity, offset }
+			: null;
+	}
+
+	// Keep the expanded entry where it is when the list changes (a new event, a tab switch).
+	// Runs when the list changes, not on a timer. The scrollTop it sets fires onscroll, which
+	// records the same offset again.
+	$effect(() => {
+		void filteredActivities;
+		const list = activityListContainer;
+		if (!list) return;
+		void tick().then(() => {
+			if (!anchor) return;
+			const el = entryElement(anchor.id);
+			if (!el) return;
+			list.scrollTop = scrollTopToPlace(
+				el.getBoundingClientRect().top,
+				list.getBoundingClientRect().top,
+				list.scrollTop,
+				anchor.offset
+			);
+		});
+	});
+
+	// Open the entry another view asked for (a battle clicked in the event log, #125) and
+	// scroll it into view. Battles show under every tab, so the current tab can stay.
+	$effect(() => {
+		const id = $focusedActivityId;
+		if (!id || !activityListContainer) return;
+		activityStore.clearFocus();
+		expandedActivity = id;
+		anchor = null;
+		const list = activityListContainer;
+		void tick().then(() => {
+			// Scroll only the list (not its ancestors), report top at the list top
+			const el = entryElement(id);
+			if (el) {
+				list.scrollTop = scrollTopToPlace(
+					el.getBoundingClientRect().top,
+					list.getBoundingClientRect().top,
+					list.scrollTop,
+					0
+				);
+			}
+			recordAnchor();
+		});
+	});
+
 	function handleActivityClick(activity: ActivityLogEntry) {
 		// If the activity has planet information, select that planet
 		if (activity.planetId !== undefined) {
@@ -72,6 +147,8 @@
 
 		// Toggle expansion to show details
 		toggleActivityExpansion(activity.id);
+		anchor = null;
+		void tick().then(recordAnchor);
 	}
 
 	function formatDetailedTimestamp(timestamp: number): string {
@@ -186,17 +263,6 @@
 		}
 	}
 
-	function isBattleNotification(activity: ActivityLogEntry): boolean {
-		return !!(
-			activity.clientEvent &&
-			activity.conflictData &&
-			(activity.clientEvent.type === 'FLEET_ATTACK_FAILED' ||
-				activity.clientEvent.type === 'FLEET_DEFENSE_SUCCESS' ||
-				activity.clientEvent.type === 'PLANET_CAPTURED' ||
-				activity.clientEvent.type === 'PLANET_LOST')
-		);
-	}
-
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	function formatFleetStrength(fleet: any): number {
 		if (!fleet) return 0;
@@ -272,9 +338,15 @@
 				<TabController {tabs} size="md">
 					<!-- Activity Feed Content -->
 					<div class="flex-1 overflow-y-auto">
-						<div class="max-h-[268px] space-y-2 overflow-y-auto pr-2">
+						<div
+							bind:this={activityListContainer}
+							onscroll={recordAnchor}
+							class="max-h-[268px] space-y-2 overflow-y-auto pr-2"
+						>
 							{#each filteredActivities as activity (activity.id)}
 								<div
+									data-testid="activity-entry"
+									data-activity-id={activity.id}
 									class="w-full max-w-[950px] rounded-[4px] bg-[rgba(27,31,37,0.5)] p-4 {hasAdditionalInfo(
 										activity
 									)
@@ -353,7 +425,7 @@
 											{/if}
 
 											<!-- Detailed battle information for combat notifications -->
-											{#if activity.conflictData && isBattleNotification(activity)}
+											{#if activity.conflictData && hasBattleReport(activity)}
 												{@const conflictData = activity.conflictData}
 												<div
 													class="space-y-3 rounded border border-red-500/30 bg-red-900/20 p-3 font-['Orbitron'] text-[12px] text-white/90"

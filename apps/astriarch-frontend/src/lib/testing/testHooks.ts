@@ -529,6 +529,8 @@ export function installTestHooks(): void {
 				playerId: 'test',
 				reason: 'destroyed'
 			}),
+		addActivityNotification: (message) =>
+			multiplayerGameStore.addNotification({ type: 'info', message, timestamp: Date.now() }),
 		waitForStarshipTypeCount: (planetId, type, count, timeoutMs) =>
 			waitForStarshipTypeCount(clientGameModel, planetId, type, count, timeoutMs),
 		waitForBuildQueueLength: (planetId, length, timeoutMs) =>

@@ -143,6 +143,8 @@ export interface AstriarchTestApi {
 	): void;
 	/** Opens the "player destroyed" modal for `playerName`, as the server's PLAYER_ELIMINATED does. */
 	showPlayerEliminatedModal(playerName: string): void;
+	/** Adds an `info` notification (an Activity entry, newest first), as a server event does. */
+	addActivityNotification(message: string): void;
 	/**
 	 * Resolves once the planet has `count` ships of StarShipType `type` in clientGameModel.
 	 * Event-driven; rejects after `timeoutMs`.

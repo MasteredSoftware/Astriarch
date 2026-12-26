@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
 import type { GameNotification } from '#lib/stores/multiplayerGameStore.ts';
+import { ClientEventType } from 'astriarch-engine';
+import type { PlanetaryConflictData } from 'astriarch-engine';
 import {
 	countAddedSince,
+	entryClickAction,
 	formatClockTime,
+	isClickableEntry,
 	isUrgentEntry,
 	recentEntries,
 	selectToasts,
@@ -105,5 +109,52 @@ describe('selectToasts', () => {
 	it('keeps only the newest toasts', () => {
 		const errors = ['e1', 'e2', 'e3', 'e4'].map((id) => note(id, 'error'));
 		expect(selectToasts(errors, true).map((n) => n.id)).toEqual(['e2', 'e3', 'e4']);
+	});
+});
+
+describe('entryClickAction', () => {
+	const conflictData = {} as PlanetaryConflictData;
+	const battleEvent = { type: ClientEventType.PLANET_CAPTURED } as ActivityLogEntry['clientEvent'];
+	const otherEvent = {
+		type: ClientEventType.PRODUCTION_ITEM_QUEUED
+	} as ActivityLogEntry['clientEvent'];
+
+	it.each<[string, ActivityLogEntry, ReturnType<typeof entryClickAction>, boolean]>([
+		[
+			'battle with planet and conflict data',
+			{ ...entry('b1', 'battle'), planetId: 7, conflictData, clientEvent: battleEvent },
+			{ selectPlanetId: 7, focusActivityId: 'b1', view: 'activity' },
+			true
+		],
+		[
+			'battle with conflict data, no planet',
+			{ ...entry('b2', 'battle'), conflictData, clientEvent: battleEvent },
+			{ focusActivityId: 'b2', view: 'activity' },
+			true
+		],
+		[
+			'battle-type entry with no conflict data, with planet',
+			{ ...entry('b3', 'battle'), planetId: 3, clientEvent: battleEvent },
+			{ selectPlanetId: 3 },
+			true
+		],
+		[
+			'battle with conflict data but a non-battle event type',
+			{ ...entry('b4', 'battle'), conflictData, clientEvent: otherEvent },
+			{},
+			false
+		],
+		['chat, no planet', entry('c1', 'chat'), { view: 'activity' }, true],
+		['chat with planet', { ...entry('c2', 'chat'), planetId: 2 }, { selectPlanetId: 2 }, true],
+		[
+			'construction with planet',
+			{ ...entry('k1', 'construction'), planetId: 0 },
+			{ selectPlanetId: 0 },
+			true
+		],
+		['info, no planet', entry('i1'), {}, false]
+	])('%s', (_name, e, action, clickable) => {
+		expect(entryClickAction(e)).toEqual(action);
+		expect(isClickableEntry(e)).toBe(clickable);
 	});
 });

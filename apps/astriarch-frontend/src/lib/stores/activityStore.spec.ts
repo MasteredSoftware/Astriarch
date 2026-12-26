@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { get } from 'svelte/store';
 import { multiplayerGameStore } from './multiplayerGameStore';
-import { activityLog, activityStore } from './activityStore';
+import { ClientEventType, type ClientEvent, type PlanetaryConflictData } from 'astriarch-engine';
+import {
+	activityLog,
+	activityStore,
+	focusedActivityId,
+	hasBattleReport,
+	type ActivityLogEntry
+} from './activityStore';
 
 function notify(message: string, extra: object = {}) {
 	multiplayerGameStore.addNotification({ type: 'info', message, timestamp: Date.now(), ...extra });
@@ -38,5 +45,46 @@ describe('activityStore', () => {
 		notify('two');
 		notify('three');
 		expect(get(activityLog)).toHaveLength(3);
+	});
+
+	it('holds a request to open an entry until the view clears it (#125)', () => {
+		expect(get(focusedActivityId)).toBeNull();
+		activityStore.focusActivity('battle-1');
+		expect(get(focusedActivityId)).toBe('battle-1');
+		activityStore.clearFocus();
+		expect(get(focusedActivityId)).toBeNull();
+
+		activityStore.focusActivity('battle-2');
+		activityStore.reset();
+		expect(get(focusedActivityId)).toBeNull();
+	});
+});
+
+describe('hasBattleReport', () => {
+	const conflictData = {} as PlanetaryConflictData;
+	function entry(extra: Partial<ActivityLogEntry> = {}): ActivityLogEntry {
+		return { id: 'e', type: 'battle', message: 'm', timestamp: 0, ...extra };
+	}
+	function event(type: ClientEventType): ClientEvent {
+		return { type } as ClientEvent;
+	}
+
+	it.each([
+		ClientEventType.FLEET_ATTACK_FAILED,
+		ClientEventType.FLEET_DEFENSE_SUCCESS,
+		ClientEventType.PLANET_CAPTURED,
+		ClientEventType.PLANET_LOST
+	])('is true for a %s event with conflict data', (type) => {
+		expect(hasBattleReport(entry({ clientEvent: event(type), conflictData }))).toBe(true);
+	});
+
+	it('is false without conflict data or for other events', () => {
+		expect(hasBattleReport(entry())).toBe(false);
+		expect(hasBattleReport(entry({ clientEvent: event(ClientEventType.PLANET_CAPTURED) }))).toBe(
+			false
+		);
+		expect(
+			hasBattleReport(entry({ clientEvent: event(ClientEventType.FLEET_LAUNCHED), conflictData }))
+		).toBe(false);
 	});
 });

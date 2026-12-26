@@ -1,6 +1,6 @@
 import { writable, derived, get } from 'svelte/store';
 import { multiplayerGameStore, type GameNotification } from './multiplayerGameStore';
-import { planetRefOf } from '#lib/utils/notificationUtils.ts';
+import { planetRefOf, BATTLE_REPORT_EVENT_TYPES } from '#lib/utils/notificationUtils.ts';
 import type { PlanetaryConflictData, ClientEvent, ClientNotification } from 'astriarch-engine';
 
 export interface ActivityLogEntry {
@@ -32,6 +32,10 @@ function createActivityStore() {
 	};
 
 	const { subscribe, set, update } = writable(initialState);
+
+	// The entry the Activity view should open and scroll to when it next shows (#125).
+	// A one-shot request: the view clears it once it has acted on it.
+	const focusedId = writable<string | null>(null);
 
 	// Ids in the notifications store at the last update. A notification only ever arrives once
 	// and leaves when dismissed, so an id not in here is new; keeping only the current ids
@@ -77,6 +81,18 @@ function createActivityStore() {
 		subscribe,
 		set,
 		update,
+
+		/** The entry the Activity view has been asked to open, if any. */
+		focusedActivityId: { subscribe: focusedId.subscribe },
+
+		/** Ask the Activity view to open this entry and scroll it into view. */
+		focusActivity: (activityId: string) => {
+			focusedId.set(activityId);
+		},
+
+		clearFocus: () => {
+			focusedId.set(null);
+		},
 
 		// Add a manual activity entry (for system events, chat events, etc.)
 		addActivity: (entry: Omit<ActivityLogEntry, 'id'>) => {
@@ -136,11 +152,13 @@ function createActivityStore() {
 		// Clear all activities
 		clearAll: () => {
 			set(initialState);
+			focusedId.set(null);
 		},
 
 		// Reset store
 		reset: () => {
 			set(initialState);
+			focusedId.set(null);
 		}
 	};
 }
@@ -150,6 +168,16 @@ export const activityStore = createActivityStore();
 // Derived stores for convenience
 export const activityLog = derived(activityStore, ($store) => $store.activityLog);
 export const unreadCount = derived(activityStore, ($store) => $store.unreadCount);
+export const focusedActivityId = activityStore.focusedActivityId;
+
+/** True when the entry has a battle report to show in the Activity view. */
+export function hasBattleReport(entry: ActivityLogEntry): boolean {
+	return (
+		!!entry.conflictData &&
+		!!entry.clientEvent &&
+		BATTLE_REPORT_EVENT_TYPES.has(entry.clientEvent.type)
+	);
+}
 
 // Filtered activity logs
 export const importantActivities = derived(activityLog, ($log) =>
@@ -160,11 +188,7 @@ export const combatActivities = derived(activityLog, ($log) =>
 	$log.filter(
 		(entry) =>
 			entry.type === 'battle' ||
-			(entry.clientEvent &&
-				(entry.clientEvent.type === 'FLEET_ATTACK_FAILED' ||
-					entry.clientEvent.type === 'FLEET_DEFENSE_SUCCESS' ||
-					entry.clientEvent.type === 'PLANET_CAPTURED' ||
-					entry.clientEvent.type === 'PLANET_LOST'))
+			(!!entry.clientEvent && BATTLE_REPORT_EVENT_TYPES.has(entry.clientEvent.type))
 	)
 );
 

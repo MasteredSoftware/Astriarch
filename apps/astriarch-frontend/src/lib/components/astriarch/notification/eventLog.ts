@@ -1,4 +1,5 @@
-import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
+import { hasBattleReport, type ActivityLogEntry } from '#lib/stores/activityStore.ts';
+import type { GameView } from '#lib/stores/navigationStore.ts';
 import type { GameNotification } from '#lib/stores/multiplayerGameStore.ts';
 
 /** How many toasts show at once. */
@@ -79,4 +80,28 @@ export function splitOnPlanetName(
 export function formatClockTime(timestamp: number): string {
 	const d = new Date(timestamp);
 	return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** What clicking an event log entry does: select a planet, open a battle report, switch view. */
+export interface EntryClickAction {
+	selectPlanetId?: number;
+	focusActivityId?: string;
+	view?: GameView;
+}
+
+export function entryClickAction(entry: ActivityLogEntry): EntryClickAction {
+	const action: EntryClickAction = {};
+	if (entry.planetId !== undefined) action.selectPlanetId = entry.planetId;
+	if (hasBattleReport(entry)) {
+		// A battle: also open its report in the Activity view (#125)
+		action.focusActivityId = entry.id;
+		action.view = 'activity';
+	} else if (entry.planetId === undefined && entry.type === 'chat') {
+		action.view = 'activity';
+	}
+	return action;
+}
+
+export function isClickableEntry(entry: ActivityLogEntry): boolean {
+	return Object.keys(entryClickAction(entry)).length > 0;
 }
