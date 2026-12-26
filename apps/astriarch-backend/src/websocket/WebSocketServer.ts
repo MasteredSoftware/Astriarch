@@ -1950,8 +1950,9 @@ export class WebSocketServer {
 
         const score = EngineGameController.calculateEndGamePoints(game.gameState as ModelData, player, playerWon);
 
-        if (!dbPlayer.isAI) {
-          // Persist high score entry
+        // A destroyed player's score was saved by handlePlayerDestruction. They stay in the room for
+        // this final GAME_OVER, but saving again would give them a second entry (#124)
+        if (!dbPlayer.isAI && !dbPlayer.destroyed) {
           this.saveHighScoreEntry(player.name, player.id, score, gameId, playerWon);
         }
 
