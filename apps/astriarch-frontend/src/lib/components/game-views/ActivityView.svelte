@@ -17,7 +17,7 @@
 	import { Fleet, GameTools } from 'astriarch-engine';
 	import type { StarshipData } from 'astriarch-engine';
 	import { webSocketService } from '#lib/services/websocket.ts';
-	import { scrollTopToPlace } from '#lib/utils/listScroll.ts';
+	import { scrollTopToPlace, entryIntersectsView } from '#lib/utils/listScroll.ts';
 
 	// State for tab selection and UI
 	let currentTabIndex = $state(0); // Track the current tab index
@@ -69,8 +69,9 @@
 		expandedActivity = expandedActivity === activityId ? null : activityId;
 	}
 
-	// The expanded entry's offset from the list's visible top. New events are prepended above
-	// it, so the list re-places it at this offset after each update and it stays put on screen.
+	// The expanded entry's offset from the list's visible top, kept only while the entry shows in
+	// the list. New events are prepended above it, so the list re-places it at this offset after
+	// each update and it stays put on screen. Off screen, no anchor: new events show at the top.
 	// Plain (non-reactive): it is recorded on scroll, focus and expand, and read when the list
 	// changes. Between those events only a list update can move the entry.
 	let anchor: { id: string; offset: number } | null = null;
@@ -86,10 +87,12 @@
 			anchor = null;
 			return;
 		}
-		anchor = {
-			id: expandedActivity,
-			offset: el.getBoundingClientRect().top - list.getBoundingClientRect().top
-		};
+		const rect = el.getBoundingClientRect();
+		const offset = rect.top - list.getBoundingClientRect().top;
+		// Off screen: let new events show at the top instead of pinning an entry nobody sees
+		anchor = entryIntersectsView(offset, rect.height, list.clientHeight)
+			? { id: expandedActivity, offset }
+			: null;
 	}
 
 	// Keep the expanded entry where it is when the list changes (a new event, a tab switch).

@@ -10,3 +10,8 @@ export function scrollTopToPlace(
 ): number {
 	return Math.max(0, scrollTop + entryTop - listTop - offset);
 }
+
+/** Whether an entry `offset` px below a list's visible top and `height` px tall shows in a list `viewHeight` px tall. */
+export function entryIntersectsView(offset: number, height: number, viewHeight: number): boolean {
+	return offset < viewHeight && offset + height > 0;
+}
