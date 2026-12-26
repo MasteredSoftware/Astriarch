@@ -2172,11 +2172,7 @@ export class WebSocketServer {
         }
       }
       // Ended or deleted since it was started: stop advancing it
-      if (
-        result &&
-        !result.success &&
-        (result.error === "Game is not in progress" || result.error?.startsWith("Game not found"))
-      ) {
+      if (result && !result.success && result.gameNotRunning) {
         this.stopGameClock(gameId);
       }
       return true;

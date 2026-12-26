@@ -99,7 +99,7 @@ describe("WebSocketServer game clock", () => {
 
   it("stops advancing a game once it is no longer in progress", async () => {
     running("g1", "s1");
-    advance.mockResolvedValueOnce({ success: false, error: "Game is not in progress" });
+    advance.mockResolvedValueOnce({ success: false, error: "Game is not in progress", gameNotRunning: true });
 
     await vi.advanceTimersByTimeAsync(TICK);
     await vi.advanceTimersByTimeAsync(TICK);
@@ -109,7 +109,7 @@ describe("WebSocketServer game clock", () => {
 
   it("stops advancing a game that was deleted", async () => {
     running("g1", "s1");
-    advance.mockResolvedValueOnce({ success: false, error: "Game not found: g1" });
+    advance.mockResolvedValueOnce({ success: false, error: "Game not found: g1", gameNotRunning: true });
 
     await vi.advanceTimersByTimeAsync(TICK);
     await vi.advanceTimersByTimeAsync(TICK);
