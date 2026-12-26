@@ -197,7 +197,7 @@ describe("WebSocketServer game clock", () => {
       expect(advanced()).toEqual(["g1", "g1"]);
     });
 
-    it("rechecks 60s after the last check, however long the check took, without a late warning", async () => {
+    it("rechecks 60s after the last check when the check takes under 5s, without a late warning", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
       running("g1", "s1");
       advance.mockImplementation(
@@ -217,6 +217,30 @@ describe("WebSocketServer game clock", () => {
       await vi.advanceTimersByTimeAsync(500);
       (server as any).advanceIfGameClockLate("g1");
       expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("doesn't warn or advance on a ping while a slower check than the last is running", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      running("g1", "s1");
+      for (const ms of [500, 2000]) {
+        advance.mockImplementationOnce(
+          () => new Promise((resolve) => setTimeout(() => resolve({ success: true, paused: true }), ms)),
+        );
+      }
+
+      await vi.advanceTimersByTimeAsync(TICK + 500);
+      expect(advanced()).toEqual(["g1"]);
+
+      // The second check starts at 70s and is still running
+      await vi.advanceTimersByTimeAsync(RECHECK + 500);
+      expect(advanced()).toEqual(["g1", "g1"]);
+
+      (server as any).advanceIfGameClockLate("g1");
+      expect(warn).not.toHaveBeenCalled();
+      expect(advanced()).toEqual(["g1", "g1"]);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(advanced()).toEqual(["g1", "g1"]);
     });
 
     it("still plays a game whose advance failed, every tick", async () => {

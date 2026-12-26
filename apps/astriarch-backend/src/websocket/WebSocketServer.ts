@@ -2115,10 +2115,12 @@ export class WebSocketServer {
    * running between messages; a platform that only gives it CPU time while it handles one (or a
    * timer that stopped) still gets the game played about every 20s, each client's ping interval.
    * Not awaited by the ping handler, which answers first: the client times the ping's round trip
-   * to sync its clock, and an advance before the answer would skew it.
+   * to sync its clock, and an advance before the answer would skew it. An advance by the clock
+   * that is still running is not late.
    */
   private advanceIfGameClockLate(gameId: string): void {
     if (!this.runningGames.has(gameId)) return;
+    if (this.gameClockInFlight.has(gameId)) return;
     const advancedAt = this.gameClockAdvancedAt.get(gameId) ?? 0;
     if (Date.now() - advancedAt <= this.gameClockDueAfterMs(gameId, WebSocketServer.GAME_CLOCK_LATE_MS)) return;
 
