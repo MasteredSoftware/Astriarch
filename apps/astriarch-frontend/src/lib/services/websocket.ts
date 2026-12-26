@@ -1174,15 +1174,6 @@ class WebSocketService {
 				// won: winningPlayer.position used to be the recipient's own)
 				const playerWon = gameOverData.playerWon === true;
 
-				// When the whole game is over there is nothing more for the server to do: stop
-				// advancing time and auto-queuing builds. A destroyed host keeps advancing time
-				// for the players still in the game.
-				if (!!gameOverData.winningPlayer || gameOverData.allHumansDestroyed === true) {
-					this.stopGameSyncInterval();
-					this.autoQueue.reset();
-					this.timeAdvance.reset();
-				}
-
 				// Play end game music
 				if (audioService) {
 					audioService.endGame();
@@ -1199,6 +1190,15 @@ class WebSocketService {
 					winningPlayer: gameOverData.winningPlayer || null,
 					allHumansDestroyed: gameOverData.allHumansDestroyed || false
 				});
+
+				// When the whole game is over there is nothing more for the server to do: stop
+				// advancing time and auto-queuing builds. A destroyed host keeps advancing time
+				// for the players still in the game.
+				if (this.isGameEnded()) {
+					this.stopGameSyncInterval();
+					this.autoQueue.reset();
+					this.timeAdvance.reset();
+				}
 
 				// Add notification
 				const gameOverMessage = playerWon
