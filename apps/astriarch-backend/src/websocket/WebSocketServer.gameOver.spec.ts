@@ -142,7 +142,11 @@ describe("WebSocketServer game over", () => {
       GAME_ID,
       {
         destroyedPlayers: [{ id: "player1", name: "One" }],
-        gameEndConditions: { gameEnded: true, winningPlayer: { id: "player2", name: "Two" }, allHumansDestroyed: false },
+        gameEndConditions: {
+          gameEnded: true,
+          winningPlayer: { id: "player2", name: "Two" },
+          allHumansDestroyed: false,
+        },
       } as any,
       g,
     );
