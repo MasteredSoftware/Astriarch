@@ -61,9 +61,9 @@ Port 4173 is also Vite's default `vite preview` port. Outside CI, Playwright reu
 `scenarios/scenario-f-fleet-landing-view.spec.ts` lands a Scout on the planet open in Fleet Command and compares model and view on every tick. It runs as named variants, one test each (title suffix `[name]`; filter with `-g <name>`):
 
 - `baseline`: seed 20261125, the nearest unowned planet (1 hex), Send clicked immediately.
-- `far-at-advance`: seed 20260101, a planet 3 hexes away, Send timed so the client lands about 100ms after a host `ADVANCE_GAME_TIME` send (inside the advance round trip).
+- `far-at-advance`: seed 20260101, a planet 3 hexes away, Send timed so the client lands about 100ms after a server game clock tick (inside the tick's advance).
 
-On Very Fast, a flight takes exactly `hexDistance x 10s`, and the host sends `ADVANCE_GAME_TIME` every 10s. So a longer flight lands at the same point in the advance interval as it was sent. Only the Send time changes that, which is why `far-at-advance` waits before clicking Send.
+On Very Fast, a flight takes exactly `hexDistance x 10s`, and the server's game clock ticks every 10s. So a longer flight lands at the same point in the tick interval as it was sent. The tick times come from `POST /api/test/game-clock` (`lastTickAt`), read every 50ms. Only the Send time changes that, which is why `far-at-advance` waits before clicking Send.
 
 Seeds and distances are pinned in `apps/astriarch-backend/src/utils/testScenarios.spec.ts`, so galaxy generation drift fails there first. Keep that table in step with the spec's variant lists.
 
@@ -75,7 +75,7 @@ SCENARIO_F_SOAK=1 TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend exec p
 
 Use `--retries=0` so an intermittent reproduction is not hidden by a retry. Add `--repeat-each=N` for more runs. The soak never runs in CI.
 
-Each test attaches `fleet-landing-timeline-<variant>.json` (samples, websocket frames, console output, and `launchWallMs`, `projectedLandingMs`, `fleetLaunchedRecvMs`, `advanceSentMs`, `achievedOffsetMs`). `achievedOffsetMs` is the time from the nearest host `ADVANCE_GAME_TIME` send to the first sample showing the landed ship. It is recorded, not asserted, because the tick grain and click latency blur the aim by a few hundred ms. If it is more than 1s from the target (mod 10s), the test gets a `phase-miss` annotation. That is informational and does not fail the test.
+Each test attaches `fleet-landing-timeline-<variant>.json` (samples, websocket frames, console output, and `launchWallMs`, `projectedLandingMs`, `fleetLaunchedRecvMs`, `serverTicksMs`, `achievedOffsetMs`). `achievedOffsetMs` is the time from the nearest server game clock tick to the first sample showing the landed ship. It is recorded, not asserted, because the tick grain and click latency blur the aim by a few hundred ms. If it is more than 1s from the target (mod 10s), the test gets a `phase-miss` annotation. That is informational and does not fail the test.
 
 Failure messages start with `[variant <name> seed=... minHex=... hex=... targetOffset=... achievedOffset=...]`:
 
@@ -131,7 +131,7 @@ The test page hook also exposes `taskNotifications()`, which lists (type, planet
 
 Each cycle, and after each full state sync, the auto-queue only retries "armed" planets: ones that finished a build, arrived in a sync with a newly empty queue, or had the option turned on. Emptying a Build Next Ship planet's queue therefore still pauses it, and a rejected or locally failing planet is retried next cycle without blocking the others.
 
-Production accrues on every clock advance, and the server advances while it handles `SYNC_STATE`. So a near-complete item (`remainingCycles: 0.5`) is set up right after a host `ADVANCE_GAME_TIME` response, and the client builds it itself about half a cycle later. Failures read `BUILD NEXT SHIP did not queue on planet P within 20000ms after <trigger>`, followed by the planet state and whether `Player.getEligibleBuildLastShipPlanetList` lists the planet. Each test attaches `build-next-ship-<test>.json` with the tracked websocket frames.
+Production accrues on every clock advance, and the server advances while it handles `SYNC_STATE`. So a near-complete item (`remainingCycles: 0.5`) is set up right after a server game clock tick, and the client builds it itself about half a cycle later. Failures read `BUILD NEXT SHIP did not queue on planet P within 20000ms after <trigger>`, followed by the planet state and whether `Player.getEligibleBuildLastShipPlanetList` lists the planet. Each test attaches `build-next-ship-<test>.json` with the tracked websocket frames.
 
 The test page hook adds `buildLastShipState(planetId)`, `starshipTypeCount(planetId, type)`, `setBuildLastStarship(planetId, enabled)` (the same command the Planet Overview checkbox sends), `removeBuildQueueItem(planetId, index)` (the same command the Planet Overview remove button sends), `setLocalPlanetResources(planetId, resources)` (client model only, to simulate drift), `waitForStarshipTypeCount(...)` and `waitForBuildQueueLength(...)`.
 

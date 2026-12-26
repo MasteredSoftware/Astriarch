@@ -13,6 +13,7 @@ import { saveGameWithConcurrencyProtection } from "../database/DocumentPersisten
 import { buildStartingGameModel } from "../utils/buildGameModel";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
 import { logger } from "../utils/logger";
+import { GameNotFoundError } from "../database/GameNotFoundError";
 
 const GAME_ID = "g1";
 const SESSION_ID = "s1";
@@ -183,6 +184,47 @@ describe("GameController launch cycle wiring", () => {
     expect(saved?.gameState?.currentCycle).toBeCloseTo(cycleAt(Date.now()), 12);
     expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
   });
+
+  it("an advance of a game that is no longer in progress says the game is not running", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    vi.mocked(saveGameWithConcurrencyProtection).mockImplementation((async (
+      _model: unknown,
+      _gameId: string,
+      transform: (doc: unknown) => Promise<unknown>,
+    ) => {
+      const game = { status: "completed", players: [], gameState: modelData };
+      await transform(game);
+      return game;
+    }) as any);
+
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+
+    expect(result).toMatchObject({
+      success: false,
+      error: "Game is not in progress",
+      errorCode: "INVALID_OPERATION",
+      gameNotRunning: true,
+    });
+  });
+
+  it("an advance of a game with no document says the game is not running", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    vi.mocked(saveGameWithConcurrencyProtection).mockRejectedValue(new GameNotFoundError(`Game not found: ${GAME_ID}`));
+
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+
+    expect(result).toMatchObject({ success: false, error: `Game not found: ${GAME_ID}`, gameNotRunning: true });
+  });
+
+  it("an advance that fails for another reason, even with the same text, leaves the game running", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    vi.mocked(saveGameWithConcurrencyProtection).mockRejectedValue(new Error(`Game not found: ${GAME_ID}`));
+
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID);
+
+    expect(result.success).toBe(false);
+    expect(result.gameNotRunning).toBeUndefined();
+  });
 });
 
 describe("GameController while the game is paused (#100)", () => {
@@ -229,14 +271,18 @@ describe("GameController while the game is paused (#100)", () => {
     const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: NOBODY });
 
     expect(result.success).toBe(true);
+    expect(result.paused).toBe(true);
     expect(result.events ?? []).toHaveLength(0);
     expect(saved?.gameState?.currentCycle).toBe(START_CYCLE);
     expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
   });
 
   it("with every human connected, a time advance plays the time out", async () => {
-    await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: EVERYONE });
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, {
+      connectedSessionIds: EVERYONE,
+    });
 
+    expect(result.paused).toBe(false);
     expect(saved?.gameState?.currentCycle).toBeCloseTo(START_CYCLE + 3, 12);
   });
 

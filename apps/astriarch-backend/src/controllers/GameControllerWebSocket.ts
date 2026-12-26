@@ -8,6 +8,7 @@ import { getBackendConfig } from "../config/environment";
 import { logger } from "../utils/logger";
 import { buildStartingGameModel } from "../utils/buildGameModel";
 import { persist, saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { GameNotFoundError } from "../database/GameNotFoundError";
 import { eventPersistenceService } from "../services/EventPersistenceService";
 import * as engine from "astriarch-engine";
 import { getPlayerId } from "../utils/player-id-helper";
@@ -62,7 +63,7 @@ function mapOpponentTypeToPlayerType(opponentType: number): PlayerType {
 
 /** saveGameWithConcurrencyProtection's error for a game id that has no document. */
 function isGameNotFound(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("Game not found");
+  return error instanceof GameNotFoundError;
 }
 
 /**
@@ -903,10 +904,16 @@ export class GameController {
       destroyedPlayers?: engine.PlayerData[];
       gameEndConditions?: engine.GameEndConditions;
       resignedPlayer?: engine.PlayerData;
+      /** A human was missing: the advance only moved the clock, and played no time. */
+      paused?: boolean;
+      /** The game has ended or no longer exists, so no later advance of it can succeed. */
+      gameNotRunning?: boolean;
     }
   > {
     try {
       // Variables to store results from the transform function
+      let wasPaused = false;
+      let notInProgress: boolean = false;
       let allEvents: ClientEvent[] = [];
       let modelData: engine.ModelData | null = null;
       let playerName: string = "";
@@ -920,6 +927,7 @@ export class GameController {
       const updatedGame = await saveGameWithConcurrencyProtection(ServerGameModel, gameId, async (game) => {
         // A retry starts over on the fresh game
         commandError = null;
+        notInProgress = false;
         resignedPlayer = undefined;
 
         // If a command, speed change or resignation is being processed, validate the player
@@ -946,6 +954,7 @@ export class GameController {
         }
 
         if (game.status !== "in_progress") {
+          notInProgress = true;
           commandError = {
             message: "Game is not in progress",
             code: "INVALID_OPERATION" as any,
@@ -970,6 +979,7 @@ export class GameController {
         // While the game is paused it only moves the clock, so the paused time isn't played out.
         const paused =
           !!options?.connectedSessionIds && hasDisconnectedHuman(game.players, options.connectedSessionIds);
+        wasPaused = paused;
         const serverCycleAtReceipt =
           typeof commandClientCycle !== "number"
             ? undefined
@@ -1119,6 +1129,7 @@ export class GameController {
           error: message,
           errorCode: code,
           possibleDesync,
+          ...(notInProgress ? { gameNotRunning: true } : {}),
         };
       }
 
@@ -1181,6 +1192,7 @@ export class GameController {
         destroyedPlayers,
         gameEndConditions,
         resignedPlayer,
+        paused: wasPaused,
       };
     } catch (error) {
       const errorContext = options?.command ? `command ${options.command.type}` : "time advancement";
@@ -1188,6 +1200,7 @@ export class GameController {
       return {
         success: false,
         error: error instanceof Error ? error.message : "Unknown error",
+        ...(isGameNotFound(error) && { gameNotRunning: true }),
       };
     }
   }

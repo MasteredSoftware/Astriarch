@@ -1,5 +1,6 @@
 import mongoose, { Document, Model } from "mongoose";
 import { logger } from "../utils/logger";
+import { GameNotFoundError } from "./GameNotFoundError";
 
 /**
  * Data Access Layer for MongoDB document persistence.
@@ -133,7 +134,7 @@ export class DocumentPersistence {
       // Find the current game document
       const doc = await model.findById(gameId);
       if (!doc) {
-        throw new Error(`Game not found: ${gameId}`);
+        throw new GameNotFoundError(`Game not found: ${gameId}`);
       }
 
       // Get the current nonce value (for conditional update)
@@ -176,7 +177,7 @@ export class DocumentPersistence {
       // Success - fetch and return the updated document
       const updatedDoc = await model.findById(gameId);
       if (!updatedDoc) {
-        throw new Error(`Game not found after save: ${gameId}`);
+        throw new GameNotFoundError(`Game not found after save: ${gameId}`);
       }
 
       if (retries > 0) {

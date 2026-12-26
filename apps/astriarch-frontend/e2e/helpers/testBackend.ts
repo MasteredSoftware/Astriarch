@@ -138,3 +138,48 @@ export async function setBuildState(
 ): Promise<BuildStateResult> {
 	return postTestRoute<BuildStateResult>('set-build-state', { gameName, ...opts });
 }
+
+/**
+ * Gives every planet of the player at `position` in an in-progress `__e2e__` game to the first
+ * computer player, so the game's next advance destroys them.
+ */
+export async function handOverPlanets(
+	gameName: string,
+	position: number
+): Promise<{ ok: true; playerId: string; planetIds: number[] }> {
+	return postTestRoute('hand-over-planets', { gameName, position });
+}
+
+export interface GameClock {
+	/** The stored game's cycle and snapshot time: how far the server has played it. */
+	currentCycle: number;
+	lastSnapshotTime: number;
+	/** When the server's game clock last finished advancing the game (ms), or null before its first tick. */
+	lastTickAt: number | null;
+}
+
+/** How far the server has played a game, and when its game clock last advanced it. */
+export async function gameClock(gameName: string): Promise<GameClock> {
+	return postTestRoute('game-clock', { gameName });
+}
+
+/**
+ * Resolves with the time (ms) of the server's next game clock tick for the game, once it has
+ * finished advancing it: the first tick after `afterMs` (default: now). The server ticks every
+ * 10s; this checks every 50ms, so it resolves up to 50ms after the tick.
+ */
+export async function waitForServerTick(
+	gameName: string,
+	timeoutMs: number,
+	afterMs: number = Date.now()
+): Promise<number> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const { lastTickAt } = await gameClock(gameName);
+		if (lastTickAt !== null && lastTickAt > afterMs) return lastTickAt;
+		if (Date.now() > deadline) {
+			throw new Error(`no server game clock tick for ${gameName} within ${timeoutMs}ms`);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+}

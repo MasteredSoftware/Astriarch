@@ -45,6 +45,7 @@ import {
 	setGalaxySeed,
 	setBuildState,
 	grantPlanet,
+	waitForServerTick,
 	type BuildStateOptions
 } from '../helpers/testBackend';
 import { GAME, parseFrame, selectById, setCheckbox } from '../helpers/fleetScenario';
@@ -54,9 +55,9 @@ const SEED = 20261125;
 const MS_PER_CYCLE = 10_000; // Very Fast
 /**
  * Queue items set up by the route need this many cycles of production. Production accrues on
- * every clock advance, so the setup syncs right after a host ADVANCE_GAME_TIME round trip: the
- * server's own advance while handling SYNC_STATE is then too short to finish the item, and the
- * client builds it itself about FINISH_IN_CYCLES later (the case under test).
+ * every clock advance, so the setup syncs right after a server game clock tick: the server's
+ * own advance while handling SYNC_STATE is then too short to finish the item, and the client
+ * builds it itself about FINISH_IN_CYCLES later (the case under test).
  */
 const FINISH_IN_CYCLES = 0.5;
 const BUILD_TIMEOUT_MS = FINISH_IN_CYCLES * MS_PER_CYCLE + 8_000;
@@ -253,18 +254,14 @@ async function startScenarioGame(
 /**
  * Applies `opts` to the stored game, resyncs the client, and waits until the client's
  * view of every planet in `opts.planets` matches what was set. With a near-complete queue
- * item it first waits for a host ADVANCE_GAME_TIME response (see FINISH_IN_CYCLES).
+ * item it first waits for a server game clock tick (see FINISH_IN_CYCLES).
  */
 async function applyAndSync(g: ScenarioGame, opts: BuildStateOptions): Promise<void> {
 	const finishesSoon = (opts.planets ?? []).some((p) =>
 		(p.buildQueue ?? []).some((q) => q.remainingCycles !== undefined)
 	);
 	if (finishesSoon) {
-		await g.log.waitFor(
-			(f) => f.dir === 'recv' && f.type === 'ADVANCE_GAME_TIME',
-			MS_PER_CYCLE + 5_000,
-			"the host's ADVANCE_GAME_TIME response"
-		);
+		await waitForServerTick(g.gameName, MS_PER_CYCLE + 5_000);
 	}
 	await setBuildState(g.gameName, opts);
 	const synced = g.log.waitFor((f) => f.type === 'GAME_STATE_UPDATE', 10_000, 'GAME_STATE_UPDATE');
@@ -680,14 +677,9 @@ test.describe('Scenario I — Build Next Ship auto-queue', () => {
 			);
 			const autoQueuedBefore = g.log.autoQueueCommands(g.home).length;
 
-			// Two host ADVANCE_GAME_TIME responses (sent every 10s) span at least one cycle boundary.
-			for (let i = 0; i < 2; i++) {
-				await g.log.waitFor(
-					(f) => f.dir === 'recv' && f.type === 'ADVANCE_GAME_TIME',
-					MS_PER_CYCLE + 5_000,
-					"the host's ADVANCE_GAME_TIME response"
-				);
-			}
+			// Two server game clock ticks (every 10s) span at least one cycle boundary.
+			const firstTickMs = await waitForServerTick(g.gameName, MS_PER_CYCLE + 5_000);
+			await waitForServerTick(g.gameName, MS_PER_CYCLE + 5_000, firstTickMs);
 			// A full state sync must not refill it either.
 			await applyAndSync(g, {});
 

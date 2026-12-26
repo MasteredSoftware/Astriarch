@@ -4,7 +4,7 @@ import * as engine from "astriarch-engine";
 import { buildStartingGameModel } from "./buildGameModel";
 import { setTestGalaxySeed } from "./testGalaxySeed";
 import { logger } from "./logger";
-import { grantNearestPlanetWithScout } from "./testScenarios";
+import { grantNearestPlanetWithScout, handOverPlanetsToComputer } from "./testScenarios";
 
 function players(): engine.PlayerData[] {
   return [
@@ -173,4 +173,40 @@ describe("grantNearestPlanetWithScout", () => {
       expect(fromAi).toBeGreaterThanOrEqual(result.hexDistance);
     },
   );
+});
+
+describe("handOverPlanetsToComputer", () => {
+  beforeEach(() => {
+    setTestGalaxySeed(20261125);
+  });
+
+  afterEach(() => {
+    setTestGalaxySeed(null);
+  });
+
+  it("moves every planet of the player to the computer and clears their fleets in transit", () => {
+    const { modelData } = buildStartingGameModel(players(), options);
+    const human = modelData.players.find((p) => p.type === engine.PlayerType.Human)!;
+    const computer = modelData.players.find((p) => p.type !== engine.PlayerType.Human)!;
+    const before = [...human.ownedPlanetIds];
+    expect(before.length).toBeGreaterThan(0);
+
+    const result = handOverPlanetsToComputer(modelData, human.id);
+
+    expect(result).toEqual(before);
+    expect(human.ownedPlanetIds).toEqual([]);
+    expect(human.fleetsInTransit).toEqual([]);
+    for (const id of before) expect(computer.ownedPlanetIds).toContain(id);
+  });
+
+  it("throws for an unknown player id", () => {
+    const { modelData } = buildStartingGameModel(players(), options);
+    expect(() => handOverPlanetsToComputer(modelData, "nobody")).toThrow(/not found/);
+  });
+
+  it("throws when every player is human", () => {
+    const { modelData } = buildStartingGameModel(players(), options);
+    modelData.players.forEach((p) => (p.type = engine.PlayerType.Human));
+    expect(() => handOverPlanetsToComputer(modelData, "p1")).toThrow(/no computer player/);
+  });
 });

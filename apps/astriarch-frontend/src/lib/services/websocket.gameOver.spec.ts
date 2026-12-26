@@ -214,19 +214,6 @@ describe('WebSocketService game over', () => {
 			allHumansDestroyed: false
 		};
 
-		it('a destroyed host keeps advancing time for the others', async () => {
-			const { ws, store } = await connected();
-			ws.answer(MESSAGE_TYPE.GAME_RESUMED, { gameId: 'g1' });
-			await flush();
-
-			ws.answer(MESSAGE_TYPE.GAME_OVER, destroyed);
-			await flush();
-			await vi.advanceTimersByTimeAsync(10000);
-
-			expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(1);
-			expect(get(store).gameOver?.gameEnded).toBe(true);
-		});
-
 		it('still processes game commands', async () => {
 			const { service, ws } = await connected();
 			const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

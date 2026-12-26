@@ -378,7 +378,7 @@ const PENDING_ARRIVAL_TIMEOUT_MS = 15000;
 // game clock runs on the server's clock, so the request sent on the arrival tick normally
 // resolves it; the server resolves an arrival only once its own fleet has arrived, so a clock
 // correction that is still slewing (or a lost answer) can need another one. This asks again
-// instead of waiting for the host's next 10s advance or the 15s state sync.
+// instead of waiting for the server's next 10s game clock tick or the 15s state sync.
 const arrivalRetry = new ArrivalRetrySchedule();
 
 // Speed changes from the server, applied by the game tick at their switch point

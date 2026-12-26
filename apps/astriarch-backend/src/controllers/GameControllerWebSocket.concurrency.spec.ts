@@ -9,6 +9,7 @@ vi.mock("../services/EventPersistenceService", () => ({
 import { GameController } from "./GameControllerWebSocket";
 import { ServerGameModel } from "../models/Game";
 import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
+import { GameNotFoundError } from "../database/GameNotFoundError";
 import { buildStartingGameModel } from "../utils/buildGameModel";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
 import { logger } from "../utils/logger";
@@ -723,6 +724,42 @@ describe("game saves that race each other", () => {
       expect(conflicts).toBe(1);
       expect(["Lobby+a+b", "Lobby+b+a"]).toContain(stored.name);
       expect(stored.nonce).toBeDefined();
+    });
+
+    describe("a game that isn't in the collection", () => {
+      const MISSING_ID = new mongoose.Types.ObjectId().toString();
+
+      it("a missing game throws GameNotFoundError", async () => {
+        installCollection(startedGame());
+
+        await expect(
+          saveGameWithConcurrencyProtection(ServerGameModel, MISSING_ID, async () => ({})),
+        ).rejects.toBeInstanceOf(GameNotFoundError);
+        expect(writes).toHaveLength(0);
+      });
+
+      it("an advance of a missing game says the game is not running", async () => {
+        vi.spyOn(logger, "error").mockImplementation(() => {});
+        installCollection(startedGame());
+
+        const result = await GameController.advanceGameStateWithOptionalCommand(MISSING_ID);
+
+        expect(result).toMatchObject({
+          success: false,
+          error: `Game not found: ${MISSING_ID}`,
+          gameNotRunning: true,
+        });
+        expect(writes).toHaveLength(0);
+      });
+
+      it("a join of a missing game answers 'Game not found'", async () => {
+        installCollection(lobby());
+
+        const join = await GameController.joinGame({ gameId: MISSING_ID, sessionId: GUEST, playerName: "Guest" });
+
+        expect(join).toEqual({ success: false, error: "Game not found" });
+        expect(writes).toHaveLength(0);
+      });
     });
   });
 });
