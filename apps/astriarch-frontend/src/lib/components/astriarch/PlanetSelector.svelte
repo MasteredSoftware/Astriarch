@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
-	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import ChipButton from './chip-button/ChipButton.svelte';
 	import type { PlanetData, ClientPlanet } from 'astriarch-engine';
@@ -44,42 +42,15 @@
 			onSelectPlanet(prevPlanet.id);
 		}
 	}
-
-	let previousButton: ChipButton | undefined = $state();
-	let nextButton: ChipButton | undefined = $state();
-
-	onMount(() => {
-		// Register keyboard shortcuts; the button they stand for flashes as if clicked
-		keyboardShortcutService.registerShortcut(
-			'n',
-			() => {
-				if (canNavigate) nextButton?.flash();
-				selectNext();
-			},
-			CONTEXT
-		);
-		keyboardShortcutService.registerShortcut(
-			'b',
-			() => {
-				if (canNavigate) previousButton?.flash();
-				selectPrevious();
-			},
-			CONTEXT
-		);
-	});
-
-	onDestroy(() => {
-		// Unregister shortcuts when component is destroyed
-		keyboardShortcutService.unregisterContext(CONTEXT);
-	});
 </script>
 
 <div class="flex items-center gap-2">
 	<!-- Previous Button (B) -->
 	<ChipButton
-		bind:this={previousButton}
 		class="h-8"
 		onclick={selectPrevious}
+		hotkey="b"
+		hotkeyContext={CONTEXT}
 		disabled={!canNavigate}
 		title="Previous planet (B)"
 	>
@@ -117,9 +88,10 @@
 
 	<!-- Next Button (N) -->
 	<ChipButton
-		bind:this={nextButton}
 		class="h-8"
 		onclick={selectNext}
+		hotkey="n"
+		hotkeyContext={CONTEXT}
 		disabled={!canNavigate}
 		title="Next planet (N)"
 	>

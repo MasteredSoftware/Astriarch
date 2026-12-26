@@ -291,9 +291,10 @@
 	];
 
 	const shipTypes = [
-		{ type: StarShipType.SystemDefense, description: 'Basic planetary defense unit', hotkey: 'n' },
+		// Not N: N/B pick the next/previous planet. Destroyer takes O so Defender can have D.
+		{ type: StarShipType.SystemDefense, description: 'Basic planetary defense unit', hotkey: 'd' },
 		{ type: StarShipType.Scout, description: 'Fast exploration vessel', hotkey: 'S' },
-		{ type: StarShipType.Destroyer, description: 'Light combat vessel', hotkey: 'D' },
+		{ type: StarShipType.Destroyer, description: 'Light combat vessel', hotkey: 'o' },
 		{ type: StarShipType.Cruiser, description: 'Medium combat vessel', hotkey: 'u' },
 		{ type: StarShipType.Battleship, description: 'Heavy combat vessel', hotkey: 'a' },
 		{ type: StarShipType.SpacePlatform, description: 'Massive defensive structure', hotkey: 'P' }
