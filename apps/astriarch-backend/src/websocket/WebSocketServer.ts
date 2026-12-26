@@ -83,11 +83,15 @@ export class WebSocketServer {
   private runningGames: Set<string> = new Set();
   /** Games the game clock is advancing now: a slow advance isn't overlapped by the next tick. */
   private gameClockInFlight: Set<string> = new Set();
-  /** When the game clock last finished advancing each game (ms since the epoch). */
+  /** When the game clock's timer last finished advancing each game (ms since the epoch). */
   private gameClockTickAt: Map<string, number> = new Map();
+  /** When the game clock last advanced each game, by its timer or the ping fallback, or started it (ms). */
+  private gameClockAdvancedAt: Map<string, number> = new Map();
 
   /** How often the game clock advances each running game (ms). */
   static readonly GAME_CLOCK_INTERVAL_MS = 10_000;
+  /** A game the clock hasn't advanced for longer than this is advanced by its players' pings (ms). */
+  static readonly GAME_CLOCK_LATE_MS = 15_000;
 
   constructor(server: Server) {
     this.wss = new WebSocket.Server({ server });
@@ -715,7 +719,7 @@ export class WebSocketServer {
       });
 
       if (result.success && result.game) {
-        this.runningGames.add(gameId);
+        this.markGameRunning(gameId);
         const playerId = getPlayerId(0);
         const clientGameModel = constructClientGameModel(result.game.gameState as any, playerId);
         // Send success response with game state
@@ -837,7 +841,7 @@ export class WebSocketServer {
         client.gameId = gameId;
         client.playerId = getPlayerId(result.player.position || 0);
         // A game from before this server started is played again from its resume
-        this.runningGames.add(gameId);
+        this.markGameRunning(gameId);
 
         // Add to game room if not already there
         if (!this.gameRooms.has(gameId)) {
@@ -1480,6 +1484,9 @@ export class WebSocketServer {
     };
 
     this.sendToClient(clientId, new Message(MESSAGE_TYPE.PONG, pongPayload));
+
+    // After the answer, so the advance doesn't count in the ping's round trip
+    if (client.gameId) this.advanceIfGameClockLate(client.gameId);
   }
 
   // Helper methods for game management
@@ -1993,8 +2000,7 @@ export class WebSocketServer {
       // Clean up game room
       this.gameRooms.delete(gameId);
       this.chatRooms.delete(gameId);
-      this.runningGames.delete(gameId);
-      this.gameClockTickAt.delete(gameId);
+      this.stopGameClock(gameId);
 
       logger.info(`Game ${gameId} completed and cleaned up`);
     } catch (error) {
@@ -2079,27 +2085,70 @@ export class WebSocketServer {
   private async advanceRunningGames(): Promise<void> {
     await Promise.all(
       [...this.runningGames].map(async (gameId) => {
-        if (this.gameClockInFlight.has(gameId)) return;
-        if (!this.gameRooms.get(gameId)?.size) return;
-
-        this.gameClockInFlight.add(gameId);
-        try {
-          const result = await this.advanceGameTimeAndBroadcastEvents(gameId);
+        // Not for a game the advance found over
+        if ((await this.advanceRunningGame(gameId)) && this.runningGames.has(gameId)) {
           this.gameClockTickAt.set(gameId, Date.now());
-          // Ended or deleted since it was started: stop advancing it
-          if (
-            result &&
-            !result.success &&
-            (result.error === "Game is not in progress" || result.error?.startsWith("Game not found"))
-          ) {
-            this.runningGames.delete(gameId);
-            this.gameClockTickAt.delete(gameId);
-          }
-        } finally {
-          this.gameClockInFlight.delete(gameId);
         }
       }),
     );
+  }
+
+  /**
+   * The game clock's fallback (#123): a ping from one of a running game's players advances the
+   * game when the clock hasn't for GAME_CLOCK_LATE_MS. The timer needs a process that keeps
+   * running between messages; a platform that only gives it CPU time while it handles one (or a
+   * timer that stopped) still gets the game played about every 20s, each client's ping interval.
+   * Not awaited by the ping handler, which answers first: the client times the ping's round trip
+   * to sync its clock, and an advance before the answer would skew it.
+   */
+  private advanceIfGameClockLate(gameId: string): void {
+    if (!this.runningGames.has(gameId)) return;
+    const advancedAt = this.gameClockAdvancedAt.get(gameId) ?? 0;
+    if (Date.now() - advancedAt <= WebSocketServer.GAME_CLOCK_LATE_MS) return;
+
+    logger.warn(`Game clock is late for game ${gameId} (${Date.now() - advancedAt}ms): advancing it on a ping`);
+    void this.advanceRunningGame(gameId);
+  }
+
+  /**
+   * Advances one running game for the game clock, unless nobody is connected to it or an advance
+   * of it by the clock is still running. Resolves with whether it advanced (or tried to) the game.
+   */
+  private async advanceRunningGame(gameId: string): Promise<boolean> {
+    if (this.gameClockInFlight.has(gameId)) return false;
+    if (!this.gameRooms.get(gameId)?.size) return false;
+
+    this.gameClockInFlight.add(gameId);
+    try {
+      const result = await this.advanceGameTimeAndBroadcastEvents(gameId);
+      this.gameClockAdvancedAt.set(gameId, Date.now());
+      // Ended or deleted since it was started: stop advancing it
+      if (
+        result &&
+        !result.success &&
+        (result.error === "Game is not in progress" || result.error?.startsWith("Game not found"))
+      ) {
+        this.stopGameClock(gameId);
+      }
+      return true;
+    } catch (error) {
+      logger.error(`Game clock failed to advance game ${gameId}:`, error);
+      return false;
+    } finally {
+      this.gameClockInFlight.delete(gameId);
+    }
+  }
+
+  /** The game clock plays this game from now on (it started, or a player resumed it). */
+  private markGameRunning(gameId: string): void {
+    this.runningGames.add(gameId);
+    this.gameClockAdvancedAt.set(gameId, Date.now());
+  }
+
+  private stopGameClock(gameId: string): void {
+    this.runningGames.delete(gameId);
+    this.gameClockTickAt.delete(gameId);
+    this.gameClockAdvancedAt.delete(gameId);
   }
 
   /** When the game clock last finished advancing a game (ms since the epoch), or null. For e2e timing. */

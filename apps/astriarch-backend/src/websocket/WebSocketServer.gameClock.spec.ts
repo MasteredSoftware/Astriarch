@@ -11,8 +11,10 @@ vi.mock("ws", async () => {
 
 import { WebSocketServer } from "./WebSocketServer";
 import { logger } from "../utils/logger";
+import { MESSAGE_TYPE } from "astriarch-engine";
 
 const TICK = WebSocketServer.GAME_CLOCK_INTERVAL_MS;
+const LATE = WebSocketServer.GAME_CLOCK_LATE_MS;
 
 /** The game clock (#123): the server plays every running game's time, so no client has to. */
 describe("WebSocketServer game clock", () => {
@@ -141,5 +143,96 @@ describe("WebSocketServer game clock", () => {
     await vi.advanceTimersByTimeAsync(TICK * 3);
 
     expect(advanced()).toEqual([]);
+  });
+
+  describe("ping fallback (the timer doesn't run)", () => {
+    /** What the server did, in order: messages it sent ("PONG") and games it advanced. */
+    let order: string[];
+
+    beforeEach(() => {
+      // As on a platform that only runs the process while it handles a message
+      (server as any).gameClockInterval && clearInterval((server as any).gameClockInterval);
+      vi.spyOn(logger, "warn").mockImplementation(() => {});
+      order = [];
+      advance.mockImplementation(async (gameId: string) => {
+        order.push(`advance ${gameId}`);
+        return { success: true };
+      });
+      vi.spyOn(server as any, "sendToClient").mockImplementation(((_clientId: string, message: any) => {
+        order.push(message.type);
+      }) as any);
+    });
+
+    /** A ping from a connected client in game `gameId`. */
+    async function ping(gameId: string | undefined): Promise<void> {
+      (server as any).clients.set("c1", {
+        sessionId: "s1",
+        gameId,
+        playerId: "player_0",
+        ws: { ping: vi.fn() },
+        lastPing: new Date(),
+        closed: false,
+      });
+      await (server as any).handlePing("c1", { type: MESSAGE_TYPE.PING, payload: {} }, Date.now());
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    /** Starts a game the way START_GAME and RESUME_GAME do, with s1 connected. */
+    function started(gameId: string): void {
+      (server as any).markGameRunning(gameId);
+      room(gameId, "s1");
+    }
+
+    it("advances a game the clock hasn't advanced for too long, after answering the ping", async () => {
+      started("g1");
+      vi.advanceTimersByTime(LATE + 1);
+
+      await ping("g1");
+
+      expect(order).toEqual([MESSAGE_TYPE.PONG, "advance g1"]);
+    });
+
+    it("doesn't advance a game the clock advanced recently", async () => {
+      started("g1");
+      vi.advanceTimersByTime(LATE);
+
+      await ping("g1");
+
+      expect(order).toEqual([MESSAGE_TYPE.PONG]);
+    });
+
+    it("advances a late game once, then waits until it is late again", async () => {
+      started("g1");
+      vi.advanceTimersByTime(LATE + 1);
+      await ping("g1");
+
+      vi.advanceTimersByTime(LATE);
+      await ping("g1");
+      vi.advanceTimersByTime(1);
+      await ping("g1");
+
+      expect(order.filter((o) => o.startsWith("advance"))).toEqual(["advance g1", "advance g1"]);
+    });
+
+    it("doesn't advance a lobby game, or a game the clock is already advancing", async () => {
+      room("lobby", "s1");
+      started("g1");
+      vi.advanceTimersByTime(LATE + 1);
+      let finish!: () => void;
+      advance.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({ success: true }))));
+
+      await ping("lobby");
+      await ping("g1");
+      await ping("g1");
+      finish();
+
+      expect(advance).toHaveBeenCalledTimes(1);
+    });
+
+    it("does nothing for a client in no game", async () => {
+      await ping(undefined);
+
+      expect(order).toEqual([MESSAGE_TYPE.PONG]);
+    });
   });
 });
