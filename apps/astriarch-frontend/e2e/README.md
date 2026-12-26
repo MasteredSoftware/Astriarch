@@ -177,7 +177,7 @@ Each test attaches `fleet-motion-timeline-<variant>.json`, which holds the draws
 
 ## Scenario Q (issue #125): Battle Report Anchor
 
-`scenarios/scenario-q-battle-report-anchor.spec.ts` reuses scenario G's setup (seed 20261125, one Easy AI, a staged fleet next to the AI home planet) and sends the fleet with `sendAllMobileShips`, so no canvas click is needed. After the capture it clicks the "captured" event log entry, checks the opened report's top sits at the top of the Activity list, adds an event with `addActivityNotification`, and checks the report's top has not moved. The rule that drops the anchor for an off-screen report is covered by the `entryIntersectsView` unit tests.
+`scenarios/scenario-q-battle-report-anchor.spec.ts` reuses scenario G's setup (seed 20261125, one Easy AI, a staged fleet next to the AI home planet) and sends the fleet with `sendAllMobileShips`, so no canvas click is needed. After the capture it clicks the "captured" event log entry, checks the clicked battle's report is the one that opened and its top sits at the top of the Activity list, turns off native scroll anchoring (`overflow-anchor`) on the list so only the app's anchor can hold the report, adds an event with `addActivityNotification`, and checks the report's top has not moved. The rule that drops the anchor for an off-screen report is covered by the `entryIntersectsView` unit tests.
 
 ## data-testid Contract
 

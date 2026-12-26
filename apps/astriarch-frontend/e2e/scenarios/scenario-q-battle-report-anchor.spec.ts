@@ -6,7 +6,10 @@
  * home planet T). The fleet is sent with the test hook and captures T, which logs a
  * PLANET_CAPTURED battle. Flow: click that battle in the event log, check the report opens
  * with its top at the list top, add an event through the test hook (as a server event
- * would), and check the report has not moved.
+ * would), and check the report has not moved. The check requires the opened report to be the
+ * clicked battle's (its message and a BATTLE REPORT section). Native scroll anchoring
+ * (`overflow-anchor`) is turned off on the list during the prepend, so only the app's anchor
+ * can hold the report.
  *
  * The rule that drops the anchor when the report is off screen is covered by the
  * `entryIntersectsView` unit tests: pushing a report below the fold is flaky here.
@@ -25,14 +28,12 @@ const SEED = 20261125;
 const MS_PER_CYCLE = 10_000; // Very Fast
 
 /** The offset of the report's top below the list's top, in px (the list is the entry's parent). */
-function reportOffset(page: Page): Promise<number> {
-	return page.evaluate(() => {
-		const entry = Array.from(document.querySelectorAll('[data-testid="activity-entry"]')).find(
-			(el) => el.textContent?.includes('Time:')
-		);
+function reportOffset(page: Page, id: string): Promise<number> {
+	return page.evaluate((activityId) => {
+		const entry = document.querySelector(`[data-activity-id="${CSS.escape(activityId)}"]`);
 		if (!entry?.parentElement) throw new Error('no open report in the Activity list');
 		return entry.getBoundingClientRect().top - entry.parentElement.getBoundingClientRect().top;
-	});
+	}, id);
 }
 
 test.describe('Scenario Q — battle report anchor (#125)', () => {
@@ -98,20 +99,34 @@ test.describe('Scenario Q — battle report anchor (#125)', () => {
 			.filter({ hasText: /captured/i })
 			.first();
 		await expect(entry).toBeEnabled({ timeout: 15_000 });
+		const message = (await entry.getAttribute('title'))!;
 		await entry.click();
 
-		await expect(
-			page.locator('[data-testid="activity-entry"]').filter({ hasText: 'Time:' })
-		).toHaveCount(1);
-		await expect.poll(() => reportOffset(page)).toBeLessThanOrEqual(1);
-		expect(await reportOffset(page)).toBeGreaterThanOrEqual(-1);
+		// The report that opened is the clicked battle's
+		const report = page
+			.locator('[data-testid="activity-entry"]')
+			.filter({ hasText: 'BATTLE REPORT' })
+			.filter({ hasText: message });
+		await expect(report).toHaveCount(1);
+		const reportId = (await report.getAttribute('data-activity-id'))!;
+		await expect.poll(() => reportOffset(page, reportId)).toBeLessThanOrEqual(1);
+		expect(await reportOffset(page, reportId)).toBeGreaterThanOrEqual(-1);
+
+		// Turn off the browser's own scroll anchoring so only the app's anchor can hold the report
+		await page.evaluate((id) => {
+			const list = document.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)?.parentElement;
+			if (!list) throw new Error('no Activity list');
+			list.style.overflowAnchor = 'none';
+		}, reportId);
 
 		// A new event is prepended: the report stays where it was
-		const entries = page.locator('[data-testid="activity-entry"]');
-		const before = await entries.count();
 		await page.evaluate(() => window.__astriarchTest!.addActivityNotification('e2e prepend'));
-		await expect(entries).toHaveCount(before + 1);
-		await expect.poll(async () => Math.abs(await reportOffset(page))).toBeLessThanOrEqual(1);
+		await expect(
+			page.locator('[data-testid="activity-entry"]').filter({ hasText: 'e2e prepend' })
+		).toHaveCount(1);
+		await expect
+			.poll(async () => Math.abs(await reportOffset(page, reportId)))
+			.toBeLessThanOrEqual(1);
 
 		expect(pageErrors, 'page errors').toEqual([]);
 		expect(consoleErrors, 'console errors').toEqual([]);
