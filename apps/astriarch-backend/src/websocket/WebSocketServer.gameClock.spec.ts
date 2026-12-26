@@ -179,6 +179,46 @@ describe("WebSocketServer game clock", () => {
       expect(advanced()).toEqual(["g1", "g1"]);
     });
 
+    it("keeps playing a game resumed while a paused check was running", async () => {
+      running("g1", "s1");
+      let finish!: () => void;
+      advance.mockImplementationOnce(
+        () => new Promise((resolve) => (finish = () => resolve({ success: true, paused: true }))),
+      );
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      // Everyone is back before the check answers
+      (server as any).resumeGameClock("g1");
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      advance.mockResolvedValue({ success: true, paused: false });
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      expect(advanced()).toEqual(["g1", "g1"]);
+    });
+
+    it("rechecks 60s after the last check, however long the check took, without a late warning", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      running("g1", "s1");
+      advance.mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve({ success: true, paused: true }), 500)),
+      );
+
+      await vi.advanceTimersByTimeAsync(TICK + 500);
+      expect(advanced()).toEqual(["g1"]);
+
+      await vi.advanceTimersByTimeAsync(RECHECK - TICK - 500);
+      (server as any).advanceIfGameClockLate("g1");
+      expect(advanced()).toEqual(["g1"]);
+
+      await vi.advanceTimersByTimeAsync(TICK);
+      expect(advanced()).toEqual(["g1", "g1"]);
+
+      await vi.advanceTimersByTimeAsync(500);
+      (server as any).advanceIfGameClockLate("g1");
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it("still plays a game whose advance failed, every tick", async () => {
       running("g1", "s1");
       advance.mockResolvedValue({ success: false, error: "connection reset" });
@@ -187,6 +227,34 @@ describe("WebSocketServer game clock", () => {
 
       expect(advanced()).toEqual(["g1", "g1"]);
     });
+  });
+
+  it("forgets a game whose advance ended it", async () => {
+    running("g1", "s1");
+    advance.mockImplementationOnce(async () => {
+      (server as any).stopGameClock("g1");
+      return { success: true, paused: true };
+    });
+
+    await vi.advanceTimersByTimeAsync(TICK);
+
+    expect((server as any).gameClockAdvancedAt.has("g1")).toBe(false);
+    expect((server as any).pausedGames.has("g1")).toBe(false);
+    expect((server as any).runningGames.has("g1")).toBe(false);
+  });
+
+  it("drops a running game whose room is empty, and plays it again once it is started again", async () => {
+    running("g1");
+
+    await vi.advanceTimersByTimeAsync(TICK);
+    expect((server as any).runningGames.has("g1")).toBe(false);
+    expect((server as any).gameClockAdvancedAt.has("g1")).toBe(false);
+
+    (server as any).markGameRunning("g1");
+    room("g1", "s1");
+    await vi.advanceTimersByTimeAsync(TICK);
+
+    expect(advanced()).toEqual(["g1"]);
   });
 
   it("stops when the server closes", async () => {

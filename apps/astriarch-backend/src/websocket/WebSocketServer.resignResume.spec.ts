@@ -149,6 +149,29 @@ describe("WebSocketServer resume and resign (#99)", () => {
     expect(GameController.resetGameSnapshotTime).toHaveBeenCalledWith(GAME_ID);
   });
 
+  it("a reconnect of the only player to a game the clock is running keeps the time the clock played", async () => {
+    vi.spyOn(Game, "findById").mockResolvedValue(soloGame() as any);
+    connect("c2", "s2", GAME_ID, "player2");
+    (server as any).markGameRunning(GAME_ID);
+
+    await resume("c2");
+
+    expect(GameController.resetGameSnapshotTime).not.toHaveBeenCalled();
+    expect(GameController.resumeGame).toHaveBeenCalled();
+  });
+
+  it("a guest reconnecting after the destroyed host left keeps the time of a game the clock is running", async () => {
+    const hostGone = game();
+    hostGone.players[0].destroyed = true;
+    vi.spyOn(Game, "findById").mockResolvedValue(hostGone as any);
+    connect("c2", "s2", GAME_ID, "player2");
+    (server as any).markGameRunning(GAME_ID);
+
+    await resume("c2");
+
+    expect(GameController.resetGameSnapshotTime).not.toHaveBeenCalled();
+  });
+
   it("a resign broadcasts the advance's events and the elimination to the others, after GAME_OVER", async () => {
     connect("c1", "s1", GAME_ID, "player1");
     connect("c2", "s2", GAME_ID, "player2");
