@@ -11,7 +11,15 @@ import type {
 	PlanetLostDueToStarvationNotification,
 	ResourcesAutoSpentNotification
 } from 'astriarch-engine';
-import { ClientNotificationType, GameTools, Research } from 'astriarch-engine';
+import { ClientEventType, ClientNotificationType, GameTools, Research } from 'astriarch-engine';
+
+/** Client events whose notification carries a battle report (conflict data). */
+export const BATTLE_REPORT_EVENT_TYPES: ReadonlySet<ClientEventType> = new Set([
+	ClientEventType.FLEET_ATTACK_FAILED,
+	ClientEventType.FLEET_DEFENSE_SUCCESS,
+	ClientEventType.PLANET_CAPTURED,
+	ClientEventType.PLANET_LOST
+]);
 
 export type UINotificationType =
 	| 'info'

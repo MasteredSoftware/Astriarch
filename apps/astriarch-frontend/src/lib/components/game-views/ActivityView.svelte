@@ -17,6 +17,7 @@
 	import { Fleet, GameTools } from 'astriarch-engine';
 	import type { StarshipData } from 'astriarch-engine';
 	import { webSocketService } from '#lib/services/websocket.ts';
+	import { scrollTopToPlace } from '#lib/utils/listScroll.ts';
 
 	// State for tab selection and UI
 	let currentTabIndex = $state(0); // Track the current tab index
@@ -68,6 +69,49 @@
 		expandedActivity = expandedActivity === activityId ? null : activityId;
 	}
 
+	// The expanded entry's offset from the list's visible top. New events are prepended above
+	// it, so the list re-places it at this offset after each update and it stays put on screen.
+	// Plain (non-reactive): it is recorded on scroll, focus and expand, and read when the list
+	// changes. Between those events only a list update can move the entry.
+	let anchor: { id: string; offset: number } | null = null;
+
+	function entryElement(id: string): Element | null | undefined {
+		return activityListContainer?.querySelector(`[data-activity-id="${CSS.escape(id)}"]`);
+	}
+
+	function recordAnchor() {
+		const list = activityListContainer;
+		const el = expandedActivity ? entryElement(expandedActivity) : null;
+		if (!list || !expandedActivity || !el) {
+			anchor = null;
+			return;
+		}
+		anchor = {
+			id: expandedActivity,
+			offset: el.getBoundingClientRect().top - list.getBoundingClientRect().top
+		};
+	}
+
+	// Keep the expanded entry where it is when the list changes (a new event, a tab switch).
+	// Runs when the list changes, not on a timer. The scrollTop it sets fires onscroll, which
+	// records the same offset again.
+	$effect(() => {
+		void filteredActivities;
+		const list = activityListContainer;
+		if (!list) return;
+		void tick().then(() => {
+			if (!anchor) return;
+			const el = entryElement(anchor.id);
+			if (!el) return;
+			list.scrollTop = scrollTopToPlace(
+				el.getBoundingClientRect().top,
+				list.getBoundingClientRect().top,
+				list.scrollTop,
+				anchor.offset
+			);
+		});
+	});
+
 	// Open the entry another view asked for (a battle clicked in the event log, #125) and
 	// scroll it into view. Battles show under every tab, so the current tab can stay.
 	$effect(() => {
@@ -75,11 +119,20 @@
 		if (!id || !activityListContainer) return;
 		activityStore.clearFocus();
 		expandedActivity = id;
+		anchor = null;
 		const list = activityListContainer;
 		void tick().then(() => {
-			list
-				.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)
-				?.scrollIntoView({ block: 'nearest' });
+			// Scroll only the list (not its ancestors), report top at the list top
+			const el = entryElement(id);
+			if (el) {
+				list.scrollTop = scrollTopToPlace(
+					el.getBoundingClientRect().top,
+					list.getBoundingClientRect().top,
+					list.scrollTop,
+					0
+				);
+			}
+			recordAnchor();
 		});
 	});
 
@@ -91,6 +144,8 @@
 
 		// Toggle expansion to show details
 		toggleActivityExpansion(activity.id);
+		anchor = null;
+		void tick().then(recordAnchor);
 	}
 
 	function formatDetailedTimestamp(timestamp: number): string {
@@ -282,6 +337,7 @@
 					<div class="flex-1 overflow-y-auto">
 						<div
 							bind:this={activityListContainer}
+							onscroll={recordAnchor}
 							class="max-h-[268px] space-y-2 overflow-y-auto pr-2"
 						>
 							{#each filteredActivities as activity (activity.id)}

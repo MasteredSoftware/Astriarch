@@ -1,16 +1,7 @@
 import { writable, derived, get } from 'svelte/store';
 import { multiplayerGameStore, type GameNotification } from './multiplayerGameStore';
-import { planetRefOf } from '#lib/utils/notificationUtils.ts';
-import { ClientEventType } from 'astriarch-engine';
+import { planetRefOf, BATTLE_REPORT_EVENT_TYPES } from '#lib/utils/notificationUtils.ts';
 import type { PlanetaryConflictData, ClientEvent, ClientNotification } from 'astriarch-engine';
-
-/** Client events whose notification carries a battle report (conflict data). */
-const BATTLE_REPORT_EVENT_TYPES: ReadonlySet<ClientEventType> = new Set([
-	ClientEventType.FLEET_ATTACK_FAILED,
-	ClientEventType.FLEET_DEFENSE_SUCCESS,
-	ClientEventType.PLANET_CAPTURED,
-	ClientEventType.PLANET_LOST
-]);
 
 export interface ActivityLogEntry {
 	id: string;
@@ -197,11 +188,7 @@ export const combatActivities = derived(activityLog, ($log) =>
 	$log.filter(
 		(entry) =>
 			entry.type === 'battle' ||
-			(entry.clientEvent &&
-				(entry.clientEvent.type === 'FLEET_ATTACK_FAILED' ||
-					entry.clientEvent.type === 'FLEET_DEFENSE_SUCCESS' ||
-					entry.clientEvent.type === 'PLANET_CAPTURED' ||
-					entry.clientEvent.type === 'PLANET_LOST'))
+			(!!entry.clientEvent && BATTLE_REPORT_EVENT_TYPES.has(entry.clientEvent.type))
 	)
 );
 

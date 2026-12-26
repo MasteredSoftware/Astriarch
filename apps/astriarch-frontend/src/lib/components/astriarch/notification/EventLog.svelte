@@ -1,12 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { browser } from '$app/env';
-	import {
-		activityLog,
-		activityStore,
-		hasBattleReport,
-		type ActivityLogEntry
-	} from '#lib/stores/activityStore.ts';
+	import { activityLog, activityStore, type ActivityLogEntry } from '#lib/stores/activityStore.ts';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import { navigationActions } from '#lib/stores/navigationStore.ts';
 	import ChipButton from '../chip-button/ChipButton.svelte';
@@ -14,7 +9,9 @@
 	import RowButton from '../row-button/RowButton.svelte';
 	import {
 		countAddedSince,
+		entryClickAction,
 		formatClockTime,
+		isClickableEntry,
 		isUrgentEntry,
 		recentEntries,
 		splitOnPlanetName
@@ -99,20 +96,10 @@
 	}
 
 	function handleEntryClick(entry: ActivityLogEntry) {
-		if (entry.planetId !== undefined) {
-			gameActions.selectPlanet(entry.planetId);
-		}
-		if (hasBattleReport(entry)) {
-			// A battle: also open its report in the Activity view (#125)
-			activityStore.focusActivity(entry.id);
-			navigationActions.setView('activity');
-		} else if (entry.planetId === undefined && entry.type === 'chat') {
-			navigationActions.setView('activity');
-		}
-	}
-
-	function isClickable(entry: ActivityLogEntry): boolean {
-		return entry.planetId !== undefined || entry.type === 'chat' || hasBattleReport(entry);
+		const action = entryClickAction(entry);
+		if (action.selectPlanetId !== undefined) gameActions.selectPlanet(action.selectPlanetId);
+		if (action.focusActivityId !== undefined) activityStore.focusActivity(action.focusActivityId);
+		if (action.view !== undefined) navigationActions.setView(action.view);
 	}
 
 	function entryColor(type: ActivityLogEntry['type']): string {
@@ -221,7 +208,7 @@
 								data-testid="event-log-entry"
 								data-planet-id={newest.planetId}
 								class="group block truncate px-2 py-1 leading-5"
-								disabled={!isClickable(newest)}
+								disabled={!isClickableEntry(newest)}
 								title={newest.message}
 								onclick={() => handleEntryClick(newest)}
 							>
@@ -245,7 +232,7 @@
 								data-testid="event-log-entry"
 								data-planet-id={entry.planetId}
 								class="group block truncate px-2 leading-5"
-								disabled={!isClickable(entry)}
+								disabled={!isClickableEntry(entry)}
 								title={entry.message}
 								onclick={() => handleEntryClick(entry)}
 							>
