@@ -977,10 +977,12 @@
 		on:click={handleStageClick}
 		aria-label="Galaxy map - Click to interact with planets and fleets"
 	></div>
-	<!-- Zoom level indicator -->
+	<!-- Zoom level indicator: bottom right, clear of the task panel at top right.
+	     In portrait the view panel covers the canvas's bottom half, so sit above it. -->
 	<div
-		class="pointer-events-none absolute top-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400"
-		style="right: 13rem"
+		class="pointer-events-none absolute right-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400"
+		style:bottom={$layoutMode === 'portrait' ? 'calc(50% + 1.5rem)' : '1rem'}
+		data-testid="zoom-indicator"
 	>
 		Zoom: {Math.round(zoomLevel * 100)}%
 	</div>
