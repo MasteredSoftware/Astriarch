@@ -326,14 +326,21 @@ router.post("/game-clock", async (req: Request, res: Response) => {
     res.status(400).json({ error: "Invalid gameName: must start with '__e2e__'" });
     return;
   }
-  const game = await ServerGameModel.findOne({ name: gameName });
-  if (!game) {
-    res.status(404).json({ error: `Game not found: ${gameName}` });
-    return;
+  try {
+    const game = await ServerGameModel.findOne({ name: gameName });
+    if (!game) {
+      res.status(404).json({ error: `Game not found: ${gameName}` });
+      return;
+    }
+    const { currentCycle, lastSnapshotTime } = game.gameState as engine.ModelData;
+    const lastTickAt = WebSocketServer.getInstance()?.lastGameClockTick(String(game._id)) ?? null;
+    res.json({ currentCycle, lastSnapshotTime, lastTickAt });
+  } catch (error) {
+    logger.error("[test/game-clock] Failed:", error);
+    res
+      .status(500)
+      .json({ error: "Game clock failed", detail: error instanceof Error ? error.message : String(error) });
   }
-  const { currentCycle, lastSnapshotTime } = game.gameState as engine.ModelData;
-  const lastTickAt = WebSocketServer.getInstance()?.lastGameClockTick(String(game._id)) ?? null;
-  res.json({ currentCycle, lastSnapshotTime, lastTickAt });
 });
 
 router.post("/set-build-state", async (req: Request, res: Response) => {
