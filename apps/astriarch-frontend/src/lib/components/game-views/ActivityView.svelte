@@ -7,8 +7,11 @@
 		activityLog,
 		importantActivities,
 		combatActivities,
-		activityStore
+		activityStore,
+		focusedActivityId,
+		hasBattleReport
 	} from '#lib/stores/activityStore.ts';
+	import { tick } from 'svelte';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
 	import { Fleet, GameTools } from 'astriarch-engine';
@@ -20,6 +23,7 @@
 	let chatMessage = $state('');
 	let expandedActivity = $state<string | null>(null);
 	let chatScrollContainer: HTMLDivElement;
+	let activityListContainer = $state<HTMLDivElement | undefined>();
 
 	// Get chat messages from multiplayer store
 	const { chatMessages } = multiplayerGameStore;
@@ -63,6 +67,21 @@
 	function toggleActivityExpansion(activityId: string) {
 		expandedActivity = expandedActivity === activityId ? null : activityId;
 	}
+
+	// Open the entry another view asked for (a battle clicked in the event log, #125) and
+	// scroll it into view. Battles show under every tab, so the current tab can stay.
+	$effect(() => {
+		const id = $focusedActivityId;
+		if (!id || !activityListContainer) return;
+		activityStore.clearFocus();
+		expandedActivity = id;
+		const list = activityListContainer;
+		void tick().then(() => {
+			list
+				.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)
+				?.scrollIntoView({ block: 'nearest' });
+		});
+	});
 
 	function handleActivityClick(activity: ActivityLogEntry) {
 		// If the activity has planet information, select that planet
@@ -186,17 +205,6 @@
 		}
 	}
 
-	function isBattleNotification(activity: ActivityLogEntry): boolean {
-		return !!(
-			activity.clientEvent &&
-			activity.conflictData &&
-			(activity.clientEvent.type === 'FLEET_ATTACK_FAILED' ||
-				activity.clientEvent.type === 'FLEET_DEFENSE_SUCCESS' ||
-				activity.clientEvent.type === 'PLANET_CAPTURED' ||
-				activity.clientEvent.type === 'PLANET_LOST')
-		);
-	}
-
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	function formatFleetStrength(fleet: any): number {
 		if (!fleet) return 0;
@@ -272,9 +280,14 @@
 				<TabController {tabs} size="md">
 					<!-- Activity Feed Content -->
 					<div class="flex-1 overflow-y-auto">
-						<div class="max-h-[268px] space-y-2 overflow-y-auto pr-2">
+						<div
+							bind:this={activityListContainer}
+							class="max-h-[268px] space-y-2 overflow-y-auto pr-2"
+						>
 							{#each filteredActivities as activity (activity.id)}
 								<div
+									data-testid="activity-entry"
+									data-activity-id={activity.id}
 									class="w-full max-w-[950px] rounded-[4px] bg-[rgba(27,31,37,0.5)] p-4 {hasAdditionalInfo(
 										activity
 									)
@@ -353,7 +366,7 @@
 											{/if}
 
 											<!-- Detailed battle information for combat notifications -->
-											{#if activity.conflictData && isBattleNotification(activity)}
+											{#if activity.conflictData && hasBattleReport(activity)}
 												{@const conflictData = activity.conflictData}
 												<div
 													class="space-y-3 rounded border border-red-500/30 bg-red-900/20 p-3 font-['Orbitron'] text-[12px] text-white/90"

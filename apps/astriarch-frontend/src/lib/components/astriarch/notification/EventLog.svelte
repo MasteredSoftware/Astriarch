@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { browser } from '$app/env';
-	import { activityLog, type ActivityLogEntry } from '#lib/stores/activityStore.ts';
+	import {
+		activityLog,
+		activityStore,
+		hasBattleReport,
+		type ActivityLogEntry
+	} from '#lib/stores/activityStore.ts';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import { navigationActions } from '#lib/stores/navigationStore.ts';
 	import ChipButton from '../chip-button/ChipButton.svelte';
@@ -96,13 +101,18 @@
 	function handleEntryClick(entry: ActivityLogEntry) {
 		if (entry.planetId !== undefined) {
 			gameActions.selectPlanet(entry.planetId);
-		} else if (entry.type === 'chat') {
+		}
+		if (hasBattleReport(entry)) {
+			// A battle: also open its report in the Activity view (#125)
+			activityStore.focusActivity(entry.id);
+			navigationActions.setView('activity');
+		} else if (entry.planetId === undefined && entry.type === 'chat') {
 			navigationActions.setView('activity');
 		}
 	}
 
 	function isClickable(entry: ActivityLogEntry): boolean {
-		return entry.planetId !== undefined || entry.type === 'chat';
+		return entry.planetId !== undefined || entry.type === 'chat' || hasBattleReport(entry);
 	}
 
 	function entryColor(type: ActivityLogEntry['type']): string {
