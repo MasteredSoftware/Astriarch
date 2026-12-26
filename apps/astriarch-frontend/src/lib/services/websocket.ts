@@ -197,6 +197,15 @@ class WebSocketService {
 		return storeState.playerPosition === 0;
 	}
 
+	/**
+	 * True once the whole game has ended (a winner, or every human destroyed). A destroyed or
+	 * resigned player also gets GAME_OVER, but the game goes on for the others.
+	 */
+	private isGameEnded(): boolean {
+		const gameOver = get(this.gameStore).gameOver;
+		return !!gameOver && (!!gameOver.winningPlayer || !!gameOver.allHumansDestroyed);
+	}
+
 	// Helper method to establish session via HTTP before WebSocket connection
 	private async establishSession(): Promise<void> {
 		try {
@@ -1165,10 +1174,14 @@ class WebSocketService {
 				// won: winningPlayer.position used to be the recipient's own)
 				const playerWon = gameOverData.playerWon === true;
 
-				// Nothing more for the server to do: stop advancing time and auto-queuing builds
-				this.stopGameSyncInterval();
-				this.autoQueue.reset();
-				this.timeAdvance.reset();
+				// When the whole game is over there is nothing more for the server to do: stop
+				// advancing time and auto-queuing builds. A destroyed host keeps advancing time
+				// for the players still in the game.
+				if (!!gameOverData.winningPlayer || gameOverData.allHumansDestroyed === true) {
+					this.stopGameSyncInterval();
+					this.autoQueue.reset();
+					this.timeAdvance.reset();
+				}
 
 				// Play end game music
 				if (audioService) {
@@ -2116,7 +2129,7 @@ class WebSocketService {
 	 */
 	sendCommand(command: GameCommand): string | null {
 		// The server rejects every command once the game is over
-		if (get(this.gameStore).gameOver) return null;
+		if (this.isGameEnded()) return null;
 		try {
 			const gameId = this.requireGameId();
 			const cgm = get(clientGameModel);
@@ -2291,7 +2304,7 @@ class WebSocketService {
 
 	requestGameTimeAdvancement() {
 		// The server no longer advances a game that is over
-		if (get(this.gameStore).gameOver) return;
+		if (this.isGameEnded()) return;
 		try {
 			// Only one request in flight: one made while waiting is sent after the answer
 			if (!this.timeAdvance.request()) {
@@ -2402,7 +2415,7 @@ class WebSocketService {
 
 	private startGameSyncInterval() {
 		// Only start sync interval if player is the host and there's an active game
-		if (!this.isHost() || !this.getCurrentGameId() || get(this.gameStore).gameOver) {
+		if (!this.isHost() || !this.getCurrentGameId() || this.isGameEnded()) {
 			return;
 		}
 

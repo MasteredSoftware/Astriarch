@@ -141,6 +141,8 @@ export interface AstriarchTestApi {
 		planetId: number,
 		resources: { energy?: number; ore?: number; iridium?: number; food?: number }
 	): void;
+	/** Opens the "player destroyed" modal for `playerName`, as the server's PLAYER_ELIMINATED does. */
+	showPlayerEliminatedModal(playerName: string): void;
 	/**
 	 * Resolves once the planet has `count` ships of StarShipType `type` in clientGameModel.
 	 * Event-driven; rejects after `timeoutMs`.

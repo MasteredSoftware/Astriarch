@@ -10,14 +10,7 @@
 			: pauseReason || 'Game paused';
 </script>
 
-<Dialog
-	open={true}
-	title="GAME PAUSED"
-	size="large"
-	variant="warning"
-	showCloseButton={false}
-	dismissible={false}
->
+<Dialog open={true} title="GAME PAUSED" size="large" variant="warning" showCloseButton={false}>
 	<!-- Game Paused Content -->
 	<div class="max-h-[280px] space-y-4 overflow-y-auto">
 		<!-- Status Message -->

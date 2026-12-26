@@ -522,6 +522,13 @@ export function installTestHooks(): void {
 			Object.assign(planet.resources, resources);
 			clientGameModel.set(cgm);
 		},
+		showPlayerEliminatedModal: (playerName) =>
+			multiplayerGameStore.setPlayerEliminatedModal({
+				show: true,
+				playerName,
+				playerId: 'test',
+				reason: 'destroyed'
+			}),
 		waitForStarshipTypeCount: (planetId, type, count, timeoutMs) =>
 			waitForStarshipTypeCount(clientGameModel, planetId, type, count, timeoutMs),
 		waitForBuildQueueLength: (planetId, length, timeoutMs) =>

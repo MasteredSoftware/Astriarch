@@ -61,7 +61,7 @@ class FakeWebSocket {
 		return this.frames().filter((m) => m.type === type);
 	}
 
-	/** Delivers a server answer echoing `clientSentAt`. */
+	/** Delivers a server message. */
 	answer(type: MESSAGE_TYPE, payload: Record<string, unknown>): void {
 		this.onmessage?.({ data: JSON.stringify({ type, payload }) });
 	}
@@ -203,5 +203,49 @@ describe('WebSocketService game over', () => {
 		expect(ws.sent.length).toBe(sentBefore);
 		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(0);
 		expect(ws.framesOfType(MESSAGE_TYPE.GAME_COMMAND)).toHaveLength(0);
+	});
+
+	describe('when this player is destroyed but the game goes on', () => {
+		const destroyed = {
+			winningPlayer: null,
+			playerWon: false,
+			score: 5,
+			gameData: null,
+			allHumansDestroyed: false
+		};
+
+		it('a destroyed host keeps advancing time for the others', async () => {
+			const { ws, store } = await connected();
+			ws.answer(MESSAGE_TYPE.GAME_RESUMED, { gameId: 'g1' });
+			await flush();
+
+			ws.answer(MESSAGE_TYPE.GAME_OVER, destroyed);
+			await flush();
+			await vi.advanceTimersByTimeAsync(10000);
+
+			expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(1);
+			expect(get(store).gameOver?.gameEnded).toBe(true);
+		});
+
+		it('still processes game commands', async () => {
+			const { service, ws } = await connected();
+			const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+			ws.answer(MESSAGE_TYPE.GAME_OVER, destroyed);
+			await flush();
+
+			// The game over guard doesn't return early: the command reaches the model check, which
+			// has no game model in this spec
+			service.sendCommand({
+				type: GameCommandType.QUEUE_PRODUCTION_ITEM,
+				playerId: 'player_0',
+				timestamp: Date.now()
+			} as Parameters<Service['sendCommand']>[0]);
+
+			expect(errors).toHaveBeenCalledWith(
+				'Failed to send game command:',
+				expect.objectContaining({ message: 'No game model or grid available' })
+			);
+		});
 	});
 });
