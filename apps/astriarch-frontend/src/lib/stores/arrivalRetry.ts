@@ -3,7 +3,7 @@
  * long (ms), doubling the wait after each retry up to PENDING_ARRIVAL_RETRY_MAX_MS.
  * The time advance sent on the arrival tick normally resolves it; the retries are a
  * safety net for a clock error while a correction is still slewing, or a lost answer,
- * so they don't wait for the host's next 10s advance or the 15s state sync.
+ * so they don't wait for the server's next 10s game clock tick or the 15s state sync.
  */
 export const PENDING_ARRIVAL_RETRY_MS = 1000;
 export const PENDING_ARRIVAL_RETRY_MAX_MS = 8000;

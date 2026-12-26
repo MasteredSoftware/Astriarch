@@ -55,7 +55,7 @@ import type { FleetViewSample, TaskNotificationSample } from '../../src/lib/test
 const SEED = 20261125;
 const FLEET_SIZE = 47;
 const MS_PER_CYCLE = 10_000; // Very Fast
-/** Watch time after the capture: a host advance round trip plus the checksum debounce. */
+/** Watch time after the capture: a server game clock tick plus the checksum debounce. */
 const POST_CAPTURE_MS = 12_000;
 /** TaskNotificationType values (numeric enum in astriarch-engine clientModel.ts). */
 const BUILD_QUEUE_EMPTY = 0;

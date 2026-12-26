@@ -123,8 +123,6 @@ class WebSocketService {
 	private resumeFailureShown = false;
 	/** When an unanswered command last asked for a state sync, so several don't ask at once. */
 	private lastUnansweredSyncAt = -Infinity;
-	private gameSyncInterval: number | null = null;
-	private readonly gameSyncIntervalMs = 10000; // 10 seconds for game state synchronization
 	/**
 	 * ADVANCE_GAME_TIME requests, one in flight at a time. One requested while another is in
 	 * flight (e.g. a fleet arrived on an unowned planet after it was sent, so its answer might
@@ -189,12 +187,6 @@ class WebSocketService {
 			throw new Error('No active game session - gameId not found in store');
 		}
 		return gameId;
-	}
-
-	// Helper method to check if current player is the host (position 0)
-	private isHost(): boolean {
-		const storeState = get(this.gameStore);
-		return storeState.playerPosition === 0;
 	}
 
 	/**
@@ -315,7 +307,6 @@ class WebSocketService {
 		this.isConnecting = false;
 		this.gameStore.setConnected(false);
 		this.stopPingInterval();
-		this.stopGameSyncInterval();
 		// A time advance sent on this socket will never be answered
 		this.timeAdvance.reset();
 		// An auto-queue already sent on this socket may never be answered; one still
@@ -950,9 +941,6 @@ class WebSocketService {
 							message: 'Game started!',
 							timestamp: Date.now()
 						});
-
-						// Start game sync interval if this player is the host
-						this.startGameSyncInterval();
 					} else {
 						this.gameStore.addNotification({
 							type: 'error',
@@ -1022,9 +1010,6 @@ class WebSocketService {
 						if (typeof payload.playerPosition === 'number') {
 							this.gameStore.setPlayerPosition(payload.playerPosition);
 						}
-
-						// Start game sync interval if this player is the host and game is in progress
-						this.startGameSyncInterval();
 					} else {
 						if (this.endFailedResume()) {
 							this.gameStore.addNotification({
@@ -1192,10 +1177,8 @@ class WebSocketService {
 				});
 
 				// When the whole game is over there is nothing more for the server to do: stop
-				// advancing time and auto-queuing builds. A destroyed host keeps advancing time
-				// for the players still in the game.
+				// advancing time and auto-queuing builds
 				if (this.isGameEnded()) {
-					this.stopGameSyncInterval();
 					this.autoQueue.reset();
 					this.timeAdvance.reset();
 				}
@@ -1271,8 +1254,6 @@ class WebSocketService {
 					this.gameStore.setGamePaused(true, 'waiting_for_players');
 					// Pause the client-side game loop
 					gameActions.pauseGame();
-					// Stop game sync interval when game is paused
-					this.stopGameSyncInterval();
 				}
 				break;
 
@@ -1296,8 +1277,6 @@ class WebSocketService {
 					// Pause the client-side game loop and set game as not running
 					isGameRunning.set(false);
 					gameActions.pauseGame();
-					// Stop game sync interval when game is paused
-					this.stopGameSyncInterval();
 				}
 				break;
 
@@ -1322,8 +1301,6 @@ class WebSocketService {
 					// Resume the client-side game loop and set game as running
 					isGameRunning.set(true);
 					gameActions.resumeGame();
-					// Start game sync interval if this player is the host
-					this.startGameSyncInterval();
 				}
 				break;
 
@@ -1845,7 +1822,6 @@ class WebSocketService {
 	}
 
 	exitResignGame() {
-		this.stopGameSyncInterval();
 		clearPendingLaunches();
 		this.send(new Message(MESSAGE_TYPE.EXIT_RESIGN, {}));
 	}
@@ -2413,39 +2389,6 @@ class WebSocketService {
 		}
 	}
 
-	private startGameSyncInterval() {
-		// Only start sync interval if player is the host and there's an active game
-		if (!this.isHost() || !this.getCurrentGameId() || this.isGameEnded()) {
-			return;
-		}
-
-		this.stopGameSyncInterval(); // Clear any existing interval
-		console.log('Starting game time advancement interval (host player)');
-
-		this.gameSyncInterval = window.setInterval(() => {
-			if (
-				this.ws &&
-				this.ws.readyState === WebSocket.OPEN &&
-				this.getCurrentGameId() &&
-				this.isHost()
-			) {
-				console.log('Sending ADVANCE_GAME_TIME to advance game time for AI players');
-				this.requestGameTimeAdvancement();
-			} else {
-				// Stop interval if conditions are no longer met
-				this.stopGameSyncInterval();
-			}
-		}, this.gameSyncIntervalMs);
-	}
-
-	private stopGameSyncInterval() {
-		if (this.gameSyncInterval !== null) {
-			console.log('Stopping game sync interval');
-			window.clearInterval(this.gameSyncInterval);
-			this.gameSyncInterval = null;
-		}
-	}
-
 	// Research methods
 	adjustResearchPercent(researchPercent: number) {
 		try {
@@ -2601,7 +2544,6 @@ class WebSocketService {
 
 	disconnect() {
 		this.stopPingInterval();
-		this.stopGameSyncInterval();
 		this.autoQueue.reset();
 		this.timeAdvance.reset();
 		clearPendingLaunches();

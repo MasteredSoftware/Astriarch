@@ -15,7 +15,7 @@
  *  4. Only now close the old connection on the backend: its late close is the incident.
  *  5. Send the Scout to the nearest planet the player doesn't own. Its arrival is
  *     resolved by the server (capture or defeat). Expect the fleet to leave the
- *     fleets-in-transit list within a flight plus two host advances, with no error.
+ *     fleets-in-transit list within a flight plus two server game clock ticks, with no error.
  */
 
 import { test, expect, type WebSocketRoute } from '@playwright/test';

@@ -14,12 +14,13 @@
  * Variants (one parametrized test each, title suffix `[name]`):
  *   baseline       — seed 20261125, nearest planet (1 hex), Send clicked immediately.
  *   far-at-advance — seed 20260101, a planet 3 hexes away, Send timed so the client
- *                    lands ~100ms after a host ADVANCE_GAME_TIME send (issue #80 cause 2).
+ *                    lands ~100ms after a server game clock tick (issue #80 cause 2).
  * With SCENARIO_F_SOAK=1 a wider local-only set runs instead (SOAK_VARIANTS: three seeds,
  * nearest plus 3-hex flights at several landing offsets). Run it with --retries=0.
  *
- * A flight takes exactly hexDistance x 10s and the host advances every 10s, so distance
- * alone never moves the landing within the advance interval; only the Send time does.
+ * A flight takes exactly hexDistance x 10s and the server's game clock ticks every 10s, so
+ * distance alone never moves the landing within the tick interval; only the Send time does.
+ * Tick times come from POST /api/test/game-clock (lastTickAt), checked every 50ms.
  * The landing offset actually achieved is recorded (not asserted); a miss of more than
  * 1s adds a `phase-miss` annotation.
  *
@@ -44,7 +45,7 @@ import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView, openFleetCommandView, assertNoDesyncError } from '../helpers/inGame';
 import { cleanupTestData, testGameName } from '../helpers/cleanup';
-import { setGalaxySeed, grantPlanet } from '../helpers/testBackend';
+import { setGalaxySeed, grantPlanet, gameClock, waitForServerTick } from '../helpers/testBackend';
 import { PAGE_HELPERS_SCRIPT } from '../perf/perfScenario';
 import {
 	GAME,
@@ -64,13 +65,13 @@ import type { FleetViewSample } from '../../src/lib/testing/testHooksTypes';
 
 const POST_ARRIVAL_MS = Number(process.env.SCENARIO_F_POST_ARRIVAL_MS ?? 12_000);
 const MS_PER_CYCLE = 10_000; // Very Fast
-/** Host ADVANCE_GAME_TIME interval (gameSyncIntervalMs in src/lib/services/websocket.ts). */
-const HOST_ADVANCE_INTERVAL_MS = 10_000;
+/** The server's game clock interval (GAME_CLOCK_INTERVAL_MS in the backend's WebSocketServer.ts). */
+const SERVER_TICK_INTERVAL_MS = 10_000;
 /** Mean wait for the client tick that lands the fleet (MS_PER_TICK = 200ms, so ~100ms). */
 const TICK_SLACK_MS = 100;
 /**
  * If the aimed Send moment passed less than this long ago, click now instead of waiting a
- * whole advance interval (the advance waiter resolves a few ms after the send it reports).
+ * whole tick interval (a tick is seen up to 50ms after it finished).
  */
 const PHASE_LATE_TOLERANCE_MS = 50;
 /** Achieved landing offsets further than this from the target get a `phase-miss` annotation. */
@@ -82,7 +83,7 @@ interface ScenarioFVariant {
 	/** Grant the nearest unowned planet at least this many hexes from home. */
 	minHexDistance: number;
 	/**
-	 * Wanted client landing time relative to a host ADVANCE_GAME_TIME send, mod 10s.
+	 * Wanted client landing time relative to a server game clock tick, mod 10s.
 	 * null clicks Send as soon as the destination is set.
 	 */
 	landingOffsetMs: number | null;
@@ -172,8 +173,10 @@ async function runScenarioF(
 	const frames: FrameRecord[] = [];
 	const consoleLog: ConsoleRecord[] = [];
 	const pageErrors: { wallMs: number; message: string }[] = [];
-	// Resolved by the framesent listener on the next ADVANCE_GAME_TIME send (no polling).
-	let advanceSentWaiters: (() => void)[] = [];
+	// The server's game clock ticks for this game, as POST /api/test/game-clock reports them
+	const serverTicksMs: number[] = [];
+	let pollingTicks = true;
+	let tickPoller: Promise<void> | null = null;
 
 	await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
 
@@ -206,11 +209,6 @@ async function runScenarioF(
 					type: msg.type,
 					summary: summarize(msg.type, msg.payload)
 				});
-				if (msg.type === 'ADVANCE_GAME_TIME') {
-					const waiters = advanceSentWaiters;
-					advanceSentWaiters = [];
-					waiters.forEach((resolve) => resolve());
-				}
 			}
 		});
 	});
@@ -265,7 +263,7 @@ async function runScenarioF(
 			240_000,
 			Date.now() -
 				testStartMs +
-				HOST_ADVANCE_INTERVAL_MS +
+				SERVER_TICK_INTERVAL_MS +
 				landingTimeoutMs +
 				POST_ARRIVAL_MS +
 				60_000
@@ -292,30 +290,35 @@ async function runScenarioF(
 	await page.locator('[data-testid="ship-card"]').first().click();
 	await clickDestinationPlanet(page, A);
 
-	// --- Optionally time Send so the landing falls landingOffsetMs after a host advance ---
-	const advanceSentMs = () =>
-		frames.filter((f) => f.dir === 'sent' && f.type === 'ADVANCE_GAME_TIME').map((f) => f.wallMs);
+	// --- Record the server's ticks; optionally time Send so the landing falls landingOffsetMs after one ---
+	// Stops when told to, or on the first failed read (after a failed test, once cleanup has
+	// removed the game)
+	tickPoller = (async () => {
+		try {
+			while (pollingTicks) {
+				const { lastTickAt } = await gameClock(gameName);
+				if (lastTickAt !== null && lastTickAt !== serverTicksMs.at(-1)) {
+					serverTicksMs.push(lastTickAt);
+				}
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+		} catch {
+			pollingTicks = false;
+		}
+	})();
 	let phaseDelayMs: number | null = null;
 	if (v.landingOffsetMs !== null) {
-		if (advanceSentMs().length === 0) {
-			await new Promise<void>((resolve, reject) => {
-				const timer = setTimeout(
-					() => reject(new Error(`[variant ${v.name}] no ADVANCE_GAME_TIME sent within 11s`)),
-					HOST_ADVANCE_INTERVAL_MS + 1_000
-				);
-				advanceSentWaiters.push(() => {
-					clearTimeout(timer);
-					resolve();
-				});
-			});
-		}
-		const lastAdv = advanceSentMs().at(-1)!;
+		const lastTick =
+			serverTicksMs.at(-1) ??
+			(await waitForServerTick(gameName, SERVER_TICK_INTERVAL_MS + 1_000, 0).catch(() => {
+				throw new Error(`[variant ${v.name}] no server game clock tick within 11s`);
+			}));
 		// The flight is a whole number of 10s cycles, so landing phase == send phase (mod 10s).
 		phaseDelayMs = mod(
-			v.landingOffsetMs - TICK_SLACK_MS - (Date.now() - lastAdv),
-			HOST_ADVANCE_INTERVAL_MS
+			v.landingOffsetMs - TICK_SLACK_MS - (Date.now() - lastTick),
+			SERVER_TICK_INTERVAL_MS
 		);
-		if (phaseDelayMs > HOST_ADVANCE_INTERVAL_MS - PHASE_LATE_TOLERANCE_MS) phaseDelayMs = 0;
+		if (phaseDelayMs > SERVER_TICK_INTERVAL_MS - PHASE_LATE_TOLERANCE_MS) phaseDelayMs = 0;
 		await page.waitForTimeout(phaseDelayMs);
 	}
 	const sendClickMs = Date.now();
@@ -369,24 +372,26 @@ async function runScenarioF(
 				((f.summary as { events?: string[] } | undefined)?.events ?? []).includes('FLEET_LAUNCHED')
 		)?.wallMs ?? null;
 	const landedSampleMs = samples.find((s) => s.modelShipIds.length === N + 1)?.wallMs ?? null;
-	let nearestAdvanceSentMs: number | null = null;
-	for (const ms of advanceSentMs()) {
+	pollingTicks = false;
+	await tickPoller;
+	let nearestServerTickMs: number | null = null;
+	for (const ms of serverTicksMs) {
 		if (
 			landedSampleMs !== null &&
-			(nearestAdvanceSentMs === null ||
-				Math.abs(ms - landedSampleMs) < Math.abs(nearestAdvanceSentMs - landedSampleMs))
+			(nearestServerTickMs === null ||
+				Math.abs(ms - landedSampleMs) < Math.abs(nearestServerTickMs - landedSampleMs))
 		) {
-			nearestAdvanceSentMs = ms;
+			nearestServerTickMs = ms;
 		}
 	}
 	const achievedOffsetMs =
-		landedSampleMs !== null && nearestAdvanceSentMs !== null
-			? landedSampleMs - nearestAdvanceSentMs
+		landedSampleMs !== null && nearestServerTickMs !== null
+			? landedSampleMs - nearestServerTickMs
 			: null;
 	if (
 		v.landingOffsetMs !== null &&
 		(achievedOffsetMs === null ||
-			Math.abs(circularDiff(achievedOffsetMs, v.landingOffsetMs, HOST_ADVANCE_INTERVAL_MS)) >
+			Math.abs(circularDiff(achievedOffsetMs, v.landingOffsetMs, SERVER_TICK_INTERVAL_MS)) >
 				PHASE_MISS_MS)
 	) {
 		test.info().annotations.push({
@@ -414,9 +419,9 @@ async function runScenarioF(
 				projectedLandingMs,
 				fleetLaunchedRecvMs,
 				landedSampleMs,
-				nearestAdvanceSentMs,
+				nearestServerTickMs,
 				achievedOffsetMs,
-				advanceSentMs: advanceSentMs(),
+				serverTicksMs,
 				baselineShips: N,
 				recordStartMs,
 				landedMs,

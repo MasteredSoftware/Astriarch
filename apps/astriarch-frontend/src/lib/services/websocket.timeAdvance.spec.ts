@@ -121,6 +121,20 @@ afterEach(() => {
 });
 
 describe('WebSocketService time advances', () => {
+	it('the host sends no time advances on a timer: the server plays the game (#123)', async () => {
+		const { ws } = await connected();
+		const { multiplayerGameStore } = await import('#lib/stores/multiplayerGameStore.ts');
+		multiplayerGameStore.setPlayerPosition(0);
+
+		// As when a game starts or resumes, and when the host returns from a pause
+		ws.answer(MESSAGE_TYPE.GAME_RESUMED, { gameId: 'g1' });
+		await flush();
+		// Past the old host interval (10s), before the first ping (20s)
+		await vi.advanceTimersByTimeAsync(15_000);
+
+		expect(ws.framesOfType(MESSAGE_TYPE.ADVANCE_GAME_TIME)).toHaveLength(0);
+	});
+
 	it('an ADVANCE_GAME_TIME answer echoing the sent clientSentAt clears the in-flight request', async () => {
 		const { service, ws } = await connected();
 

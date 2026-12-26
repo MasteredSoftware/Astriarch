@@ -79,3 +79,27 @@ export function grantNearestPlanetWithScout(
     hexDistance: best.distance,
   };
 }
+
+/**
+ * Gives every planet of player `playerId` to the first computer player and drops the player's
+ * fleets in transit, so the next advance of the game destroys them (no planets, no fleets).
+ * Throws if either player is missing.
+ */
+export function handOverPlanetsToComputer(modelData: engine.ModelData, playerId: string): number[] {
+  const player = modelData.players.find((p) => p.id === playerId);
+  if (!player) {
+    throw new Error(`handOverPlanetsToComputer: player ${playerId} not found (or already destroyed)`);
+  }
+  const computer = modelData.players.find((p) => p.type !== engine.PlayerType.Human && p.id !== playerId);
+  if (!computer) {
+    throw new Error("handOverPlanetsToComputer: no computer player in game");
+  }
+
+  const planetIds = [...player.ownedPlanetIds];
+  for (const planetId of planetIds) {
+    const planet = modelData.planets.find((p) => p.id === planetId)!;
+    engine.GameModel.changePlanetOwner(player, computer, planet, modelData.currentCycle);
+  }
+  player.fleetsInTransit = [];
+  return planetIds;
+}

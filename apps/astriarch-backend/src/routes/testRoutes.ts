@@ -35,6 +35,16 @@
  *   clients only see the change after SYNC_STATE. Only "__e2e__" game names are
  *   accepted. If the helper throws, responds 500 with { error, detail }.
  *
+ * POST /api/test/hand-over-planets  { "gameName": "__e2e__...", "position": <integer 0-7> }
+ *   Gives every planet of the player at `position` to the first computer player and drops
+ *   their fleets in transit, so the game's next advance destroys them (#123 scenario).
+ *   Responds with { ok, playerId, planetIds }. Only "__e2e__" game names are accepted.
+ *
+ * POST /api/test/game-clock  { "gameName": "__e2e__..." }
+ *   Responds with the stored game's { currentCycle, lastSnapshotTime }: how far the server
+ *   has played it, whatever the clients show. Also `lastTickAt`: when the server's game
+ *   clock last finished advancing the game (ms since the epoch), or null before its first tick.
+ *
  * POST /api/test/set-build-state  { "gameName": "__e2e__...", "resources"?, "planets"? }
  *   "Build next ship" (buildLastStarship) scenarios. `resources` ({ energy?, ore?, iridium?, food? },
  *   each a finite number >= 0) sets the human's stored totals (on the home planet; zeroed on the
@@ -55,8 +65,9 @@ import type * as engine from "astriarch-engine";
 import { ServerGameModel } from "../models/Game";
 import { saveGameWithConcurrencyProtection } from "../database/DocumentPersistence";
 import { logger } from "../utils/logger";
+import { WebSocketServer } from "../websocket/WebSocketServer";
 import { setTestGalaxySeed } from "../utils/testGalaxySeed";
-import { grantNearestPlanetWithScout, GrantPlanetResult } from "../utils/testScenarios";
+import { grantNearestPlanetWithScout, GrantPlanetResult, handOverPlanetsToComputer } from "../utils/testScenarios";
 import { setupFleetAttack, FleetAttackCounts, FleetAttackSetupResult } from "../utils/testFleetAttackScenario";
 import { setBuildState, BuildStateOptions, BuildStateResult } from "../utils/testBuildScenario";
 
@@ -272,6 +283,58 @@ export function validateBuildStateBody(body: Record<string, unknown>): string | 
   }
   return null;
 }
+
+router.post("/hand-over-planets", async (req: Request, res: Response) => {
+  const gameName: unknown = req.body?.gameName;
+  const position: unknown = req.body?.position;
+  if (typeof gameName !== "string" || !gameName.startsWith("__e2e__")) {
+    res.status(400).json({ error: "Invalid gameName: must start with '__e2e__'" });
+    return;
+  }
+  if (!(typeof position === "number" && Number.isInteger(position) && position >= 0 && position <= 7)) {
+    res.status(400).json({ error: "position must be an integer from 0 to 7" });
+    return;
+  }
+
+  try {
+    const game = await ServerGameModel.findOne({ name: gameName, status: "in_progress" });
+    const dbPlayer = game?.players?.find((p) => p.position === position);
+    if (!game || !dbPlayer) {
+      res.status(404).json({ error: `In-progress game ${gameName} with a player at position ${position} not found` });
+      return;
+    }
+
+    let planetIds: number[] = [];
+    await saveGameWithConcurrencyProtection(ServerGameModel, String(game._id), async (doc) => {
+      planetIds = handOverPlanetsToComputer(doc.gameState as engine.ModelData, dbPlayer.Id);
+      return { gameState: doc.gameState };
+    });
+
+    logger.info(`[test/hand-over-planets] Game "${gameName}": planets ${planetIds} of ${dbPlayer.Id} handed over`);
+    res.json({ ok: true, playerId: dbPlayer.Id, planetIds });
+  } catch (error) {
+    logger.error("[test/hand-over-planets] Failed:", error);
+    res
+      .status(500)
+      .json({ error: "Hand over planets failed", detail: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post("/game-clock", async (req: Request, res: Response) => {
+  const gameName: unknown = req.body?.gameName;
+  if (typeof gameName !== "string" || !gameName.startsWith("__e2e__")) {
+    res.status(400).json({ error: "Invalid gameName: must start with '__e2e__'" });
+    return;
+  }
+  const game = await ServerGameModel.findOne({ name: gameName });
+  if (!game) {
+    res.status(404).json({ error: `Game not found: ${gameName}` });
+    return;
+  }
+  const { currentCycle, lastSnapshotTime } = game.gameState as engine.ModelData;
+  const lastTickAt = WebSocketServer.getInstance()?.lastGameClockTick(String(game._id)) ?? null;
+  res.json({ currentCycle, lastSnapshotTime, lastTickAt });
+});
 
 router.post("/set-build-state", async (req: Request, res: Response) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
