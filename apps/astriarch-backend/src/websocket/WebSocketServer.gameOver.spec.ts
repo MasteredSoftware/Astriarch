@@ -98,4 +98,66 @@ describe("WebSocketServer game over", () => {
     expect(over1.playerWon).toBe(false);
     expect(over2.playerWon).toBe(true);
   });
+
+  it("saves one high score for a player destroyed before the game ends, and still sends them the final GAME_OVER", async () => {
+    connect("c1", "s1", "player1");
+    connect("c2", "s2", "player2");
+    const save = (server as any).saveHighScoreEntry as ReturnType<typeof vi.fn>;
+
+    // player1 is destroyed; the advance marks them destroyed in the same save as the game state
+    const afterDestruction = game();
+    afterDestruction.status = "in_progress";
+    afterDestruction.players[0].destroyed = true;
+    await (server as any).handlePlayerDestruction(GAME_ID, { id: "player1", name: "One" }, afterDestruction);
+
+    // Later player2 wins
+    const atGameOver = game();
+    atGameOver.players[0].destroyed = true;
+    await (server as any).handleGameOver(
+      GAME_ID,
+      { gameEnded: true, winningPlayer: { id: "player2", name: "Two" }, allHumansDestroyed: false },
+      atGameOver,
+    );
+
+    const savesFor = (playerId: string) => save.mock.calls.filter((c) => c[1] === playerId);
+    expect(savesFor("player1")).toHaveLength(1);
+    expect(savesFor("player1")[0][4]).toBe(false);
+    expect(savesFor("player2")).toHaveLength(1);
+    expect(savesFor("player2")[0][4]).toBe(true);
+
+    const gameOvers1 = sent("c1").filter((m) => m.type === MESSAGE_TYPE.GAME_OVER);
+    expect(gameOvers1).toHaveLength(2);
+    expect(gameOvers1[1].payload.winningPlayer.id).toBe("player2");
+  });
+
+  it("saves one high score for a player destroyed by the advance that ends the game", async () => {
+    connect("c1", "s1", "player1");
+    connect("c2", "s2", "player2");
+    const save = (server as any).saveHighScoreEntry as ReturnType<typeof vi.fn>;
+
+    // One advance destroys player1 and ends the game; the saved game already marks player1 destroyed
+    const g = game();
+    g.players[0].destroyed = true;
+    await (server as any).handleGameOverConditions(
+      GAME_ID,
+      {
+        destroyedPlayers: [{ id: "player1", name: "One" }],
+        gameEndConditions: {
+          gameEnded: true,
+          winningPlayer: { id: "player2", name: "Two" },
+          allHumansDestroyed: false,
+        },
+      } as any,
+      g,
+    );
+
+    const savesFor = (playerId: string) => save.mock.calls.filter((c) => c[1] === playerId);
+    expect(savesFor("player1")).toHaveLength(1);
+    expect(savesFor("player1")[0][4]).toBe(false);
+    expect(savesFor("player2")).toHaveLength(1);
+    expect(savesFor("player2")[0][4]).toBe(true);
+
+    const gameOvers1 = sent("c1").filter((m) => m.type === MESSAGE_TYPE.GAME_OVER);
+    expect(gameOvers1.at(-1)!.payload.winningPlayer.id).toBe("player2");
+  });
 });
