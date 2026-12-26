@@ -36,6 +36,7 @@
 	variant={dialogVariant}
 	style="svg"
 	showCloseButton={false}
+	dismissible={false}
 >
 	<!-- Game Over Content -->
 	<div class="max-h-[280px] space-y-4 overflow-y-auto">

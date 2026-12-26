@@ -16,6 +16,8 @@
 		variant?: 'info' | 'warning' | 'success' | 'error';
 		style?: 'default' | 'svg';
 		showCloseButton?: boolean;
+		/** False: Escape and clicks outside do not close it, so only its buttons can. */
+		dismissible?: boolean;
 	}
 
 	let {
@@ -29,7 +31,8 @@
 		size = 'small',
 		variant = 'info',
 		style = 'default',
-		showCloseButton = true
+		showCloseButton = true,
+		dismissible = true
 	}: Props = $props();
 
 	// Determine modal dimensions based on size and style
@@ -75,6 +78,8 @@
 	<Dialog.Content
 		class="astriarch-modal {modalClasses} border-none bg-transparent p-0 shadow-none"
 		{showCloseButton}
+		escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
+		interactOutsideBehavior={dismissible ? 'close' : 'ignore'}
 	>
 		{#if style === 'svg'}
 			<!-- SVG Background Modal (Exact Figma Design) -->
