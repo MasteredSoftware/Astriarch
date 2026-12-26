@@ -17,8 +17,11 @@
 	function handleClose() {
 		open = false;
 		onClose();
-		multiplayerGameStore.setPlayerEliminatedModal(null);
 	}
+
+	// However it closes (Continue, Escape or a click outside), clear the store so the next
+	// elimination opens a new modal
+	$: if (!open) multiplayerGameStore.setPlayerEliminatedModal(null);
 </script>
 
 <Dialog

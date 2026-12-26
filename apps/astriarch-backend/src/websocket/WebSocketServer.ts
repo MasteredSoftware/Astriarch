@@ -1918,6 +1918,9 @@ export class WebSocketServer {
         return;
       }
 
+      const winnerId = gameEndConditions.winningPlayer?.id;
+      const winnerPosition = game.players?.find((p) => p.Id === winnerId)?.position ?? null;
+
       // Send GAME_OVER messages to all remaining players
       for (const sessionId of gameRoom) {
         const clientId = this.sessionLookup.get(sessionId);
@@ -1958,7 +1961,7 @@ export class WebSocketServer {
             ? {
                 id: gameEndConditions.winningPlayer.id,
                 name: gameEndConditions.winningPlayer.name,
-                position: dbPlayer.position,
+                position: winnerPosition,
               }
             : null,
           playerWon,
