@@ -903,10 +903,13 @@ export class GameController {
       destroyedPlayers?: engine.PlayerData[];
       gameEndConditions?: engine.GameEndConditions;
       resignedPlayer?: engine.PlayerData;
+      /** A human was missing: the advance only moved the clock, and played no time. */
+      paused?: boolean;
     }
   > {
     try {
       // Variables to store results from the transform function
+      let wasPaused = false;
       let allEvents: ClientEvent[] = [];
       let modelData: engine.ModelData | null = null;
       let playerName: string = "";
@@ -970,6 +973,7 @@ export class GameController {
         // While the game is paused it only moves the clock, so the paused time isn't played out.
         const paused =
           !!options?.connectedSessionIds && hasDisconnectedHuman(game.players, options.connectedSessionIds);
+        wasPaused = paused;
         const serverCycleAtReceipt =
           typeof commandClientCycle !== "number"
             ? undefined
@@ -1181,6 +1185,7 @@ export class GameController {
         destroyedPlayers,
         gameEndConditions,
         resignedPlayer,
+        paused: wasPaused,
       };
     } catch (error) {
       const errorContext = options?.command ? `command ${options.command.type}` : "time advancement";

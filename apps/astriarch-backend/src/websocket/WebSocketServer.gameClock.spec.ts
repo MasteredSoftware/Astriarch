@@ -136,6 +136,59 @@ describe("WebSocketServer game clock", () => {
     expect(advanced()).toEqual([]);
   });
 
+  describe("while the game is paused (a human missing)", () => {
+    const RECHECK = WebSocketServer.GAME_CLOCK_PAUSED_RECHECK_MS;
+
+    beforeEach(() => {
+      // The controller reports the advance found the game paused
+      advance.mockResolvedValue({ success: true, paused: true });
+    });
+
+    it("checks the game once a minute instead of every tick", async () => {
+      running("g1", "s1");
+
+      await vi.advanceTimersByTimeAsync(TICK);
+      expect(advanced()).toEqual(["g1"]);
+
+      await vi.advanceTimersByTimeAsync(RECHECK - TICK);
+      expect(advanced()).toEqual(["g1"]);
+
+      await vi.advanceTimersByTimeAsync(TICK);
+      expect(advanced()).toEqual(["g1", "g1"]);
+    });
+
+    it("plays the game every tick again once a check finds it no longer paused", async () => {
+      running("g1", "s1");
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      advance.mockResolvedValue({ success: true, paused: false });
+      await vi.advanceTimersByTimeAsync(RECHECK);
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      expect(advanced()).toEqual(["g1", "g1", "g1"]);
+    });
+
+    it("plays the game from the next tick when a resume brings everyone back", async () => {
+      running("g1", "s1");
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      advance.mockResolvedValue({ success: true, paused: false });
+      (server as any).resumeGameClock("g1");
+      await vi.advanceTimersByTimeAsync(TICK);
+
+      expect(advanced()).toEqual(["g1", "g1"]);
+    });
+
+    it("still plays a game whose advance failed, every tick", async () => {
+      running("g1", "s1");
+      advance.mockResolvedValue({ success: false, error: "connection reset" });
+
+      await vi.advanceTimersByTimeAsync(TICK * 2);
+
+      expect(advanced()).toEqual(["g1", "g1"]);
+    });
+  });
+
   it("stops when the server closes", async () => {
     running("g1", "s1");
 
@@ -227,6 +280,19 @@ describe("WebSocketServer game clock", () => {
       finish();
 
       expect(advance).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits a minute, not 15s, before advancing a paused game", async () => {
+      started("g1");
+      (server as any).pausedGames.add("g1");
+
+      vi.advanceTimersByTime(LATE + 1);
+      await ping("g1");
+      expect(advance).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(WebSocketServer.GAME_CLOCK_PAUSED_RECHECK_MS);
+      await ping("g1");
+      expect(order).toEqual([MESSAGE_TYPE.PONG, MESSAGE_TYPE.PONG, "advance g1"]);
     });
 
     it("does nothing for a client in no game", async () => {

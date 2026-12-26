@@ -87,11 +87,22 @@ export class WebSocketServer {
   private gameClockTickAt: Map<string, number> = new Map();
   /** When the game clock last advanced each game, by its timer or the ping fallback, or started it (ms). */
   private gameClockAdvancedAt: Map<string, number> = new Map();
+  /**
+   * Games the clock's last advance found paused (a human missing, #100): it only moved their
+   * clock. The clock checks them again every GAME_CLOCK_PAUSED_RECHECK_MS instead of every tick,
+   * and at once when a resume brings everyone back.
+   */
+  private pausedGames: Set<string> = new Set();
 
   /** How often the game clock advances each running game (ms). */
   static readonly GAME_CLOCK_INTERVAL_MS = 10_000;
   /** A game the clock hasn't advanced for longer than this is advanced by its players' pings (ms). */
   static readonly GAME_CLOCK_LATE_MS = 15_000;
+  /**
+   * How often the clock checks a paused game (ms). An advance of a paused game plays nothing but
+   * still saves it; checking it is what notices a pause that ended some other way than a resume.
+   */
+  static readonly GAME_CLOCK_PAUSED_RECHECK_MS = 60_000;
 
   constructor(server: Server) {
     this.wss = new WebSocket.Server({ server });
@@ -867,6 +878,7 @@ export class WebSocketServer {
 
           if (gameRoom) {
             if (allHumansConnected) {
+              this.resumeGameClock(gameId);
               // The game's clock at resume, read after the snapshot reset above: the clients
               // that stayed connected re-anchor on it, so the pause isn't game time for them (#100)
               const resumed: IGameResumedPayload = {
@@ -2104,24 +2116,40 @@ export class WebSocketServer {
   private advanceIfGameClockLate(gameId: string): void {
     if (!this.runningGames.has(gameId)) return;
     const advancedAt = this.gameClockAdvancedAt.get(gameId) ?? 0;
-    if (Date.now() - advancedAt <= WebSocketServer.GAME_CLOCK_LATE_MS) return;
+    if (Date.now() - advancedAt <= this.gameClockDueAfterMs(gameId, WebSocketServer.GAME_CLOCK_LATE_MS)) return;
 
     logger.warn(`Game clock is late for game ${gameId} (${Date.now() - advancedAt}ms): advancing it on a ping`);
     void this.advanceRunningGame(gameId);
   }
 
   /**
-   * Advances one running game for the game clock, unless nobody is connected to it or an advance
-   * of it by the clock is still running. Resolves with whether it advanced (or tried to) the game.
+   * How long after the clock's last advance a game is due again (ms): `dueAfterMs` while it plays,
+   * GAME_CLOCK_PAUSED_RECHECK_MS while paused.
+   */
+  private gameClockDueAfterMs(gameId: string, dueAfterMs: number): number {
+    return this.pausedGames.has(gameId) ? WebSocketServer.GAME_CLOCK_PAUSED_RECHECK_MS : dueAfterMs;
+  }
+
+  /**
+   * Advances one running game for the game clock, unless nobody is connected to it, an advance
+   * of it by the clock is still running, or it is paused and not due a check. Resolves with
+   * whether it advanced (or tried to) the game.
    */
   private async advanceRunningGame(gameId: string): Promise<boolean> {
     if (this.gameClockInFlight.has(gameId)) return false;
     if (!this.gameRooms.get(gameId)?.size) return false;
+    const sinceAdvanceMs = Date.now() - (this.gameClockAdvancedAt.get(gameId) ?? 0);
+    if (this.pausedGames.has(gameId) && sinceAdvanceMs < WebSocketServer.GAME_CLOCK_PAUSED_RECHECK_MS) return false;
 
     this.gameClockInFlight.add(gameId);
     try {
       const result = await this.advanceGameTimeAndBroadcastEvents(gameId);
       this.gameClockAdvancedAt.set(gameId, Date.now());
+      if (result?.success && result.paused) {
+        this.pausedGames.add(gameId);
+      } else if (result?.success) {
+        this.pausedGames.delete(gameId);
+      }
       // Ended or deleted since it was started: stop advancing it
       if (
         result &&
@@ -2145,10 +2173,16 @@ export class WebSocketServer {
     this.gameClockAdvancedAt.set(gameId, Date.now());
   }
 
+  /** Everyone is back in a paused game: the clock plays it again from its next tick. */
+  private resumeGameClock(gameId: string): void {
+    this.pausedGames.delete(gameId);
+  }
+
   private stopGameClock(gameId: string): void {
     this.runningGames.delete(gameId);
     this.gameClockTickAt.delete(gameId);
     this.gameClockAdvancedAt.delete(gameId);
+    this.pausedGames.delete(gameId);
   }
 
   /** When the game clock last finished advancing a game (ms since the epoch), or null. For e2e timing. */

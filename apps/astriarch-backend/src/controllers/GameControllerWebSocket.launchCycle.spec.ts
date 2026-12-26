@@ -229,14 +229,18 @@ describe("GameController while the game is paused (#100)", () => {
     const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: NOBODY });
 
     expect(result.success).toBe(true);
+    expect(result.paused).toBe(true);
     expect(result.events ?? []).toHaveLength(0);
     expect(saved?.gameState?.currentCycle).toBe(START_CYCLE);
     expect(saved?.gameState?.lastSnapshotTime).toBe(Date.now());
   });
 
   it("with every human connected, a time advance plays the time out", async () => {
-    await GameController.advanceGameStateWithOptionalCommand(GAME_ID, { connectedSessionIds: EVERYONE });
+    const result = await GameController.advanceGameStateWithOptionalCommand(GAME_ID, {
+      connectedSessionIds: EVERYONE,
+    });
 
+    expect(result.paused).toBe(false);
     expect(saved?.gameState?.currentCycle).toBeCloseTo(START_CYCLE + 3, 12);
   });
 
