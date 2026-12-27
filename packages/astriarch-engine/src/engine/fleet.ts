@@ -498,9 +498,9 @@ export class Fleet {
   }
 
   /** Strength repaired per point of planet production per cycle */
-  public static REPAIR_STRENGTH_PER_PRODUCTION = 1.0;
+  public static REPAIR_STRENGTH_PER_PRODUCTION = 2.0;
   /** Minimum repair capacity (strength per cycle), so planets without builders still slowly repair */
-  public static REPAIR_BASE_CAPACITY = 2;
+  public static REPAIR_BASE_CAPACITY = 4;
   /** Repair capacity multiplier when the planet has at least one space platform (drydock) */
   public static REPAIR_SPACE_PLATFORM_MULTIPLIER = 2.0;
 
