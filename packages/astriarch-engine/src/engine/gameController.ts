@@ -154,38 +154,49 @@ export class GameController {
   public static handleCycleAdvancement(gameModel: GameModelData): ClientNotification[] {
     // Handle any game logic that needs to occur at the end of a cycle
     const notifications: ClientNotification[] = [];
-    const { modelData } = gameModel;
-    for (const p of modelData.players) {
-      if (p.lastTurnFoodShipped > 0) {
+    for (const p of gameModel.modelData.players) {
+      notifications.push(...this.endCycleForPlayer(p));
+    }
+    return notifications;
+  }
+
+  /**
+   * End-of-cycle bookkeeping for one player: reports what was auto-spent this cycle
+   * (food shipping, fleet repairs) and resets the counters. Runs on the server for every
+   * player and on the client for its own player, since clients generate their own
+   * notifications (the server only broadcasts events).
+   */
+  public static endCycleForPlayer(p: PlayerData): ClientNotification[] {
+    const notifications: ClientNotification[] = [];
+    if (p.lastTurnFoodShipped > 0) {
+      notifications.push({
+        type: ClientNotificationType.RESOURCES_AUTO_SPENT,
+        affectedPlayerIds: [p.id],
+        data: {
+          amount: p.lastTurnFoodShipped,
+          resourceType: 'energy',
+          reason: 'Food shipping',
+        },
+      } as ResourcesAutoSpentNotification);
+      p.lastTurnFoodShipped = 0;
+    }
+    const repair = p.lastTurnRepairSpend;
+    if (repair) {
+      const total = repair.energy + repair.ore + repair.iridium;
+      if (total > 0) {
         notifications.push({
           type: ClientNotificationType.RESOURCES_AUTO_SPENT,
           affectedPlayerIds: [p.id],
           data: {
-            amount: p.lastTurnFoodShipped,
-            resourceType: 'energy',
-            reason: 'Food shipping',
+            amount: total,
+            resourceType: 'resources',
+            reason: `Fleet repairs (${repair.energy.toFixed(1)}E/${repair.ore.toFixed(1)}O/${repair.iridium.toFixed(1)}I)`,
           },
         } as ResourcesAutoSpentNotification);
-        p.lastTurnFoodShipped = 0;
       }
-      const repair = p.lastTurnRepairSpend;
-      if (repair) {
-        const total = repair.energy + repair.ore + repair.iridium;
-        if (total > 0) {
-          notifications.push({
-            type: ClientNotificationType.RESOURCES_AUTO_SPENT,
-            affectedPlayerIds: [p.id],
-            data: {
-              amount: total,
-              resourceType: 'resources',
-              reason: `Fleet repairs (${repair.energy.toFixed(1)}E/${repair.ore.toFixed(1)}O/${repair.iridium.toFixed(1)}I)`,
-            },
-          } as ResourcesAutoSpentNotification);
-        }
-        p.lastTurnRepairSpend = { energy: 0, ore: 0, iridium: 0 };
-      }
-      p.lastTurnFoodNeededToBeShipped = 0;
+      p.lastTurnRepairSpend = { energy: 0, ore: 0, iridium: 0 };
     }
+    p.lastTurnFoodNeededToBeShipped = 0;
     return notifications;
   }
 
@@ -219,12 +230,16 @@ export class GameController {
       grid,
     };
     const result = Player.advanceGameClockForPlayer(data);
+    const notifications = result.notifications;
 
     clientModel.lastSnapshotTime = newSnapshotTime;
+    if (Math.trunc(currentCycle) > Math.trunc(clientModel.currentCycle)) {
+      notifications.push(...GameController.endCycleForPlayer(clientModel.mainPlayer));
+    }
     clientModel.currentCycle = currentCycle;
     return {
       fleetsArrivingOnUnownedPlanets: result.fleetsArrivingOnUnownedPlanets,
-      notifications: result.notifications,
+      notifications,
     };
   }
 
