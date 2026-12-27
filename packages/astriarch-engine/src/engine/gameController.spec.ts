@@ -17,6 +17,7 @@ import { ComputerPlayer } from './computerPlayer';
 import {
   AdjustResearchPercentCommand,
   ClientEventType,
+  ClientNotificationType,
   GameCommandType,
   SendShipsCommand,
   SubmitTradeCommand,
@@ -107,6 +108,67 @@ describe('GameController', () => {
       GameController.advanceClientGameClock(clientModel, gameModel.grid, now);
       expect(clientModel.lastSnapshotTime).toBe(now);
       expect(clientModel.currentCycle).toBeCloseTo(startCycle + 6000 / msPerCycle);
+    });
+
+    it("advanceClientGameClock() reports the cycle's repair spending once, when the cycle ends", () => {
+      const { gameModel } = startNewTestGame();
+      const clientModel = ClientGameModel.constructClientGameModel(gameModel.modelData, 'me');
+      const player = clientModel.mainPlayer;
+      const isRepairReport = (n: { type: string; data: unknown }) =>
+        n.type === ClientNotificationType.RESOURCES_AUTO_SPENT &&
+        (n.data as { reason: string }).reason.startsWith('Fleet repairs');
+
+      // part way into the cycle: spending is recorded but not reported
+      clientModel.currentCycle = Math.trunc(clientModel.currentCycle) + 0.5;
+      player.lastTurnRepairSpend = { energy: 2, ore: 1.5, iridium: 0.75 };
+      const midCycle = GameController.advanceClientGameClock(
+        clientModel,
+        gameModel.grid,
+        clientModel.lastSnapshotTime + 200,
+      );
+      expect(midCycle.notifications.filter(isRepairReport)).toHaveLength(0);
+
+      // crossing into the next cycle reports it and resets the counter
+      const crossing = GameController.advanceClientGameClock(
+        clientModel,
+        gameModel.grid,
+        clientModel.lastSnapshotTime + msPerCycle / 2,
+      );
+      const reports = crossing.notifications.filter(isRepairReport);
+      expect(reports).toHaveLength(1);
+      expect(reports[0].affectedPlayerIds).toEqual([player.id]);
+      expect(player.lastTurnRepairSpend).toEqual({ energy: 0, ore: 0, iridium: 0 });
+    });
+
+    it("advanceClientGameClock() reports the cycle's food shipping once, when the cycle ends", () => {
+      const { gameModel } = startNewTestGame();
+      const clientModel = ClientGameModel.constructClientGameModel(gameModel.modelData, 'me');
+      const player = clientModel.mainPlayer;
+      const isFoodReport = (n: { type: string; data: unknown }) =>
+        n.type === ClientNotificationType.RESOURCES_AUTO_SPENT &&
+        (n.data as { reason: string }).reason === 'Food shipping';
+
+      // part way into the cycle: shipping is recorded but not reported
+      clientModel.currentCycle = Math.trunc(clientModel.currentCycle) + 0.5;
+      player.lastTurnFoodShipped = 3;
+      const midCycle = GameController.advanceClientGameClock(
+        clientModel,
+        gameModel.grid,
+        clientModel.lastSnapshotTime + 200,
+      );
+      expect(midCycle.notifications.filter(isFoodReport)).toHaveLength(0);
+
+      // crossing into the next cycle reports it and resets the counter
+      const crossing = GameController.advanceClientGameClock(
+        clientModel,
+        gameModel.grid,
+        clientModel.lastSnapshotTime + msPerCycle / 2,
+      );
+      const reports = crossing.notifications.filter(isFoodReport);
+      expect(reports).toHaveLength(1);
+      expect(reports[0].affectedPlayerIds).toEqual([player.id]);
+      expect((reports[0].data as { amount: number }).amount).toBeGreaterThanOrEqual(3);
+      expect(player.lastTurnFoodShipped).toBe(0);
     });
 
     it("advanceClientGameClock() doesn't move the client model back when now is before its lastSnapshotTime", () => {

@@ -20,7 +20,6 @@ import {
   FoodShortageRiotsNotification,
   PlanetLostDueToStarvationNotification,
   PopulationGrewNotification,
-  ResourcesAutoSpentNotification,
 } from './GameCommands';
 import { AdvanceGameClockForPlayerData, GameModel } from './gameModel';
 import { Grid } from './grid';
@@ -44,6 +43,7 @@ export class Player {
       research,
       color,
       lastTurnFoodNeededToBeShipped: 0,
+      lastTurnRepairSpend: { energy: 0, ore: 0, iridium: 0 },
       lastTurnFoodShipped: 0,
       options: { showPlanetaryConflictPopups: false },
       ownedPlanetIds: [],
@@ -665,9 +665,7 @@ export class Player {
   public static repairPlanetaryFleets(data: AdvanceGameClockForPlayerData): ClientNotification[] {
     const { clientModel, cyclesElapsed, grid } = data;
     const { mainPlayer, mainPlayerOwnedPlanets } = clientModel;
-    const resourcesAutoSpent = { energy: 0, ore: 0, iridium: 0 };
     const totalResources = this.getTotalResourceAmount(mainPlayer, mainPlayerOwnedPlanets);
-    let planetTarget;
 
     //repair fleets on planets
     for (const p of Object.values(mainPlayerOwnedPlanets)) {
@@ -676,22 +674,30 @@ export class Player {
         //charge the user a bit for repairing the fleets
         //i.e. 2 gold per 3 damage, 1 ore per 2 damage, 1 iridium per 4 damage
         const maxStrengthToRepair = Math.min(
-          Math.floor((totalResources.energy / 2) * 3),
-          Math.floor(totalResources.ore * 2),
-          Math.floor(totalResources.iridium * 4),
+          (totalResources.energy / 2) * 3,
+          totalResources.ore * 2,
+          totalResources.iridium * 4,
         );
 
-        const totalStrengthRepaired = Fleet.repairPlanetaryFleet(p, maxStrengthToRepair, cyclesElapsed);
+        const totalStrengthRepaired = Fleet.repairPlanetaryFleet(p, mainPlayer, maxStrengthToRepair, cyclesElapsed);
         if (totalStrengthRepaired > 0) {
-          const energyCost = Math.floor((totalStrengthRepaired * 2) / 3);
-          const oreCost = Math.floor(totalStrengthRepaired / 2);
-          const iridiumCost = Math.floor(totalStrengthRepaired / 4);
+          // not rounded: small per-tick repairs would otherwise round down to free
+          // clamp so floating-point error never pushes a cost above what is left
+          const energyCost = Math.min((totalStrengthRepaired * 2) / 3, totalResources.energy);
+          const oreCost = Math.min(totalStrengthRepaired / 2, totalResources.ore);
+          const iridiumCost = Math.min(totalStrengthRepaired / 4, totalResources.iridium);
           if (energyCost || oreCost || iridiumCost) {
             Planet.spendResources(grid, mainPlayer, mainPlayerOwnedPlanets, p, energyCost, 0, oreCost, iridiumCost);
-            resourcesAutoSpent.energy += energyCost;
-            resourcesAutoSpent.ore += oreCost;
-            resourcesAutoSpent.iridium += iridiumCost;
-            planetTarget = p;
+            // keep the pool current so later planets size their repairs against what is left
+            totalResources.energy -= energyCost;
+            totalResources.ore -= oreCost;
+            totalResources.iridium -= iridiumCost;
+            // reported once per cycle by GameController.endCycleForPlayer
+            // (saved games from before this field existed lack it)
+            mainPlayer.lastTurnRepairSpend ??= { energy: 0, ore: 0, iridium: 0 };
+            mainPlayer.lastTurnRepairSpend.energy += energyCost;
+            mainPlayer.lastTurnRepairSpend.ore += oreCost;
+            mainPlayer.lastTurnRepairSpend.iridium += iridiumCost;
           }
 
           //assign points
@@ -700,24 +706,7 @@ export class Player {
       }
     }
 
-    const notifications: ClientNotification[] = [];
-    if (planetTarget) {
-      // Generate RESOURCES_AUTO_SPENT notification
-      const totalResourcesSpent = resourcesAutoSpent.energy + resourcesAutoSpent.ore + resourcesAutoSpent.iridium;
-      if (totalResourcesSpent > 0) {
-        const resourcesAutoSpentNotification: ResourcesAutoSpentNotification = {
-          type: ClientNotificationType.RESOURCES_AUTO_SPENT,
-          affectedPlayerIds: [mainPlayer.id],
-          data: {
-            amount: totalResourcesSpent,
-            resourceType: 'resources',
-            reason: `Fleet repairs (${resourcesAutoSpent.energy}E/${resourcesAutoSpent.ore}O/${resourcesAutoSpent.iridium}I)`,
-          },
-        };
-        notifications.push(resourcesAutoSpentNotification);
-      }
-    }
-    return notifications;
+    return [];
   }
 
   public static moveShips(data: AdvanceGameClockForPlayerData) {

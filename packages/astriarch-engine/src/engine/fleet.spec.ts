@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PlanetById } from '../model/clientModel';
-import { StarShipType } from '../model/fleet';
+import { StarshipData, StarShipType } from '../model/fleet';
+import { CitizenWorkerType, PlanetData, PlanetImprovementType } from '../model/planet';
 import { PlayerData } from '../model/player';
 import { startNewTestGame, TestGameData } from '../test/testUtils';
 import { ClientGameModel } from './clientGameModel';
 import { Fleet } from './fleet';
+import { Planet } from './planet';
 
 let testGameData: TestGameData;
 let player1: PlayerData;
@@ -46,6 +48,135 @@ describe('Fleet', function () {
         console.log('Level: ', level, 'exp:', ss1.experienceAmount, 'boost:', strengthBoost);
         expect(strengthBoost).toEqual(levelExpBoost);
       }
+    });
+  });
+
+  describe('repair capacity', () => {
+    let planet: PlanetData;
+
+    const setWorkers = (builders: number, miners = 0) => {
+      const template = planet.population[0];
+      planet.population = [];
+      for (let i = 0; i < builders + miners; i++) {
+        planet.population.push({
+          ...template,
+          workerType: i < builders ? CitizenWorkerType.Builder : CitizenWorkerType.Miner,
+        });
+      }
+    };
+
+    const damaged = (type: StarShipType, missing: number): StarshipData => {
+      const ship = Fleet.generateStarship(type);
+      ship.health = Fleet.maxStrength(ship) - missing;
+      return ship;
+    };
+
+    const production = () => Planet.getPlanetWorkerResourceGeneration(planet, player1).amountPerTurn.production;
+
+    beforeEach(() => {
+      planet = planetById[player1.homePlanetId!];
+      planet.planetaryFleet.starships = [];
+      planet.builtImprovements[PlanetImprovementType.Factory] = 0;
+    });
+
+    describe('getPlanetRepairCapacityPerCycle()', () => {
+      it('should give the base capacity to a planet without builders', () => {
+        setWorkers(0, 3);
+        expect(production()).toEqual(0);
+        expect(Fleet.getPlanetRepairCapacityPerCycle(planet, player1)).toEqual(Fleet.REPAIR_BASE_CAPACITY);
+      });
+
+      it('should grow with builders and factories', () => {
+        setWorkers(2, 2);
+        const twoBuilders = Fleet.getPlanetRepairCapacityPerCycle(planet, player1);
+        expect(twoBuilders).toEqual(Fleet.REPAIR_BASE_CAPACITY + production() * Fleet.REPAIR_STRENGTH_PER_PRODUCTION);
+        expect(twoBuilders).toBeGreaterThan(Fleet.REPAIR_BASE_CAPACITY);
+
+        setWorkers(4);
+        const fourBuilders = Fleet.getPlanetRepairCapacityPerCycle(planet, player1);
+        expect(fourBuilders).toBeGreaterThan(twoBuilders);
+
+        planet.builtImprovements[PlanetImprovementType.Factory] = 2;
+        expect(Fleet.getPlanetRepairCapacityPerCycle(planet, player1)).toBeGreaterThan(fourBuilders);
+      });
+
+      it('should apply the space platform multiplier', () => {
+        setWorkers(3);
+        const withoutPlatform = Fleet.getPlanetRepairCapacityPerCycle(planet, player1);
+        planet.planetaryFleet.starships.push(Fleet.generateStarship(StarShipType.SpacePlatform));
+        expect(Fleet.getPlanetRepairCapacityPerCycle(planet, player1)).toEqual(
+          withoutPlatform * Fleet.REPAIR_SPACE_PLATFORM_MULTIPLIER,
+        );
+      });
+    });
+
+    describe('repairPlanetaryFleet()', () => {
+      it('should limit repairs to the planet repair capacity', () => {
+        setWorkers(0, 3); // base capacity only
+        planet.builtImprovements[PlanetImprovementType.Factory] = 1;
+        const destroyers = [damaged(StarShipType.Destroyer, 4), damaged(StarShipType.Destroyer, 4)];
+        planet.planetaryFleet.starships.push(...destroyers);
+
+        const repaired = Fleet.repairPlanetaryFleet(planet, player1, 1000, 1);
+        expect(repaired).toEqual(Fleet.REPAIR_BASE_CAPACITY);
+      });
+
+      it('should repair space platforms before destroyers when capacity is short', () => {
+        setWorkers(0, 3);
+        planet.builtImprovements[PlanetImprovementType.Factory] = 1;
+        const destroyer = damaged(StarShipType.Destroyer, 4);
+        const platform = damaged(StarShipType.SpacePlatform, 10);
+        // destroyer first in the fleet to prove priority is by type, not fleet order
+        planet.planetaryFleet.starships.push(destroyer, platform);
+
+        const capacity = Fleet.getPlanetRepairCapacityPerCycle(planet, player1);
+        const repaired = Fleet.repairPlanetaryFleet(planet, player1, 1000, 1);
+
+        expect(repaired).toEqual(capacity);
+        expect(platform.health).toEqual(Fleet.maxStrength(platform) - 10 + capacity);
+        expect(destroyer.health).toEqual(Fleet.maxStrength(destroyer) - 4);
+      });
+
+      it('should still cap each ship at 50% of its base strength per cycle', () => {
+        setWorkers(4);
+        planet.builtImprovements[PlanetImprovementType.Factory] = 4;
+        const platform = damaged(StarShipType.SpacePlatform, 60);
+        planet.planetaryFleet.starships.push(platform);
+        expect(Fleet.getPlanetRepairCapacityPerCycle(planet, player1)).toBeGreaterThan(32);
+
+        const repaired = Fleet.repairPlanetaryFleet(planet, player1, 1000, 1);
+        expect(repaired).toEqual(32);
+      });
+
+      it('should scale capacity with cycles elapsed', () => {
+        setWorkers(2);
+        planet.builtImprovements[PlanetImprovementType.Factory] = 1;
+        planet.planetaryFleet.starships.push(damaged(StarShipType.Destroyer, 8), damaged(StarShipType.Destroyer, 8));
+        const capacity = Fleet.getPlanetRepairCapacityPerCycle(planet, player1);
+
+        const repaired = Fleet.repairPlanetaryFleet(planet, player1, 1000, 0.1);
+        expect(repaired).toBeCloseTo(Math.min(capacity * 0.1, 2 * 8 * 0.5 * 0.1));
+      });
+
+      it('should be limited by the resource budget', () => {
+        setWorkers(4);
+        planet.builtImprovements[PlanetImprovementType.Factory] = 1;
+        planet.planetaryFleet.starships.push(damaged(StarShipType.Destroyer, 4));
+        expect(Fleet.repairPlanetaryFleet(planet, player1, 1, 1)).toEqual(1);
+      });
+
+      it('should not repair destroyers or platforms without a factory', () => {
+        setWorkers(4);
+        const destroyer = damaged(StarShipType.Destroyer, 4);
+        const platform = damaged(StarShipType.SpacePlatform, 4);
+        const scout = damaged(StarShipType.Scout, 1);
+        planet.planetaryFleet.starships.push(destroyer, platform, scout);
+
+        expect(Fleet.repairPlanetaryFleet(planet, player1, 1000, 1)).toEqual(1);
+        expect(scout.health).toEqual(Fleet.maxStrength(scout));
+        expect(destroyer.health).toEqual(Fleet.maxStrength(destroyer) - 4);
+        expect(platform.health).toEqual(Fleet.maxStrength(platform) - 4);
+      });
     });
   });
 

@@ -1,11 +1,15 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Player } from './player';
-import { PlanetData, CitizenWorkerType, Citizen, PlanetHappinessType } from '../model/planet';
+import { PlanetData, CitizenWorkerType, Citizen, PlanetHappinessType, PlanetImprovementType } from '../model/planet';
+import { StarShipType } from '../model/fleet';
+import { Fleet } from './fleet';
+import { ClientNotificationType } from './GameCommands';
 import { PlayerData } from '../model/player';
 import { startNewTestGame, TestGameData } from '../test/testUtils';
 import { ClientGameModel } from './clientGameModel';
 import { AdvanceGameClockForPlayerData } from './gameModel';
 import { Grid } from './grid';
+import { GameController } from './gameController';
 import { TaskNotificationType } from '../model';
 
 describe('Player', () => {
@@ -1459,6 +1463,164 @@ describe('Player', () => {
         expect(protestTask1).toBeDefined();
         expect(protestTask2).toBeDefined();
       });
+    });
+  });
+  describe('repairPlanetaryFleets', () => {
+    let testGameData: TestGameData;
+    let player: PlayerData;
+    let planets: PlanetData[];
+
+    const totalResources = () =>
+      planets.reduce(
+        (acc, p) => ({
+          energy: acc.energy + p.resources.energy,
+          ore: acc.ore + p.resources.ore,
+          iridium: acc.iridium + p.resources.iridium,
+        }),
+        { energy: 0, ore: 0, iridium: 0 },
+      );
+
+    beforeEach(() => {
+      testGameData = startNewTestGame();
+      player = testGameData.gameModel.modelData.players[0];
+      planets = testGameData.gameModel.modelData.planets.slice(0, 2);
+      player.ownedPlanetIds = planets.map((p) => p.id);
+
+      for (const planet of planets) {
+        planet.planetHappiness = PlanetHappinessType.Normal;
+        planet.builtImprovements[PlanetImprovementType.Colony] = 1;
+        planet.builtImprovements[PlanetImprovementType.Factory] = 4;
+        planet.population = Array.from({ length: 6 }, () => ({
+          populationChange: 0,
+          loyalToPlayerId: player.id,
+          protestLevel: 0,
+          workerType: CitizenWorkerType.Builder,
+        }));
+        planet.planetaryFleet.starships = Array.from({ length: 4 }, () => {
+          const ship = Fleet.generateStarship(StarShipType.Destroyer);
+          ship.health = 1;
+          return ship;
+        });
+        planet.resources.energy = 0;
+        planet.resources.ore = 0;
+        planet.resources.iridium = 0;
+      }
+    });
+
+    const runRepairs = () => {
+      const clientModel = ClientGameModel.constructClientGameModel(testGameData.gameModel.modelData, player.id);
+      const grid = new Grid(640, 480, testGameData.gameModel.modelData.gameOptions);
+      return Player.repairPlanetaryFleets({ clientModel, cyclesElapsed: 1, currentCycle: 1, grid });
+    };
+
+    it('should not spend more than the player has when several planets repair in the same tick', () => {
+      // enough for one planet's repairs (about 16 strength), not for both
+      planets[0].resources.energy = 12;
+      planets[0].resources.ore = 9;
+      planets[0].resources.iridium = 5;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      runRepairs();
+
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+      const after = totalResources();
+      expect(after.energy).toBeGreaterThanOrEqual(0);
+      expect(after.ore).toBeGreaterThanOrEqual(0);
+      expect(after.iridium).toBeGreaterThanOrEqual(0);
+
+      const repairedOnSecondPlanet = planets[1].planetaryFleet.starships.reduce((sum, s) => sum + s.health - 1, 0);
+      expect(repairedOnSecondPlanet).toBeLessThan(16);
+    });
+
+    it('should charge for small fractional repairs instead of rounding them down to free', () => {
+      planets[0].resources.energy = 100;
+      planets[0].resources.ore = 100;
+      planets[0].resources.iridium = 100;
+      const clientModel = ClientGameModel.constructClientGameModel(testGameData.gameModel.modelData, player.id);
+      const grid = new Grid(640, 480, testGameData.gameModel.modelData.gameOptions);
+
+      // one 200ms tick at the default 30s cycle
+      Player.repairPlanetaryFleets({ clientModel, cyclesElapsed: 200 / 30000, currentCycle: 1, grid });
+
+      const repaired = planets.reduce(
+        (sum, p) => sum + p.planetaryFleet.starships.reduce((s, ship) => s + ship.health - 1, 0),
+        0,
+      );
+      expect(repaired).toBeGreaterThan(0);
+      expect(repaired).toBeLessThan(1.5);
+      const after = totalResources();
+      expect(after.energy).toBeCloseTo(100 - (repaired * 2) / 3);
+      expect(after.ore).toBeCloseTo(100 - repaired / 2);
+      expect(after.iridium).toBeCloseTo(100 - repaired / 4);
+    });
+
+    it('should not send a notification on every tick', () => {
+      for (const planet of planets) {
+        planet.resources.energy = 1000;
+        planet.resources.ore = 1000;
+        planet.resources.iridium = 1000;
+      }
+      const clientModel = ClientGameModel.constructClientGameModel(testGameData.gameModel.modelData, player.id);
+      const grid = new Grid(640, 480, testGameData.gameModel.modelData.gameOptions);
+
+      const notifications = Player.repairPlanetaryFleets({
+        clientModel,
+        cyclesElapsed: 200 / 30000,
+        currentCycle: 1,
+        grid,
+      });
+
+      expect(notifications.some((n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT)).toBe(false);
+      const { energy, ore, iridium } = player.lastTurnRepairSpend;
+      expect(energy + ore + iridium).toBeGreaterThan(0);
+    });
+
+    it('should report the resources spent on repairs once per cycle', () => {
+      for (const planet of planets) {
+        planet.resources.energy = 1000;
+        planet.resources.ore = 1000;
+        planet.resources.iridium = 1000;
+      }
+      const before = totalResources();
+
+      const notifications = runRepairs();
+
+      expect(notifications.some((n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT)).toBe(false);
+      const after = totalResources();
+      const spent = before.energy - after.energy + before.ore - after.ore + before.iridium - after.iridium;
+      expect(spent).toBeGreaterThan(0);
+
+      const cycleNotifications = GameController.handleCycleAdvancement(testGameData.gameModel);
+      const matching = cycleNotifications.filter(
+        (n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT && n.affectedPlayerIds.includes(player.id),
+      );
+      expect(matching).toHaveLength(1);
+      expect((matching[0].data as { amount: number }).amount).toBeCloseTo(spent);
+      expect(player.lastTurnRepairSpend).toEqual({ energy: 0, ore: 0, iridium: 0 });
+    });
+
+    it('should cope with a saved player that has no repair spend field', () => {
+      planets[0].resources.energy = 100;
+      planets[0].resources.ore = 100;
+      planets[0].resources.iridium = 100;
+      delete (player as Partial<PlayerData>).lastTurnRepairSpend;
+
+      expect(() => runRepairs()).not.toThrow();
+      expect(() => GameController.handleCycleAdvancement(testGameData.gameModel)).not.toThrow();
+    });
+
+    it('should not warn when fractional energy limits the repair', () => {
+      planets[0].resources.energy = 0.1;
+      planets[0].resources.ore = 1000;
+      planets[0].resources.iridium = 1000;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      runRepairs();
+
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+      expect(totalResources().energy).toBeGreaterThanOrEqual(0);
     });
   });
 });

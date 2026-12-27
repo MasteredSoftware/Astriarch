@@ -33,6 +33,7 @@ export interface PlayerData {
   research: ResearchData;
   color: ColorRgbaData;
   lastTurnFoodNeededToBeShipped: number; //this is to know how much energy to keep in surplus for food shipments
+  lastTurnRepairSpend: { energy: number; ore: number; iridium: number }; //resources spent on fleet repairs this cycle
   lastTurnFoodShipped: number; //how much food was actually shipped last turn
   options: PlayerGameOptions;
   ownedPlanetIds: number[];
