@@ -9,6 +9,7 @@ import { startNewTestGame, TestGameData } from '../test/testUtils';
 import { ClientGameModel } from './clientGameModel';
 import { AdvanceGameClockForPlayerData } from './gameModel';
 import { Grid } from './grid';
+import { GameController } from './gameController';
 import { TaskNotificationType } from '../model';
 
 describe('Player', () => {
@@ -1554,7 +1555,28 @@ describe('Player', () => {
       expect(after.iridium).toBeCloseTo(100 - repaired / 4);
     });
 
-    it('should report the resources spent on repairs', () => {
+    it('should not send a notification on every tick', () => {
+      for (const planet of planets) {
+        planet.resources.energy = 1000;
+        planet.resources.ore = 1000;
+        planet.resources.iridium = 1000;
+      }
+      const clientModel = ClientGameModel.constructClientGameModel(testGameData.gameModel.modelData, player.id);
+      const grid = new Grid(640, 480, testGameData.gameModel.modelData.gameOptions);
+
+      const notifications = Player.repairPlanetaryFleets({
+        clientModel,
+        cyclesElapsed: 200 / 30000,
+        currentCycle: 1,
+        grid,
+      });
+
+      expect(notifications.some((n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT)).toBe(false);
+      const { energy, ore, iridium } = player.lastTurnRepairSpend;
+      expect(energy + ore + iridium).toBeGreaterThan(0);
+    });
+
+    it('should report the resources spent on repairs once per cycle', () => {
       for (const planet of planets) {
         planet.resources.energy = 1000;
         planet.resources.ore = 1000;
@@ -1564,12 +1586,41 @@ describe('Player', () => {
 
       const notifications = runRepairs();
 
+      expect(notifications.some((n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT)).toBe(false);
       const after = totalResources();
       const spent = before.energy - after.energy + before.ore - after.ore + before.iridium - after.iridium;
       expect(spent).toBeGreaterThan(0);
-      const notification = notifications.find((n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT);
-      expect(notification).toBeDefined();
-      expect((notification!.data as { amount: number }).amount).toBeCloseTo(spent);
+
+      const cycleNotifications = GameController.handleCycleAdvancement(testGameData.gameModel);
+      const matching = cycleNotifications.filter(
+        (n) => n.type === ClientNotificationType.RESOURCES_AUTO_SPENT && n.affectedPlayerIds.includes(player.id),
+      );
+      expect(matching).toHaveLength(1);
+      expect((matching[0].data as { amount: number }).amount).toBeCloseTo(spent);
+      expect(player.lastTurnRepairSpend).toEqual({ energy: 0, ore: 0, iridium: 0 });
+    });
+
+    it('should cope with a saved player that has no repair spend field', () => {
+      planets[0].resources.energy = 100;
+      planets[0].resources.ore = 100;
+      planets[0].resources.iridium = 100;
+      delete (player as Partial<PlayerData>).lastTurnRepairSpend;
+
+      expect(() => runRepairs()).not.toThrow();
+      expect(() => GameController.handleCycleAdvancement(testGameData.gameModel)).not.toThrow();
+    });
+
+    it('should not warn when fractional energy limits the repair', () => {
+      planets[0].resources.energy = 0.1;
+      planets[0].resources.ore = 1000;
+      planets[0].resources.iridium = 1000;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      runRepairs();
+
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+      expect(totalResources().energy).toBeGreaterThanOrEqual(0);
     });
   });
 });

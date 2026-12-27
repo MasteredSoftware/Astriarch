@@ -168,6 +168,22 @@ export class GameController {
         } as ResourcesAutoSpentNotification);
         p.lastTurnFoodShipped = 0;
       }
+      const repair = p.lastTurnRepairSpend;
+      if (repair) {
+        const total = repair.energy + repair.ore + repair.iridium;
+        if (total > 0) {
+          notifications.push({
+            type: ClientNotificationType.RESOURCES_AUTO_SPENT,
+            affectedPlayerIds: [p.id],
+            data: {
+              amount: total,
+              resourceType: 'resources',
+              reason: `Fleet repairs (${repair.energy.toFixed(1)}E/${repair.ore.toFixed(1)}O/${repair.iridium.toFixed(1)}I)`,
+            },
+          } as ResourcesAutoSpentNotification);
+        }
+        p.lastTurnRepairSpend = { energy: 0, ore: 0, iridium: 0 };
+      }
       p.lastTurnFoodNeededToBeShipped = 0;
     }
     return notifications;

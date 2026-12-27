@@ -2483,7 +2483,7 @@ export class ComputerPlayer {
    *  - Destroyers / SpacePlatforms: planet needs a Factory
    *  - Cruisers / Battleships: planet needs a Factory AND a SpacePlatform
    *  - Repair speed is limited by the planet's repair capacity (production-based, doubled by a
-   *    SpacePlatform; see Fleet.getPlanetRepairCapacityPerCycle), but any eligible planet repairs
+   *    SpacePlatform; see Fleet.getPlanetRepairCapacityPerCycle), but any eligible planet still repairs, at least at the base rate
    *
    * Returns the generated commands and the set of ship IDs committed to retreat
    * so that computerSendShips can exclude them from attack / exploration decisions.
