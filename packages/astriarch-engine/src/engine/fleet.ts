@@ -10,6 +10,7 @@ import { GameTools } from '../utils/gameTools';
 import { simpleHash } from '../utils/simpleHash';
 import { calculateFleetCompositionHash } from '../utils/stateChecksum';
 import { Grid } from './grid';
+import { Planet } from './planet';
 import { Player } from './player';
 import { Research } from './research';
 
@@ -496,37 +497,100 @@ export class Fleet {
     return damageInflicted;
   }
 
+  /** Strength repaired per point of planet production per cycle */
+  public static REPAIR_STRENGTH_PER_PRODUCTION = 1.0;
+  /** Minimum repair capacity (strength per cycle), so planets without builders still slowly repair */
+  public static REPAIR_BASE_CAPACITY = 2;
+  /** Repair capacity multiplier when the planet has at least one space platform (drydock) */
+  public static REPAIR_SPACE_PLATFORM_MULTIPLIER = 2.0;
+
   /**
-   * Repairs a fleet
+   * Repair priority: the most valuable ships (and the planet's defenses) are repaired first
    */
-  public static repairPlanetaryFleet(planet: PlanetData, maxStrengthToRepair: number, cyclesElapsed: number) {
+  private static REPAIR_PRIORITY: StarShipType[] = [
+    StarShipType.SpacePlatform,
+    StarShipType.Battleship,
+    StarShipType.Cruiser,
+    StarShipType.Destroyer,
+    StarShipType.SystemDefense,
+    StarShipType.Scout,
+  ];
+
+  /**
+   * The maximum strength a planet can repair per cycle, based on its production
+   * (builders, factories and factory research), boosted by a space platform
+   */
+  public static getPlanetRepairCapacityPerCycle(planet: PlanetData, owner: PlayerData | undefined): number {
+    const productionPerTurn = Planet.getPlanetWorkerResourceGeneration(planet, owner).amountPerTurn.production;
+    let capacity = this.REPAIR_BASE_CAPACITY + productionPerTurn * this.REPAIR_STRENGTH_PER_PRODUCTION;
+    if (Planet.getSpacePlatformCount(planet, false) > 0) {
+      capacity *= this.REPAIR_SPACE_PLATFORM_MULTIPLIER;
+    }
+    return capacity;
+  }
+
+  /**
+   * Repairs a planetary fleet, limited by the resources available (maxStrengthToRepair),
+   * the planet's repair capacity, and each ship's per-cycle repair cap
+   */
+  public static repairPlanetaryFleet(
+    planet: PlanetData,
+    owner: PlayerData | undefined,
+    maxStrengthToRepair: number,
+    cyclesElapsed: number,
+  ) {
     let totalStrengthRepaired = 0;
     let amountRepaired = 0;
-    let allEligibleStarShips: StarshipData[] = [];
 
     const starshipsByType = this.getStarshipsByType(planet.planetaryFleet);
+    const hasFactory = planet.builtImprovements[PlanetImprovementType.Factory] > 0;
+    const hasSpacePlatform = starshipsByType[StarShipType.SpacePlatform].length > 0;
 
-    if (planet.builtImprovements[PlanetImprovementType.Factory] > 0) {
-      allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.Destroyer]);
-      //cruisers and battleships need a factory and a spaceplatform for repairs
-      if (starshipsByType[StarShipType.SpacePlatform].length > 0) {
-        allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.Battleship]);
-        allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.Cruiser]);
+    const canRepairType = (type: StarShipType): boolean => {
+      switch (type) {
+        case StarShipType.Scout:
+        case StarShipType.SystemDefense:
+          return true;
+        case StarShipType.Destroyer:
+        case StarShipType.SpacePlatform:
+          return hasFactory;
+        case StarShipType.Cruiser:
+        case StarShipType.Battleship:
+          //cruisers and battleships need a factory and a spaceplatform for repairs
+          return hasFactory && hasSpacePlatform;
       }
-      allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.SpacePlatform]);
-    }
-    allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.Scout]);
-    allEligibleStarShips = allEligibleStarShips.concat(starshipsByType[StarShipType.SystemDefense]);
+      return false;
+    };
 
-    for (const s of allEligibleStarShips) {
+    const damagedEligibleStarShips: StarshipData[] = [];
+    for (const type of this.REPAIR_PRIORITY) {
+      if (canRepairType(type)) {
+        for (const s of starshipsByType[type]) {
+          if (s.health < this.maxStrength(s)) {
+            damagedEligibleStarShips.push(s);
+          }
+        }
+      }
+    }
+    if (damagedEligibleStarShips.length === 0) {
+      return 0;
+    }
+
+    // the planet's repair capacity limits how much can be repaired this tick
+    maxStrengthToRepair = Math.min(
+      maxStrengthToRepair,
+      this.getPlanetRepairCapacityPerCycle(planet, owner) * cyclesElapsed,
+    );
+
+    for (const s of damagedEligibleStarShips) {
+      if (maxStrengthToRepair <= 0) {
+        break;
+      }
       // ships should only be able to repair at most 50% of their base strength per turn
       const maxToRepairForShip = this.getStarshipTypeBaseStrength(s.type) * 0.5 * cyclesElapsed;
       amountRepaired = this.repairStarShip(s, Math.min(maxToRepairForShip, maxStrengthToRepair));
       totalStrengthRepaired += amountRepaired;
       maxStrengthToRepair -= amountRepaired;
-      if (maxStrengthToRepair <= 0) {
-        break;
-      }
     }
 
     return totalStrengthRepaired;

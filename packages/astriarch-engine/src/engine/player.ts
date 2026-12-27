@@ -676,18 +676,23 @@ export class Player {
         //charge the user a bit for repairing the fleets
         //i.e. 2 gold per 3 damage, 1 ore per 2 damage, 1 iridium per 4 damage
         const maxStrengthToRepair = Math.min(
-          Math.floor((totalResources.energy / 2) * 3),
-          Math.floor(totalResources.ore * 2),
-          Math.floor(totalResources.iridium * 4),
+          (totalResources.energy / 2) * 3,
+          totalResources.ore * 2,
+          totalResources.iridium * 4,
         );
 
-        const totalStrengthRepaired = Fleet.repairPlanetaryFleet(p, maxStrengthToRepair, cyclesElapsed);
+        const totalStrengthRepaired = Fleet.repairPlanetaryFleet(p, mainPlayer, maxStrengthToRepair, cyclesElapsed);
         if (totalStrengthRepaired > 0) {
-          const energyCost = Math.floor((totalStrengthRepaired * 2) / 3);
-          const oreCost = Math.floor(totalStrengthRepaired / 2);
-          const iridiumCost = Math.floor(totalStrengthRepaired / 4);
+          // not rounded: small per-tick repairs would otherwise round down to free
+          const energyCost = (totalStrengthRepaired * 2) / 3;
+          const oreCost = totalStrengthRepaired / 2;
+          const iridiumCost = totalStrengthRepaired / 4;
           if (energyCost || oreCost || iridiumCost) {
             Planet.spendResources(grid, mainPlayer, mainPlayerOwnedPlanets, p, energyCost, 0, oreCost, iridiumCost);
+            // keep the pool current so later planets size their repairs against what is left
+            totalResources.energy -= energyCost;
+            totalResources.ore -= oreCost;
+            totalResources.iridium -= iridiumCost;
             resourcesAutoSpent.energy += energyCost;
             resourcesAutoSpent.ore += oreCost;
             resourcesAutoSpent.iridium += iridiumCost;
@@ -711,7 +716,7 @@ export class Player {
           data: {
             amount: totalResourcesSpent,
             resourceType: 'resources',
-            reason: `Fleet repairs (${resourcesAutoSpent.energy}E/${resourcesAutoSpent.ore}O/${resourcesAutoSpent.iridium}I)`,
+            reason: `Fleet repairs (${resourcesAutoSpent.energy.toFixed(1)}E/${resourcesAutoSpent.ore.toFixed(1)}O/${resourcesAutoSpent.iridium.toFixed(1)}I)`,
           },
         };
         notifications.push(resourcesAutoSpentNotification);
