@@ -73,6 +73,7 @@
 	});
 
 	const MAIN_NAVIGATION_CONTEXT = 'main-navigation';
+	// These keys win over every view's hotkeys, so no view may use E, F, R, T or C
 	const MAIN_NAVIGATION_PRIORITY = 100;
 
 	let navigationItems: Array<{

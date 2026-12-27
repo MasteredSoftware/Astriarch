@@ -328,10 +328,11 @@
 		{#if currentSelectedPlanet}
 			<div class={$layoutMode === 'landscape' ? 'flex flex-col gap-3' : 'flex gap-3'}>
 				<!-- Waypoint Buttons - only show when planet and destination are selected -->
+				<!-- Not C, E, F, R or T: the main tabs take those first (Activity is C) -->
 				{#if currentSelectedPlanet?.waypointBoundingHexMidPoint}
 					<Button
 						label="Clear Waypoint"
-						hotkey="c"
+						hotkey="l"
 						hotkeyContext="fleet-command"
 						variant="danger"
 						size="md"
