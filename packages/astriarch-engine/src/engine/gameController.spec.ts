@@ -110,7 +110,7 @@ describe('GameController', () => {
       expect(clientModel.currentCycle).toBeCloseTo(startCycle + 6000 / msPerCycle);
     });
 
-    it('advanceClientGameClock() reports the cycle\'s repair spending once, when the cycle ends', () => {
+    it("advanceClientGameClock() reports the cycle's repair spending once, when the cycle ends", () => {
       const { gameModel } = startNewTestGame();
       const clientModel = ClientGameModel.constructClientGameModel(gameModel.modelData, 'me');
       const player = clientModel.mainPlayer;
@@ -140,7 +140,7 @@ describe('GameController', () => {
       expect(player.lastTurnRepairSpend).toEqual({ energy: 0, ore: 0, iridium: 0 });
     });
 
-    it('advanceClientGameClock() reports the cycle\'s food shipping once, when the cycle ends', () => {
+    it("advanceClientGameClock() reports the cycle's food shipping once, when the cycle ends", () => {
       const { gameModel } = startNewTestGame();
       const clientModel = ClientGameModel.constructClientGameModel(gameModel.modelData, 'me');
       const player = clientModel.mainPlayer;
