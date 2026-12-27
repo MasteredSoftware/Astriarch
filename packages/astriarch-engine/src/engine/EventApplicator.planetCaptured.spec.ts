@@ -12,6 +12,7 @@ import { GameController } from './gameController';
 import { ClientEvent, ClientEventType, PlanetCapturedEvent } from './GameCommands';
 import { Grid } from './grid';
 import { Player } from './player';
+import { calculateFleetCompositionHash } from '../utils/stateChecksum';
 
 const PLAYER_ID = 'me';
 
@@ -124,5 +125,35 @@ describe('EventApplicator PLANET_CAPTURED with several fleets arriving', () => {
     const rehashed = structuredClone(landed);
     Fleet.recalculateFleetCompositionHash(rehashed);
     expect(landed.compositionHash).toBe(rehashed.compositionHash);
+  });
+
+  it("matches the server's planet fleet after the server lands fleet B a tick later", () => {
+    // On the server fleet B is still 1.5 steps out: it arrives on tick 2, not with fleet A on tick 1.
+    fleetB.parsecsToDestination = Fleet.getSpeed(serverPlayer) * 1.5;
+
+    // Server tick 1: only fleet A arrives and captures the planet.
+    const tickOneArrivals = tick(ClientGameModel.constructClientGameModel(gameModel.modelData, PLAYER_ID));
+    expect(tickOneArrivals.map((f) => f.id)).toEqual([1]);
+    const events = GameController.resolvePlanetaryConflicts(gameModel, serverPlayer, tickOneArrivals);
+    for (const event of structuredClone(events) as ClientEvent[]) {
+      if (event.affectedPlayerIds.includes(PLAYER_ID)) {
+        EventApplicator.applyEvent(client, event, grid);
+      }
+    }
+
+    // Server tick 2: fleet B arrives at the planet the player now owns and lands without an event.
+    const tickTwoArrivals = tick(ClientGameModel.constructClientGameModel(gameModel.modelData, PLAYER_ID));
+    expect(tickTwoArrivals).toEqual([]);
+    expect(serverPlayer.fleetsInTransit).toEqual([]);
+
+    expect(client.mainPlayer.fleetsInTransit).toEqual([]);
+    // The server lands fleet B without recalculating the stored hash, so compare hashes of the ship ids,
+    // as the per-planet ships checksum check does.
+    const sortedShipIds = (planet: PlanetData) => planet.planetaryFleet.starships.map((s) => s.id).sort();
+    const clientIds = sortedShipIds(client.mainPlayerOwnedPlanets[targetPlanet.id]);
+    const serverIds = sortedShipIds(targetPlanet);
+    expect(clientIds).toEqual(serverIds);
+    expect(serverIds).toHaveLength(5);
+    expect(calculateFleetCompositionHash(clientIds)).toBe(calculateFleetCompositionHash(serverIds));
   });
 });

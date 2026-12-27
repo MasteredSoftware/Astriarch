@@ -546,11 +546,6 @@ export class EventApplicator {
   }
 
   /**
-   * Remove a fleet from the player's fleetsInTransit by fleet ID.
-   * Called when the server confirms conflict resolution (PLANET_CAPTURED, FLEET_ATTACK_FAILED, etc.)
-   * so the fleet that was kept in transit awaiting confirmation can be cleaned up.
-   */
-  /**
    * Removes the main player's fleets awaiting conflict resolution at `planet` from fleetsInTransit
    * and lands them on it. Ships the server already merged into the planet's fleet are not added
    * again; ships it has not (the server's fleet arrives on a later tick) are, as the server will
@@ -580,6 +575,11 @@ export class EventApplicator {
     }
   }
 
+  /**
+   * Remove a fleet from the player's fleetsInTransit by fleet ID.
+   * Called when the server confirms conflict resolution (PLANET_CAPTURED, FLEET_ATTACK_FAILED, etc.)
+   * so the fleet that was kept in transit awaiting confirmation can be cleaned up.
+   */
   private static removeFleetFromTransit(clientModel: ClientModelData, fleetId: number): void {
     const index = clientModel.mainPlayer.fleetsInTransit.findIndex((f) => f.id === fleetId);
     if (index >= 0) {
