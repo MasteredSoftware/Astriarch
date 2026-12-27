@@ -165,6 +165,11 @@ export class GameController {
    * (food shipping, fleet repairs) and resets the counters. Runs on the server for every
    * player and on the client for its own player, since clients generate their own
    * notifications (the server only broadcasts events).
+   *
+   * A full state sync (GAME_STATE_UPDATE) that lands within network latency of a cycle
+   * boundary replaces `currentCycle` and these counters, so the client can drop or repeat
+   * that cycle's report. Only the notification is affected; the spend is charged on the
+   * server model.
    */
   public static endCycleForPlayer(p: PlayerData): ClientNotification[] {
     const notifications: ClientNotification[] = [];

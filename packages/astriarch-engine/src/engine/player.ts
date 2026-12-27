@@ -692,7 +692,7 @@ export class Player {
             totalResources.energy -= energyCost;
             totalResources.ore -= oreCost;
             totalResources.iridium -= iridiumCost;
-            // reported once per cycle by GameController.handleCycleAdvancement
+            // reported once per cycle by GameController.endCycleForPlayer
             // (saved games from before this field existed lack it)
             mainPlayer.lastTurnRepairSpend ??= { energy: 0, ore: 0, iridium: 0 };
             mainPlayer.lastTurnRepairSpend.energy += energyCost;
