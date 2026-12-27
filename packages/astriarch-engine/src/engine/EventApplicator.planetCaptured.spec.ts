@@ -12,7 +12,6 @@ import { GameController } from './gameController';
 import { ClientEvent, ClientEventType, PlanetCapturedEvent } from './GameCommands';
 import { Grid } from './grid';
 import { Player } from './player';
-import { calculateFleetCompositionHash } from '../utils/stateChecksum';
 
 const PLAYER_ID = 'me';
 
@@ -147,13 +146,12 @@ describe('EventApplicator PLANET_CAPTURED with several fleets arriving', () => {
     expect(serverPlayer.fleetsInTransit).toEqual([]);
 
     expect(client.mainPlayer.fleetsInTransit).toEqual([]);
-    // The server lands fleet B without recalculating the stored hash, so compare hashes of the ship ids,
-    // as the per-planet ships checksum check does.
+    // The server lands fleet B without recalculating the stored hash, so compare ship ids,
+    // which is what the per-planet ships checksum check hashes.
     const sortedShipIds = (planet: PlanetData) => planet.planetaryFleet.starships.map((s) => s.id).sort();
     const clientIds = sortedShipIds(client.mainPlayerOwnedPlanets[targetPlanet.id]);
     const serverIds = sortedShipIds(targetPlanet);
     expect(clientIds).toEqual(serverIds);
     expect(serverIds).toHaveLength(5);
-    expect(calculateFleetCompositionHash(clientIds)).toBe(calculateFleetCompositionHash(serverIds));
   });
 });
