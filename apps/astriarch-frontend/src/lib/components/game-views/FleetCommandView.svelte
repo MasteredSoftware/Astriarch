@@ -422,7 +422,7 @@
 				{#each shipTypeTabs as tab (tab.type)}
 					<ToggleButton
 						variant="underline"
-						class="compact:h-11! compact:w-auto compact:shrink-0 compact:px-3 mr-1 w-[200px]"
+						class="touch:h-11! compact:w-auto compact:shrink-0 compact:px-3 mr-1 w-[200px]"
 						selected={selectedShipType === tab.type}
 						onclick={() => {
 							selectedShipType = tab.type;

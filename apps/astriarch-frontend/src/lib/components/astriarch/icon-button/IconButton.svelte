@@ -84,6 +84,21 @@
 		color: #fff;
 	}
 
+	/* Touch sizing (the touch: variant in app.css): steppers become 44px tap targets */
+	:global([data-compact]) .variant-boxed {
+		width: 2.75rem;
+		height: 2.75rem;
+		font-size: 18px;
+	}
+
+	@media (pointer: coarse) {
+		.variant-boxed {
+			width: 2.75rem;
+			height: 2.75rem;
+			font-size: 18px;
+		}
+	}
+
 	.variant-boxed:hover:not(:disabled) {
 		background-color: #64748b; /* slate-500 */
 	}

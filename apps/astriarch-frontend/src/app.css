@@ -33,6 +33,16 @@
 @custom-variant compact (&:where([data-compact] *));
 @custom-variant layout-landscape (&:where([data-layout='landscape'] *));
 @custom-variant layout-portrait (&:where([data-layout='portrait'] *));
+/* touch: tap-target sizing (44px). Compact layouts, or any touch-first device such as an
+   iPad in landscape (not compact). Mouse desktops are unchanged. Use compact: for layout. */
+@custom-variant touch {
+	&:where([data-compact] *) {
+		@slot;
+	}
+	@media (pointer: coarse) {
+		@slot;
+	}
+}
 
 /* Compact: dialogs (z-50) go above the game header and nav (z-100). On desktop they
    don't overlap, and the desktop baselines keep the header undimmed. */

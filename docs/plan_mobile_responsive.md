@@ -110,7 +110,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [ ] Phase 4: Layout fixes
   - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
   - [ ] Area 2: canvas overlays
-  - [ ] Area 3: main views. Fleets done (2026-12-28); Planets, Research, Trading and Activity are next
+  - [ ] Area 3: main views. Fleets, Research and Planets done (2026-12-28); Trading and Activity are next
   - [x] Area 4: dialogs and modals (2026-12-28)
   - [ ] Area 5: lobby, game options, home
 - [ ] Phase 5: Touch input
@@ -151,6 +151,22 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship-type tabs are 44px, sized to their labels, and scroll sideways.
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
+
+- 2026-12-28 (Phase 4, area 3: Research and Planets):
+  - **`touch:` variant** (app.css): tap-target sizing (44px) applies in compact layouts _or_ under `pointer: coarse`. That covers iPads in landscape, which aren't compact. Mouse desktops are unchanged. Use `compact:` for layout and `touch:` for target size. The dialog buttons and close, the fleet type tabs, the steppers and the Build Last Ship checkbox now use it.
+  - **Research allocation bars** ([AllocationBar.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/allocation-bar/AllocationBar.svelte)): each row was 20 separate 16×48px buttons, now it's one `role="slider"`.
+    - Tap a segment, or drag along the row. The drag is previewed and sent once on release, so there's one WebSocket message per drag. Arrow keys, Home and End step it from the keyboard.
+    - `touch-action: pan-y` keeps vertical swipes scrolling the panel.
+    - The segments are decoration, `flex-1 max-w-4`, so they're 16px exactly as before when there's room (desktop baselines unchanged) and stretch or shrink to the row otherwise.
+    - The segment glow moved from ResearchLabView's scoped CSS into the component.
+  - **Research layout** (compact): the sections stack, and the tile groups wrap instead of sitting 64px apart in a fixed 220px row. The advantage/disadvantage dropdowns stack.
+  - **Planets** (compact): the header wraps (no more one word per line on "Pop: 2 | Max: 9"). The three columns stack and the whole view scrolls; in phone landscape each column used to get a third of a short panel. Steppers (`IconButton variant="boxed"`) are 44px under `touch:` sizing.
+
+#### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
+
+- Errors per screen: Research went from 42–45 to 2–3 on every device, desktop included (one slider target instead of 20). Planets on phones went from 9–20 to 2–3; on iPad landscape, from 10 to 3.
+- Totals: iPhone SE 96 → 41 errors, iPhone 15 landscape 111 → 45, iPad Mini landscape 88 → 40.
+- The steppers, the checkbox and the dialog close button are still under 44px on mouse-only desktop, on purpose.
 
 #### Phase 4 areas 4 and 3 (Fleets) audit (2026-12-28)
 

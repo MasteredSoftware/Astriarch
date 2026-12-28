@@ -295,7 +295,7 @@
 							<Button
 								variant="outline"
 								onclick={onCancel}
-								class="astriarch-btn-secondary font-orbitron compact:min-h-11 border-slate-500 bg-transparent text-sm font-extrabold tracking-widest text-white/80 uppercase hover:bg-white/10 hover:text-white"
+								class="astriarch-btn-secondary font-orbitron touch:min-h-11 border-slate-500 bg-transparent text-sm font-extrabold tracking-widest text-white/80 uppercase hover:bg-white/10 hover:text-white"
 							>
 								{cancelButtonText}
 							</Button>
@@ -304,7 +304,7 @@
 						{#if onSave}
 							<Button
 								onclick={onSave}
-								class="astriarch-btn-primary font-orbitron compact:min-h-11 border-none bg-gradient-to-r from-cyan-500 to-cyan-400 text-sm font-extrabold tracking-widest text-slate-900 uppercase shadow-lg shadow-cyan-500/25 hover:from-cyan-400 hover:to-cyan-300"
+								class="astriarch-btn-primary font-orbitron touch:min-h-11 border-none bg-gradient-to-r from-cyan-500 to-cyan-400 text-sm font-extrabold tracking-widest text-slate-900 uppercase shadow-lg shadow-cyan-500/25 hover:from-cyan-400 hover:to-cyan-300"
 							>
 								{saveButtonText}
 							</Button>
@@ -377,7 +377,7 @@
 		transform: scale(1.1);
 	}
 
-	/* Compact: a 44px close target (the icon is 16px) */
+	/* Touch sizing (compact or coarse pointer): a 44px close target (the icon is 16px) */
 	:global([data-compact] .astriarch-modal [data-dialog-close]) {
 		top: 0.25rem;
 		right: 0.25rem;
@@ -386,6 +386,18 @@
 		height: 2.75rem;
 		align-items: center;
 		justify-content: center;
+	}
+
+	@media (pointer: coarse) {
+		:global(.astriarch-modal [data-dialog-close]) {
+			top: 0.25rem;
+			right: 0.25rem;
+			display: flex;
+			width: 2.75rem;
+			height: 2.75rem;
+			align-items: center;
+			justify-content: center;
+		}
 	}
 
 	/* Custom button styling for SVG modal to make them flexible */
