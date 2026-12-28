@@ -554,7 +554,6 @@ export class EventApplicator {
   private static landFleetsAwaitingConflictResolution(clientModel: ClientModelData, planet: PlanetData): void {
     const { mainPlayer } = clientModel;
     const landedShipIds = new Set(planet.planetaryFleet.starships.map((s) => s.id));
-    let shipsAdded = false;
     mainPlayer.fleetsInTransit = mainPlayer.fleetsInTransit.filter((f) => {
       if (
         !f.awaitingConflictResolution ||
@@ -563,16 +562,12 @@ export class EventApplicator {
       ) {
         return true;
       }
-      const newShips = f.starships.filter((s) => !landedShipIds.has(s.id));
-      if (newShips.length) {
-        planet.planetaryFleet.starships.push(...newShips);
-        shipsAdded = true;
+      f.starships = f.starships.filter((s) => !landedShipIds.has(s.id));
+      if (f.starships.length) {
+        Fleet.landFleet(planet.planetaryFleet, f);
       }
       return false;
     });
-    if (shipsAdded) {
-      Fleet.recalculateFleetCompositionHash(planet.planetaryFleet);
-    }
   }
 
   /**

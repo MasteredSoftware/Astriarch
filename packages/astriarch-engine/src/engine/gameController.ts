@@ -363,7 +363,6 @@ export class GameController {
       if (planetOwner && planetOwner.id === player.id) {
         // Player already owns this planet, just merge the fleet without battle
         Fleet.landFleet(destinationPlanet.planetaryFleet, playerFleet);
-        Fleet.recalculateFleetCompositionHash(destinationPlanet.planetaryFleet);
         continue; // Skip to next fleet
       }
 

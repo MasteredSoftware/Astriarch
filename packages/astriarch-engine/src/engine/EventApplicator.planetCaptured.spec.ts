@@ -146,12 +146,14 @@ describe('EventApplicator PLANET_CAPTURED with several fleets arriving', () => {
     expect(serverPlayer.fleetsInTransit).toEqual([]);
 
     expect(client.mainPlayer.fleetsInTransit).toEqual([]);
-    // The server lands fleet B without recalculating the stored hash, so compare ship ids,
-    // which is what the per-planet ships checksum check hashes.
+    // Client and server must hold the same ships, and the same stored hash (the full client-model checksum reads it).
     const sortedShipIds = (planet: PlanetData) => planet.planetaryFleet.starships.map((s) => s.id).sort();
     const clientIds = sortedShipIds(client.mainPlayerOwnedPlanets[targetPlanet.id]);
     const serverIds = sortedShipIds(targetPlanet);
     expect(clientIds).toEqual(serverIds);
     expect(serverIds).toHaveLength(5);
+    expect(client.mainPlayerOwnedPlanets[targetPlanet.id].planetaryFleet.compositionHash).toBe(
+      targetPlanet.planetaryFleet.compositionHash,
+    );
   });
 });

@@ -661,6 +661,8 @@ export class Fleet {
 
     // merge fleet
     planetaryFleet.starships = planetaryFleet.starships.concat(landingFleet.starships);
+    // Keep the stored hash current so client and server agree whichever side lands the fleet
+    Fleet.recalculateFleetCompositionHash(planetaryFleet);
   };
 
   /**
