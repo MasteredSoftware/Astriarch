@@ -109,7 +109,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [x] Phase 3: Layout decisions and breakpoints (safe areas moved to Phase 5, see the decisions log)
 - [ ] Phase 4: Layout fixes
   - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
-  - [ ] Area 2: canvas overlays
+  - [x] Area 2: canvas overlays (2026-12-28)
   - [x] Area 3: main views (2026-12-28)
   - [x] Area 4: dialogs and modals (2026-12-28)
   - [ ] Area 5: lobby, game options, home
@@ -152,6 +152,15 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
 
+- 2026-12-28 (Phase 4, area 2: canvas overlays):
+  - The overlays moved into one component, [CanvasOverlays.svelte](../apps/astriarch-frontend/src/lib/components/galaxy/CanvasOverlays.svelte), shared by the landscape and portrait branches of `+page.svelte`. Outside compact it renders the original markup (desktop baselines unchanged).
+  - In compact layouts there is one row along the top and one along the bottom of the canvas, so nothing stacks over the map:
+    - **Planet card**: folds to a 44px chip with the planet's name, closed by default; tap it to open the full card, which scrolls and stops above the event log.
+    - **Task notifications**: one 44px icon button per task type, in a row at the top right, with a planet count when several planets share it. A tap steps to the next planet, as the full card does; the per-planet list is left out.
+    - **Event log**: spans the bottom, collapsed by default (a stored choice still wins). Under `touch:` its See all, toggle and entries are 44px tall, and the open list is `max-h-36`.
+    - **Zoom %** is hidden in compact. The **"Mouse wheel: zoom · Drag: pan"** hint is hidden in compact and on touch devices, where it was wrong.
+  - The top row is `pointer-events-none` with only its panels catching taps, so the gaps between them still pan and select on the map.
+
 - 2026-12-28 (Phase 4, area 3: Research and Planets):
   - **`touch:` variant** (app.css): tap-target sizing (44px) applies in compact layouts _or_ under `pointer: coarse`. That covers iPads in landscape, which aren't compact. Mouse desktops are unchanged. Use `compact:` for layout and `touch:` for target size. The dialog buttons and close, the fleet type tabs, the steppers and the Build Last Ship checkbox now use it.
   - **Research allocation bars** ([AllocationBar.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/allocation-bar/AllocationBar.svelte)): each row was 20 separate 16×48px buttons, now it's one `role="slider"`.
@@ -172,7 +181,15 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - Errors per screen: Trading 22–25 → 2–3 on every device; Activity 6–8 → 2–3 on touch devices.
 - Totals: iPhone SE 15 errors (96 before Phase 4 area 3), iPhone 15 landscape 20, iPad Mini 12, iPad Mini landscape 17, desktop 1280 28.
 - Every game screen is now at 2–3 errors on touch devices. Most of what's left is the event log controls shared by all of them (area 2).
-- Next, area 2: the overlays on the canvas. In phone landscape the task notification ("Build Queue Empty") covers the nav tabs. The Events controls are small, and the planet card, toast, hint and event log stack over the map in portrait.
+- Next was area 2 (done below).
+
+#### Phase 4 area 2 (canvas overlays) audit (2026-12-28)
+
+- Every game screen (Planets, Fleets, Research, Trading, Activity) now has 0 errors on every touch device (was 2–3, all from the event log controls).
+- Totals: iPhone SE, iPhone 15 and iPhone 15 landscape 5 errors each; Pixel 7, both iPads 2. All of these are the lobby and game options (area 5).
+- Desktop 1280 is unchanged at 28 (mouse sizes kept on purpose).
+- One warning is a false positive: in phone landscape, when the nav strip has scrolled sideways, the off-screen Planets tab's centre lands on the canvas.
+- Next: area 5 (lobby, game options, home).
 
 #### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
 

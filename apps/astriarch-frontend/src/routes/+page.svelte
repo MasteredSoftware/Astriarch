@@ -30,8 +30,7 @@
 		Text
 	} from '#lib/components/astriarch/index.ts';
 	import NotificationItem from '#lib/components/astriarch/notification/NotificationItem.svelte';
-	import TaskNotificationPanel from '#lib/components/astriarch/notification/TaskNotificationPanel.svelte';
-	import EventLog from '#lib/components/astriarch/notification/EventLog.svelte';
+	import CanvasOverlays from '#lib/components/galaxy/CanvasOverlays.svelte';
 	import { selectToasts } from '#lib/components/astriarch/notification/eventLog.ts';
 	import { Logo } from '#lib/components/atoms/index.ts';
 
@@ -41,7 +40,6 @@
 	import ResearchLabView from '#lib/components/game-views/ResearchLabView.svelte';
 	import TradingCenterView from '#lib/components/game-views/TradingCenterView.svelte';
 	import ActivityView from '#lib/components/game-views/ActivityView.svelte';
-	import PlanetInfoPanel from '#lib/components/game-views/PlanetInfoPanel.svelte';
 	import GameOverModal from '#lib/components/game/GameOverModal.svelte';
 	import GamePausedModal from '#lib/components/game/GamePausedModal.svelte';
 	import PlayerEliminatedModal from '#lib/components/modals/PlayerEliminatedModal.svelte';
@@ -423,22 +421,8 @@
 							{/if}
 						</div>
 
-						<!-- Info Panel - Top Left -->
-						<div
-							class="absolute top-4 left-4 z-20 max-h-80 max-w-48 overflow-y-auto rounded-lg border border-cyan-500/30 bg-black/80 backdrop-blur-sm"
-						>
-							<PlanetInfoPanel />
-						</div>
-
-						<!-- Task Notifications Panel - Top Right of canvas (not overlapping sidebar) -->
-						<div class="absolute top-4 right-4 z-20">
-							<TaskNotificationPanel />
-						</div>
-
-						<!-- Event Log - Bottom Left of canvas -->
-						<div class="absolute bottom-4 left-4 z-20 max-w-[calc(100%-2rem)]">
-							<EventLog />
-						</div>
+						<!-- Planet card, task notifications, event log -->
+						<CanvasOverlays />
 					</div>
 
 					<!-- Right Sidebar with Navigation and View Panel -->
@@ -486,26 +470,8 @@
 							{/if}
 						</div>
 
-						<!-- Info Panel - Top Left -->
-						<div
-							class="absolute top-4 left-4 z-20 max-h-80 max-w-48 overflow-y-auto rounded-lg border border-cyan-500/30 bg-black/80 backdrop-blur-sm"
-						>
-							<PlanetInfoPanel />
-						</div>
-
-						<!-- Task Notifications Panel - Top Right -->
-						<div class="absolute top-4 right-4 z-20">
-							<TaskNotificationPanel />
-						</div>
-
-						<!-- Event Log - just above the bottom-half view panel -->
-						<div
-							class="absolute left-4 z-20 max-w-[calc(100%-2rem)]"
-							style="bottom: calc(50% + 1.5rem);"
-						>
-							<!-- Collapsed by default: the canvas is only half the screen here -->
-							<EventLog defaultCollapsed />
-						</div>
+						<!-- Planet card, task notifications, event log (above the bottom-half view panel) -->
+						<CanvasOverlays portrait />
 
 						<!-- Overlay Panels for different views -->
 						{#if $currentView === 'fleet'}
