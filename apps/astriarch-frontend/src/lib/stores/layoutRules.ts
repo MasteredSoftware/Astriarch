@@ -24,7 +24,11 @@ export const SIDEBAR_MEDIUM_MIN_WIDTH = 1024;
 export const COMPACT_MAX_WIDTH = 1024; // exclusive
 export const COMPACT_MAX_HEIGHT = 500; // exclusive
 
-export const HEADER_HEIGHT = 80; // Approximate header height
+/** The full header (logo + the fixed 1030px resource bar) needs this much room. */
+export const FULL_HEADER_MIN_WIDTH = 1280;
+export const FULL_HEADER_MIN_HEIGHT = 500;
+export const HEADER_HEIGHT = 80; // Approximate full header height
+export const HEADER_HEIGHT_COMPACT = 48; // One-line header: 44px tap targets
 export const PANEL_MARGIN = 16; // Margin around panels (mx-4 = 16px)
 export const BOTTOM_NAV_HEIGHT = 48; // Height of the portrait bottom navigation bar
 
@@ -32,6 +36,9 @@ export interface Layout {
 	mode: LayoutMode;
 	/** Phone-sized viewport: either dimension is small. */
 	compact: boolean;
+	/** The full desktop header; otherwise the one-line compact header. */
+	fullHeader: boolean;
+	headerHeight: number;
 	canvasWidth: number;
 	canvasHeight: number;
 	sidebarWidth: number;
@@ -56,16 +63,20 @@ export function sidebarWidthFor(width: number): number {
 export function computeLayout(width: number, height: number): Layout {
 	const mode = layoutModeFor(width, height);
 	const compact = width < COMPACT_MAX_WIDTH || height < COMPACT_MAX_HEIGHT;
+	const fullHeader = width >= FULL_HEADER_MIN_WIDTH && height >= FULL_HEADER_MIN_HEIGHT;
+	const headerHeight = fullHeader ? HEADER_HEIGHT : HEADER_HEIGHT_COMPACT;
 
 	if (mode === 'landscape') {
 		const sidebarWidth = sidebarWidthFor(width);
 		return {
 			mode,
 			compact,
+			fullHeader,
+			headerHeight,
 			canvasWidth: width - sidebarWidth - PANEL_MARGIN * 2,
-			canvasHeight: height - HEADER_HEIGHT - PANEL_MARGIN * 2,
+			canvasHeight: height - headerHeight - PANEL_MARGIN * 2,
 			sidebarWidth,
-			sidebarHeight: height - HEADER_HEIGHT - PANEL_MARGIN * 2,
+			sidebarHeight: height - headerHeight - PANEL_MARGIN * 2,
 			hasBottomNav: false,
 			panelPosition: 'right'
 		};
@@ -73,8 +84,10 @@ export function computeLayout(width: number, height: number): Layout {
 	return {
 		mode,
 		compact,
+		fullHeader,
+		headerHeight,
 		canvasWidth: width - PANEL_MARGIN * 2,
-		canvasHeight: (height - HEADER_HEIGHT - BOTTOM_NAV_HEIGHT) * 0.5, // 50% for canvas
+		canvasHeight: (height - headerHeight - BOTTOM_NAV_HEIGHT) * 0.5, // 50% for canvas
 		sidebarWidth: 0,
 		sidebarHeight: 0,
 		hasBottomNav: true,

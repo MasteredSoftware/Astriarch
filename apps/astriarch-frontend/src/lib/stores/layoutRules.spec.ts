@@ -41,6 +41,22 @@ describe('layoutRules', () => {
 		expect(layoutModeFor(0, 0)).toBe('portrait');
 	});
 
+	it.each([
+		[1920, 1080, true, 80],
+		[1280, 720, true, 80],
+		[1279, 720, false, 48],
+		[1194, 834, false, 48],
+		[1600, 499, false, 48],
+		[393, 852, false, 48]
+	])('%ix%i: full header %s, %ipx', (w, h, full, headerHeight) => {
+		const layout = computeLayout(w, h);
+		expect(layout.fullHeader).toBe(full);
+		expect(layout.headerHeight).toBe(headerHeight);
+		expect(layout.canvasHeight).toBe(
+			layout.mode === 'landscape' ? h - headerHeight - 32 : (h - headerHeight - 48) * 0.5
+		);
+	});
+
 	it('steps the sidebar width at 1024 and 1280', () => {
 		expect(sidebarWidthFor(1023)).toBe(320);
 		expect(sidebarWidthFor(1024)).toBe(480);

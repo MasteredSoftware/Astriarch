@@ -10,12 +10,14 @@
 
 	interface Props {
 		disabled?: boolean;
+		/** Compact header: 44px button, popup aligned to the button's right edge */
+		compact?: boolean;
 		class?: string;
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		[key: string]: any;
 	}
 
-	let { disabled = false, class: className, ...restProps }: Props = $props();
+	let { disabled = false, compact = false, class: className, ...restProps }: Props = $props();
 
 	let showSpeedPanel = $state(false);
 	let buttonElement: HTMLElement;
@@ -71,6 +73,7 @@
 	<TopOverviewButton
 		onclick={handleSpeedClick}
 		{disabled}
+		wide={compact}
 		title="Game Speed: {$currentGameSpeedNumber}"
 	>
 		<!-- Clock icon with speed number -->
@@ -83,7 +86,7 @@
 
 	<!-- Speed Control Panel -->
 	{#if showSpeedPanel}
-		<div class="absolute left-0 z-50">
+		<div class="absolute z-50 {compact ? 'right-0' : 'left-0'}">
 			<div class="speed-panel">
 				<div class="speed-panel-content">
 					<label for="speed-slider" class="speed-label">

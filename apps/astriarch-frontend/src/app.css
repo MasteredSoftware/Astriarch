@@ -35,6 +35,9 @@
 @custom-variant layout-portrait (&:where([data-layout='portrait'] *));
 
 :root {
+	/* Set from layoutRules.ts by +layout.svelte; these are the full-layout defaults */
+	--header-height: 80px;
+	--sidebar-width: 600px;
 	--radius: 0.625rem;
 	--background: oklch(1 0 0);
 	--foreground: oklch(0.13 0.028 261.692);

@@ -108,6 +108,11 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [x] Phase 2: Device screenshot audit: `e2e/audit/` (checks.ts, device-audit.spec.ts, report.mjs). The screen walk is shared with Phase 1 (`e2e/helpers/screenWalk.ts`). The first findings are below.
 - [x] Phase 3: Layout decisions and breakpoints (safe areas moved to Phase 5, see the decisions log)
 - [ ] Phase 4: Layout fixes
+  - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
+  - [ ] Area 2: canvas overlays
+  - [ ] Area 3: main views
+  - [ ] Area 4: dialogs and modals
+  - [ ] Area 5: lobby, game options, home
 - [ ] Phase 5: Touch input
 - [ ] Phase 6: Mobile regression tests
 
@@ -123,13 +128,28 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - Game view heights use `100dvh` (same as `100vh` on desktop; follows the mobile address bar).
   - Nav: the slanted SVG tabs stay wherever they fit at full size (the 600px sidebar, and wide portrait). Anywhere narrower, `NavigationController` switches to a flat strip of 44px buttons with 12px labels, which scrolls sideways and keeps the selected tab in view. It measures its own width (`bind:clientWidth`), so there's no polling.
   - Safe areas (`viewport-fit=cover`, `env(safe-area-inset-*)`): deferred to Phase 5. They change nothing in Chromium emulation, so they need WebKit or a real iPhone to verify.
-  - Proposed for Phase 4, not yet decided: in `compact`, a one-line header (the 80px header is 23% of a phone landscape screen), with the planet info card and event log collapsed by default. The portrait bottom panel stays at 50% until those overlays are fixed.
+  - Proposed for Phase 4, not yet decided: in `compact`, the planet info card and event log collapsed by default. The portrait bottom panel stays at 50% until those overlays are fixed.
+- 2026-12-28 (Phase 4, area 1): Header.
+  - The full header (logo + the fixed ~1030px TopOverview bar) is kept unchanged at width ≥ 1280 and height ≥ 500 (`layoutRules.fullHeader`).
+  - Below that, `CompactTopOverview` renders a one-line, 48px header: stardate, a resource row that scrolls sideways when it runs out of room, a running/paused dot, and Volume/Speed/Exit as 44px buttons that never shrink. The popups align to the right edge (`compact` prop).
+  - Heights use `--header-height` (80 / 48) from the layout rules.
+  - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
 
 - 2026-12-27 (Phase 1): At 1280×720 the galaxy canvas fills only the middle of its area (the stage is smaller than the container). The "Mouse wheel: zoom · Drag: pan" hint is partly covered by the build-queue toast. On touch devices, that hint is also wrong.
 - 2026-12-27 (Phase 1): Snapshot determinism needed a paused browser clock and masks for decimal resource amounts. The server's 10s game clock can push state while the browser clock is paused.
 - 2026-12-27 (Phase 1/2): The lobby list came from whatever the test DB held (stale "New Game" entries). The screen walk now rewrites LIST_GAMES/GAME_LIST_UPDATED to a fixed list (`routeWebSocket`) and pins locale and time zone.
+
+#### Phase 4 area 1 audit (2026-12-28)
+
+- The walk has no failed steps on any device. Exit can be reached everywhere.
+- Desktop 1280 no longer scrolls sideways.
+- Canvas height, Planets tab: iPhone 15 landscape 263px (was 231); iPad Mini landscape 688 (was 656).
+- Next, by audit errors:
+  - Area 4: the exit dialog is taller than phone landscape (Cancel can't be reached), and the header covers the dialog's title.
+  - Area 3: Fleets controls on phones, the research allocation bars, the worker ± buttons, the Activity chat input on phones.
+  - Area 2: Events "See all", the toggle and the entries are small.
 
 #### Phase 3 audit (2026-12-28)
 

@@ -9,12 +9,13 @@
 	let { children } = $props();
 
 	// Expose the layout to CSS (the compact:/layout-* variants in app.css and
-	// --sidebar-width), on <html> so portalled dialogs see it too.
+	// --sidebar-width, --header-height), on <html> so portalled dialogs see it too.
 	$effect(() => {
 		const root = document.documentElement;
 		root.dataset['layout'] = $layout.mode;
 		root.toggleAttribute('data-compact', $layout.compact);
 		root.style.setProperty('--sidebar-width', `${$layout.sidebarWidth}px`);
+		root.style.setProperty('--header-height', `${$layout.headerHeight}px`);
 	});
 
 	onMount(() => {

@@ -20,7 +20,8 @@
 
 	import { currentView, navigationActions, type GameView } from '#lib/stores/navigationStore.ts';
 	import { audioActions, currentAudioPhase } from '#lib/stores/audioStore.ts';
-	import { layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import { layout, layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import CompactTopOverview from '#lib/components/astriarch/top-overview/CompactTopOverview.svelte';
 
 	import {
 		TopOverview,
@@ -345,42 +346,56 @@
 	</div>
 
 	<!-- Top HUD -->
-	<header class="relative z-100 p-2">
-		<div class="flex items-center justify-between">
-			<div class="flex items-center space-x-4">
-				{#if gameStarted}
-					<Logo size="lg" variant="primary" />
+	{#if gameStarted && !$layout.fullHeader}
+		<!-- One line, fixed height (layoutRules HEADER_HEIGHT_COMPACT): phones, tablets, narrow windows -->
+		<header class="relative z-100">
+			<CompactTopOverview
+				resourceData={$resourceData}
+				population={$population}
+				stardate={$gameTime.stardate}
+				isRunning={$isGameRunning}
+				onExitGame={handleExitGame}
+			/>
+		</header>
+	{:else}
+		<!-- overflow-x-clip: the bar's button frames reach 1303px; without it a 1280px window scrolls sideways -->
+		<header class="relative z-100 overflow-x-clip p-2">
+			<div class="flex items-center justify-between">
+				<div class="flex items-center space-x-4">
+					{#if gameStarted}
+						<Logo size="lg" variant="primary" />
 
-					<!-- Game time info - only show when game is started -->
-					<div class="flex flex-col items-center">
-						<Text style="font-size: 14px; color: #94A3B8; margin-left: 16px;">
-							Stardate {$gameTime.stardate}
+						<!-- Game time info - only show when game is started -->
+						<div class="flex flex-col items-center">
+							<Text style="font-size: 14px; color: #94A3B8; margin-left: 16px;">
+								Stardate {$gameTime.stardate}
+							</Text>
+						</div>
+						<!-- Resource Overview -->
+						<div class="flex justify-center">
+							<TopOverview
+								resourceData={$resourceData}
+								population={$population}
+								onExitGame={handleExitGame}
+							/>
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex items-center space-x-4">
+					{#if gameStarted}
+						<Text
+							style="font-size: 12px; color: {$isGameRunning
+								? '#10B981'
+								: '#EF4444'}; margin-left: 8px;"
+						>
+							{$isGameRunning ? '● RUNNING' : '⏸ PAUSED'}
 						</Text>
-					</div>
-					<!-- Resource Overview -->
-					<div class="flex justify-center">
-						<TopOverview
-							resourceData={$resourceData}
-							population={$population}
-							onExitGame={handleExitGame}
-						/>
-					</div>
-				{/if}
+					{/if}
+				</div>
 			</div>
-
-			<div class="flex items-center space-x-4">
-				{#if gameStarted}
-					<Text
-						style="font-size: 12px; color: {$isGameRunning
-							? '#10B981'
-							: '#EF4444'}; margin-left: 8px;"
-					>
-						{$isGameRunning ? '● RUNNING' : '⏸ PAUSED'}
-					</Text>
-				{/if}
-			</div>
-		</div>
-	</header>
+		</header>
+	{/if}
 
 	<!-- Main Game Area -->
 	<div class="relative z-10 flex-1">
@@ -399,7 +414,7 @@
 			<!-- Game View -->
 			{#if $layoutMode === 'landscape'}
 				<!-- Landscape Layout: Right sidebar with navigation -->
-				<div class="flex h-[calc(100dvh-80px)] flex-row" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-var(--header-height))] flex-row" data-testid="view-game">
 					<!-- Galaxy Canvas - Full width left side -->
 					<div class="relative flex-1 overflow-hidden rounded-l-lg">
 						<div class="absolute inset-0">
@@ -461,7 +476,7 @@
 				</div>
 			{:else}
 				<!-- Portrait Layout: Bottom panels with navigation -->
-				<div class="flex h-[calc(100dvh-80px)] flex-col" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-var(--header-height))] flex-col" data-testid="view-game">
 					<!-- Central Game Content Area with Galaxy Canvas as background -->
 					<div class="relative mx-4 flex-1 overflow-hidden rounded-lg">
 						<!-- Galaxy Canvas - Always visible as background (client-side only) -->
