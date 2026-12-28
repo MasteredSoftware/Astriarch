@@ -97,7 +97,8 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 
 ## How to run
 
-- Desktop baselines: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual`
+- Visual baselines (desktop 1280/1920, iPhone SE, iPhone 15 landscape, iPad Mini): `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual`
+- Mobile gate before merging layout changes: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:mobile` (visual baselines, then the strict audit)
 - Update baselines after a deliberate change: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual --update-snapshots`
 - Device audit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:audit` (~3 min). It writes `apps/astriarch-frontend/audit-results/REPORT.md` (findings grouped by component, with the devices and screens each one affects), `<project>.json`, and `<project>/<screen>.png` screenshots. It never fails on findings. Regenerate only the report with `node e2e/audit/report.mjs`.
 - Audit devices (Chromium with the Playwright device profiles, because WebKit isn't installed yet): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. To add WebKit later: `pnpm --filter astriarch-frontend exec playwright install webkit`, then drop `browserName: 'chromium'` from the audit projects.
@@ -114,7 +115,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - [x] Area 4: dialogs and modals (2026-12-28)
   - [x] Area 5: lobby, game options, home (2026-12-28)
 - [ ] Phase 5: Touch input: gestures, touch hit area and page-zoom lock done in Chromium emulation (2026-12-28); real-device check pending (iOS Safari, Android Chrome)
-- [ ] Phase 6: Mobile regression tests
+- [x] Phase 6: Mobile regression tests (2026-12-28)
 
 ### Decisions log
 
@@ -151,6 +152,13 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship-type tabs are 44px, sized to their labels, and scroll sideways.
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
+
+- 2026-12-28 (Phase 6: lock it in):
+  - **Device baselines**: the visual baseline spec also runs as `visual-iphone-se` (compact portrait), `visual-iphone-15-landscape` (compact landscape) and `visual-ipad-mini` (portrait tablet): one per layout the rules produce, Chromium with the device profiles. 11 screens each. `test:visual` runs all five projects (~1.7 min).
+  - **Determinism fixes in the walk**: it waits for the fixed lobby list before the lobby screenshot (a fast run caught "No games available"), and takes game options with no toasts (it waits for the server's "Game options updated", then for every toast to time out), because whether the last change's toast was up depended on server timing. Deliberate baseline change: both desktop game-options baselines lose their toasts. The toast container has `data-testid="toasts"`.
+  - **Strict audit** (`test:audit:strict`, `AUDIT_STRICT=1`): fails when a touch device has any error finding or a failed step. Every touch device is at 0, so it only fires on something new. Warnings and the mouse-only desktop never fail it. Checked by shrinking the event log toggle: it failed with the button, its size and the screens.
+  - **Functional touch tests** (Scenario T, in the default `chromium` project so `test:e2e` runs them): on a Pixel 7 landscape profile, tap selects, pan / mouse drag / pinch don't, pinch zooms both ways; on a Pixel 7 portrait profile, a turn by touch only: bottom nav to Fleets, tap a ship, tap a destination on the map, tap Send Ships, and the fleet is in transit to that planet.
+  - **What runs when**: `test:e2e` (default) includes the touch tests. `test:mobile` (`test:visual`, then `test:audit:strict`, ~4.5 min) runs before merging layout changes. `test:audit` stays tolerant for exploring. WebKit and real devices stay manual until WebKit is installed.
 
 - 2026-12-28 (Phase 4, area 1: canvas sizing):
   - The galaxy stage is sized to its container as measured (`bind:clientWidth/Height`, a ResizeObserver), through `canvasStageSize` in layoutRules.ts (unit tested). The `computeLayout` estimate is used only before the first measurement.

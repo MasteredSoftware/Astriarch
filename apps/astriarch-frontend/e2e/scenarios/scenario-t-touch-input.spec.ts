@@ -8,9 +8,20 @@
  *  - a two-finger pinch zooms the map about the fingers, and selects nothing;
  *  - page pinch-zoom is off in a game (touch-action on <html>).
  *
+ *
+ * And a turn played by touch only on a portrait phone: switch to Fleets from the bottom nav,
+ * tap a ship, tap a destination on the map, tap Send Ships.
+ *
  * Emulation can't say how the gestures feel; that still needs a real device.
  */
-import { test, expect, devices, type CDPSession, type Page } from '@playwright/test';
+import {
+	test,
+	expect,
+	devices,
+	type BrowserContext,
+	type CDPSession,
+	type Page
+} from '@playwright/test';
 import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
 import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
 import { waitForGameView } from '../helpers/inGame';
@@ -27,10 +38,36 @@ import {
 
 const SEED = 20261125;
 
+/** Hosts a game against an easy computer and waits for the game view (setup by mouse). */
+async function startTouchGame(
+	page: Page,
+	context: BrowserContext,
+	opts: { quickStart: boolean }
+): Promise<void> {
+	await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
+	await page.goto('/');
+	await openLobby(page);
+	await waitForConnected(page);
+	await createGame(page, 'Thumbs');
+	await page.locator('[data-testid="game-name-input"]').fill(testGameName('scenarioT'));
+	await page.locator('[data-testid="game-name-input"]').blur();
+	await selectById(page, 'galaxySize', GAME.galaxySize);
+	await selectById(page, 'systemsToGenerate', GAME.systemsToGenerate);
+	await selectById(page, 'planetsPerSystem', GAME.planetsPerSystem);
+	await setCheckbox(page, 'distributePlanets', GAME.distributePlanetsEvenly);
+	await setCheckbox(page, 'quickStart', opts.quickStart); // quick start: home has a Scout
+	await setOpponentSlot(page, 1, OpponentType.EASY_COMPUTER);
+	await startGame(page);
+	await waitForGameView(page);
+	await page.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
+}
+
 // defaultBrowserType can't be set inside a describe: the profile's viewport, touch and
 // isMobile are what matter, and this suite runs in Chromium.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { defaultBrowserType, ...PHONE } = devices['Pixel 7 landscape'];
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { defaultBrowserType: _portraitBrowser, ...PHONE_PORTRAIT } = devices['Pixel 7'];
 
 type P = { x: number; y: number };
 type TouchType = 'touchStart' | 'touchMove' | 'touchEnd';
@@ -107,21 +144,7 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 	});
 
 	test('tap selects, pan and pinch move the map without selecting', async ({ page, context }) => {
-		await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
-		await page.goto('/');
-		await openLobby(page);
-		await waitForConnected(page);
-		await createGame(page, 'Thumbs');
-		await page.locator('[data-testid="game-name-input"]').fill(testGameName('scenarioT'));
-		await page.locator('[data-testid="game-name-input"]').blur();
-		await selectById(page, 'galaxySize', GAME.galaxySize);
-		await selectById(page, 'systemsToGenerate', GAME.systemsToGenerate);
-		await selectById(page, 'planetsPerSystem', GAME.planetsPerSystem);
-		await setCheckbox(page, 'distributePlanets', GAME.distributePlanetsEvenly);
-		await setOpponentSlot(page, 1, OpponentType.EASY_COMPUTER);
-		await startGame(page);
-		await waitForGameView(page);
-		await page.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
+		await startTouchGame(page, context, { quickStart: false });
 
 		// Page zoom is off in a game; the map handles its own touches
 		expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe(
@@ -183,5 +206,57 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 
 		await pinch(cdp, centre, 180, 60);
 		expect(await stageScale(page), 'pinching back zooms out').toBeLessThan(scaleAfter);
+	});
+});
+
+test.describe('Scenario T — a turn played by touch only (portrait phone)', () => {
+	test.use(PHONE_PORTRAIT);
+
+	test.beforeAll(async () => {
+		await cleanupTestData();
+		await setGalaxySeed(SEED);
+	});
+
+	test.afterAll(async () => {
+		await setGalaxySeed(null);
+		await cleanupTestData();
+	});
+
+	test('bottom nav, ship card, map destination and Send Ships, all by tap', async ({
+		page,
+		context
+	}) => {
+		await startTouchGame(page, context, { quickStart: true });
+		const home = await selectedPlanet(page);
+		expect(home, 'home planet selected').not.toBeNull();
+
+		// The bottom nav switches to Fleets
+		await page.getByRole('button', { name: 'Fleets', exact: true }).first().tap();
+		const card = page.locator('[data-testid="ship-card"]').first();
+		await expect(card).toBeVisible();
+
+		// Tap a ship to select it
+		await card.tap();
+		await expect(card).toHaveAttribute('aria-pressed', 'true');
+
+		// Tap another planet on the map as the destination
+		const planets = await tappablePlanets(page);
+		const [destinationId, destination] = [...planets].find(([id]) => id !== home) ?? [];
+		expect(
+			destinationId,
+			`a destination planet on screen (tappable: ${[...planets.keys()]})`
+		).toBeDefined();
+		await page.touchscreen.tap(destination!.x, destination!.y);
+		await expect
+			.poll(() => page.evaluate(() => window.__astriarchTest!.fleetCommandDestinationPlanetId()))
+			.toBe(destinationId);
+
+		// Send Ships: the fleet leaves for that planet
+		const send = page.locator('[data-testid="send-ships-btn"]');
+		await expect(send).toBeEnabled();
+		await send.tap();
+		await page.evaluate(() => window.__astriarchTest!.waitForFleetsInTransitCount(1, 10_000));
+		const fleets = await page.evaluate(() => window.__astriarchTest!.fleetsInTransit());
+		expect(fleets.map((f) => f.destinationPlanetId)).toEqual([destinationId]);
 	});
 });

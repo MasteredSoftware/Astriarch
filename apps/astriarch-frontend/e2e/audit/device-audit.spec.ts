@@ -10,7 +10,7 @@
  * `step-failed` finding and the walk moves on.
  */
 
-import { test } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeLayout } from '../../src/lib/stores/layoutRules.ts';
@@ -106,4 +106,17 @@ test('device layout audit', async ({ page }, testInfo) => {
 	const json = JSON.stringify(audit, null, 2);
 	fs.writeFileSync(path.join(AUDIT_DIR, `${project}.json`), json);
 	await testInfo.attach('audit.json', { body: json, contentType: 'application/json' });
+
+	// Strict mode (AUDIT_STRICT=1, `pnpm test:audit:strict`): a regression gate for phones and
+	// tablets. Every touch device has no errors and no failed steps (Phase 4), so any error is
+	// new. Warnings and mouse-only desktops (sized for a mouse on purpose) never fail.
+	if (process.env.AUDIT_STRICT && audit.hasTouch) {
+		const errors = Object.entries(audit.screens).flatMap(([screen, result]) =>
+			(result?.findings ?? [])
+				.filter((f) => f.severity === 'error')
+				.map((f) => `${screen}: ${f.check} ${f.element} (${f.detail})`)
+		);
+		expect.soft(audit.failedSteps, 'steps the walk could not do').toEqual([]);
+		expect(errors, `layout errors on ${project}`).toEqual([]);
+	}
 });

@@ -1,9 +1,10 @@
 /**
- * Desktop visual baselines — Phase 1 of docs/plan_mobile_responsive.md.
+ * Visual baselines — Phases 1 and 6 of docs/plan_mobile_responsive.md.
  *
- * Walks every main screen (helpers/screenWalk.ts) at desktop sizes and compares it
- * with a committed screenshot, so mobile/tablet layout work cannot silently change the
- * desktop UI. Runs only in the `visual-desktop*` projects (`pnpm test:visual`).
+ * Walks every main screen (helpers/screenWalk.ts) and compares it with a committed
+ * screenshot. The desktop sizes (Phase 1) guard the desktop UI against mobile layout work;
+ * the phone and tablet profiles (Phase 6) lock in the mobile layouts. Runs only in the
+ * `visual-*` projects (`pnpm test:visual`).
  *
  * Update after a deliberate visual change:
  *   pnpm --filter astriarch-frontend test:visual --update-snapshots
@@ -22,7 +23,7 @@ test.beforeAll(setUpScreenWalk);
 test.afterAll(tearDownScreenWalk);
 test.beforeEach(({ context }) => prepareContext(context));
 
-test('desktop screens match baselines', async ({ page }) => {
+test('screens match baselines', async ({ page }) => {
 	// The 90s first cycle bounds the in-game part; allow for slow startup on top.
 	test.setTimeout(180_000);
 

@@ -244,6 +244,9 @@ export async function walkScreens(page: Page, opts: WalkOptions): Promise<void> 
 
 		await openLobby(page);
 		await waitForConnected(page);
+		// The fixed game list arrives after the socket connects; without this wait a
+		// fast run could capture "No games available" instead.
+		await page.locator('[data-testid^="game-item-"]').first().waitFor();
 		await onScreen('lobby');
 
 		// A waiting game's details. Compact layouts show them in place of the list, with a
@@ -263,6 +266,11 @@ export async function walkScreens(page: Page, opts: WalkOptions): Promise<void> 
 		await selectById(page, 'planetsPerSystem', GAME_OPTIONS.planetsPerSystem);
 		await setCheckbox(page, 'distributePlanets', GAME_OPTIONS.distributePlanetsEvenly);
 		await setCheckbox(page, 'quickStart', GAME_OPTIONS.quickStart);
+		// Whether the last change's "Game options updated" toast is up when the screenshot is
+		// taken depends on the server's timing. Take it with no toasts: wait for the server's
+		// reply, then for every toast to time out (5s).
+		await page.getByText('Game options updated').first().waitFor();
+		await page.locator('[data-testid="toasts"]').waitFor({ state: 'detached', timeout: 15_000 });
 		await onScreen('game-options');
 
 		await startGame(page);

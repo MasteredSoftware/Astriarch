@@ -72,6 +72,23 @@ export default defineConfig({
 			expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
 			use: { ...devices['Desktop Chrome'], ...SCREEN_WALK_CONTEXT, viewport }
 		})),
+		// Phone and tablet visual baselines (Phase 6): one per layout the rules produce:
+		// compact portrait (smallest phone), compact landscape (phone), portrait tablet.
+		// Chromium with the device profiles, like the audit (WebKit is not installed).
+		...(
+			[
+				['visual-iphone-se', devices['iPhone SE']],
+				['visual-iphone-15-landscape', devices['iPhone 15 landscape']],
+				['visual-ipad-mini', devices['iPad Mini']]
+			] as const
+		).map(([name, device]) => ({
+			name,
+			testMatch: 'visual/**/*.spec.ts',
+			testIgnore: ['perf/**'],
+			snapshotPathTemplate: '{testDir}/visual/__screenshots__/{projectName}/{arg}-{platform}{ext}',
+			expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
+			use: { ...device, ...SCREEN_WALK_CONTEXT, browserName: 'chromium' as const }
+		})),
 		// Device layout audit (docs/plan_mobile_responsive.md, Phase 2). Records findings in
 		// audit-results/ and never fails on them. Device profiles (viewport, pixel ratio,
 		// touch, isMobile) run in Chromium: WebKit is not installed for this suite.

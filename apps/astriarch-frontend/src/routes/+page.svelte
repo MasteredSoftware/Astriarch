@@ -580,6 +580,7 @@
 	{#if toasts.length > 0}
 		<!-- Compact, outside a game: at the top, clear of the pinned Start Game / Join actions -->
 		<div
+			data-testid="toasts"
 			class="fixed z-20 max-w-sm space-y-2"
 			class:right-4={$layoutMode === 'portrait' || !inGameView}
 			class:bottom-4={!lobbyToastsOnTop}
