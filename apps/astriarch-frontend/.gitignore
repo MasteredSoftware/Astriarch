@@ -29,3 +29,6 @@ test-results/
 
 # Perf benchmark results (machine-specific; see e2e/perf/README.md)
 perf-results/
+
+# Device layout audit output (see e2e/audit and docs/plan_mobile_responsive.md)
+audit-results/

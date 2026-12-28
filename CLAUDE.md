@@ -37,6 +37,7 @@ The engine exports game models, controllers, and messaging types that are consum
 - `pnpm --filter astriarch-frontend test` - Run Vitest unit tests
 - `pnpm --filter astriarch-frontend lint` - Lint and format check
 - `pnpm --filter astriarch-frontend test:visual` - Desktop visual baselines (`e2e/visual`, macOS snapshots); `--update-snapshots` after a deliberate visual change. Guard for the mobile work in docs/plan_mobile_responsive.md
+- `pnpm --filter astriarch-frontend test:audit` - Phone/tablet layout audit (`e2e/audit`); writes `audit-results/REPORT.md` and screenshots, never fails on findings
 - `pnpm --filter astriarch-frontend perf` - Run the Chromium + Firefox performance benchmark (headed, production build; see apps/astriarch-frontend/e2e/perf/README.md)
 - `pnpm --filter astriarch-frontend perf:compare <base> <head>` - Compare two perf result files
 - `pnpm --filter astriarch-frontend check` - Run svelte-check (type-checks .svelte and .ts; import engine types from `astriarch-engine`, not `astriarch-engine/src/...`)

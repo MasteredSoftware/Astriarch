@@ -25,6 +25,9 @@ const BACKEND_WS = `ws://localhost:${BACKEND_PORT}`;
 const FRONTEND_PORT = '4173';
 const FRONTEND_URL = `http://localhost:${FRONTEND_PORT}`;
 
+/** Visual baselines and the device audit: lobby dates render the same on every machine. */
+const SCREEN_WALK_CONTEXT = { locale: 'en-US', timezoneId: 'America/Los_Angeles' } as const;
+
 export default defineConfig({
 	testDir: './e2e',
 	// e2e/perf has its own config (playwright.perf.config.ts) and Vitest unit
@@ -49,8 +52,9 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			// e2e/visual runs only in the visual projects below (`pnpm test:visual`).
-			testIgnore: ['perf/**', 'visual/**'],
+			// e2e/visual and e2e/audit run only in their own projects below
+			// (`pnpm test:visual`, `pnpm test:audit`).
+			testIgnore: ['perf/**', 'visual/**', 'audit/**'],
 			use: { ...devices['Desktop Chrome'] }
 		},
 		// Desktop visual baselines (docs/plan_mobile_responsive.md, Phase 1): a regression
@@ -66,7 +70,30 @@ export default defineConfig({
 			testIgnore: ['perf/**'],
 			snapshotPathTemplate: '{testDir}/visual/__screenshots__/{projectName}/{arg}-{platform}{ext}',
 			expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
-			use: { ...devices['Desktop Chrome'], viewport }
+			use: { ...devices['Desktop Chrome'], ...SCREEN_WALK_CONTEXT, viewport }
+		})),
+		// Device layout audit (docs/plan_mobile_responsive.md, Phase 2). Records findings in
+		// audit-results/ and never fails on them. Device profiles (viewport, pixel ratio,
+		// touch, isMobile) run in Chromium: WebKit is not installed for this suite.
+		...(
+			[
+				['audit-iphone-se', devices['iPhone SE']],
+				['audit-iphone-15', devices['iPhone 15']],
+				['audit-iphone-15-landscape', devices['iPhone 15 landscape']],
+				['audit-pixel-7', devices['Pixel 7']],
+				['audit-ipad-mini', devices['iPad Mini']],
+				['audit-ipad-mini-landscape', devices['iPad Mini landscape']],
+				['audit-ipad-pro-11-landscape', devices['iPad Pro 11 landscape']],
+				[
+					'audit-desktop-1280',
+					{ ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } }
+				]
+			] as const
+		).map(([name, device]) => ({
+			name,
+			testMatch: 'audit/**/*.spec.ts',
+			testIgnore: ['perf/**'],
+			use: { ...device, ...SCREEN_WALK_CONTEXT, browserName: 'chromium' as const }
 		}))
 	],
 

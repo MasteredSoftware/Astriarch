@@ -99,11 +99,13 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 
 - Desktop baselines: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual`
 - Update baselines after a deliberate change: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual --update-snapshots`
+- Device audit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:audit` (~3 min). It writes `apps/astriarch-frontend/audit-results/REPORT.md` (findings grouped by component, with the devices and screens each one affects), `<project>.json`, and `<project>/<screen>.png` screenshots. It never fails on findings. Regenerate only the report with `node e2e/audit/report.mjs`.
+- Audit devices (Chromium with the Playwright device profiles, because WebKit isn't installed yet): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. To add WebKit later: `pnpm --filter astriarch-frontend exec playwright install webkit`, then drop `browserName: 'chromium'` from the audit projects.
 
 ## Status
 
 - [x] Phase 1: Desktop visual baselines (branch `mobile-responsive-baselines`): `e2e/visual/desktop-baselines.spec.ts`, 10 screens × 2 sizes (1280×720, 1920×1080), macOS baselines
-- [ ] Phase 2: Device screenshot audit
+- [x] Phase 2: Device screenshot audit: `e2e/audit/` (checks.ts, device-audit.spec.ts, report.mjs). The screen walk is shared with Phase 1 (`e2e/helpers/screenWalk.ts`). The first findings are below.
 - [ ] Phase 3: Layout decisions and breakpoints
 - [ ] Phase 4: Layout fixes
 - [ ] Phase 5: Touch input
@@ -117,3 +119,41 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 
 - 2026-12-27 (Phase 1): At 1280×720 the galaxy canvas fills only the middle of its area (the stage is smaller than the container). The "Mouse wheel: zoom · Drag: pan" hint is partly covered by the build-queue toast. On touch devices, that hint is also wrong.
 - 2026-12-27 (Phase 1): Snapshot determinism needed a paused browser clock and masks for decimal resource amounts. The server's 10s game clock can push state while the browser clock is paused.
+- 2026-12-27 (Phase 1/2): The lobby list came from whatever the test DB held (stale "New Game" entries). The screen walk now rewrites LIST_GAMES/GAME_LIST_UPDATED to a fixed list (`routeWebSocket`) and pins locale and time zone.
+
+#### Phase 2 audit, first run (2026-12-27)
+
+Summary: the home page is fine everywhere. In the game, **phones in portrait can't reach the Planets, Trading or Activity tabs, or the Exit button**. The iPad Mini can't reach Activity or Exit either. Several layout problems also show up on desktop.
+
+App shell (Phase 4 area 1):
+
+- **Top resource bar has a fixed width.** [TopOverview.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/top-overview/TopOverview.svelte) is an `inline-flex min-w-[765px]` bar, and its Mute, Speed and Exit buttons are absolutely positioned at `left: 805/874/943px`.
+  - On every screen narrower than about 1000px, the bar runs off the right edge. The bar also covers the Exit button, so Exit can't be tapped on phones or the iPad Mini.
+  - On iPad Mini landscape, the speed circle covers Exit.
+  - On desktop 1280, the absolute buttons stretch the document to 1303px, so the game view scrolls sideways by 23px (a real bug on desktop).
+  - The Stardate wraps onto two lines on phones.
+- **The bottom tab bar (portrait) doesn't fit.** The five slanted SVG tabs (`w-[172px]` each, about 860px in total) are wider than any phone and wider than the iPad Mini in portrait (768px). The bar is centred, so Planets is cut off on the left and Trading/Activity on the right.
+  - Next to each other, the tabs' SVG paths overlap, so a tap on one tab can land on its neighbour ("Research intercepts pointer events" when clicking Trading).
+  - The landscape tab row is also 27–29px tall (below the 44px guideline).
+- **The canvas gets little space.** Planets tab share of the viewport: 12% (702×108) on iPhone 15 landscape, 19% on iPad Mini portrait, 26% on iPad Mini landscape (the 600px sidebar takes most of 1024px), 43% on desktop 1280.
+
+Canvas overlays (Phase 4 area 2):
+
+- In portrait, the planet info card, the build-queue toast, the "Mouse wheel: zoom · Drag: pan" hint, the Events log and the Zoom indicator all sit on top of each other and over the map. On phones, almost no map is visible.
+- The Events "See all" (51×18px) and collapse toggle (13×10px) are tiny on every device. The event log entries are 21–29px tall.
+
+Views (Phase 4 area 3):
+
+- **Fleets (phones):** "Send ships from A1" is set in a very large heading, and the help box wraps one word per line. Select All, Send Ships and the ship-type filter buttons (ALL/SCOUT/…) are pushed out of the panel and can't be reached.
+- **Planets:** the worker −/+ buttons are 20×20px and the Build Last Ship checkbox is 12×12px (on every device). On iPhone landscape, the build cards are only 20% reachable.
+- **Research:** the energy/research allocation bars are 20 separate 16×48px tap targets per row. In portrait, the research buttons are covered by an `absolute inset-0` overlay (check whether that overlay blocks taps).
+- **Trading:** the content is wider than the panel on iPad Mini portrait (Iridium and the prompt are cut off).
+- **Activity:** the filter tabs (All/Important/Combat) are 20px tall.
+
+Lobby / options (Phase 4 area 5):
+
+- **Lobby (phones):** the game list is squeezed to a single row (about 21–36% of each item visible), because the Game Details panel takes the rest of the height.
+- **Game options:** each option change shows a large "Game options updated" toast, and on phones they stack over the form fields. The Distribute Planets and Quick Start checkboxes are 16×16px.
+- The lobby's Created/Last Active text is 11px.
+
+Audit limitations: the clipping model ignores that an absolutely positioned element escapes `overflow` on ancestors that aren't positioned. "covered" is a warning only, and some of those warnings are decorative overlays. Chromium only, so Safari quirks (`100vh`, safe areas) need WebKit or a real device.
