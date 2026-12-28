@@ -107,8 +107,8 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [x] Phase 1: Desktop visual baselines (branch `mobile-responsive-baselines`): `e2e/visual/desktop-baselines.spec.ts`, 10 screens × 2 sizes (1280×720, 1920×1080), macOS baselines
 - [x] Phase 2: Device screenshot audit: `e2e/audit/` (checks.ts, device-audit.spec.ts, report.mjs). The screen walk is shared with Phase 1 (`e2e/helpers/screenWalk.ts`). The first findings are below.
 - [x] Phase 3: Layout decisions and breakpoints (safe areas moved to Phase 5, see the decisions log)
-- [ ] Phase 4: Layout fixes
-  - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
+- [x] Phase 4: Layout fixes (2026-12-28)
+  - [x] Area 1, app shell: header, bottom nav and canvas sizing (2026-12-28)
   - [x] Area 2: canvas overlays (2026-12-28)
   - [x] Area 3: main views (2026-12-28)
   - [x] Area 4: dialogs and modals (2026-12-28)
@@ -151,6 +151,14 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship-type tabs are 44px, sized to their labels, and scroll sideways.
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
+
+- 2026-12-28 (Phase 4, area 1: canvas sizing):
+  - The galaxy stage is sized to its container as measured (`bind:clientWidth/Height`, a ResizeObserver), through `canvasStageSize` in layoutRules.ts (unit tested). The `computeLayout` estimate is used only before the first measurement.
+  - Landscape: the stage fills the canvas area. The estimate took off a 16px margin on each side that the layout doesn't have, so the stage stopped 32px short of the area's right and bottom edges, and the map was cut off with a dead strip after it (visible at 1920).
+  - Portrait: the stage is the part of the area above the view panel (half the height less 16px), exactly where the panel starts.
+  - Auto-pan already centres on `stage.width()/height()`, so it now centres in the visible area.
+  - Deliberate baseline change: the five 1920 game screens (the map now reaches the right edge; the fit zoom goes from 121% to 124%). 1280 is pixel-identical (the map never reached the stage edge there).
+  - Canvas share (Planets): desktop 1280 648×608 → 680×640, iPhone 15 landscape 382×263 → 414×294, iPad Mini landscape 512×688 → 544×719, iPad Pro 11 682×754 → 714×785. Portrait is a little shorter (iPhone SE 288×236 → 288×220), because the old estimate ran 16px under the panel.
 
 - 2026-12-28 (Phase 5: touch input):
   - Gesture rules live in [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts) (pure, unit tested); GalaxyCanvas feeds it pointer events (down on the canvas, move/up/cancel on the window).
@@ -217,7 +225,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - 0 errors on every screen on every touch device (8 device runs, 11 screens each, including the new `lobby-details`). Before: the lobby's game list was 21–36% reachable on phones, and the two game options checkboxes were 16px.
 - Desktop 1280: 28 errors, all mouse-sized controls kept on purpose.
 - Warnings left are mostly text under 12px (the lobby's Created/Last Active at 11px, the event log time column) and 24–43px targets.
-- Phase 4 is complete except the canvas sizing left in area 1 (the stage smaller than its container, from the Phase 1 findings). Next: Phase 5 (touch input), which needs WebKit or a real device.
+- Phase 4 is complete; the canvas sizing left in area 1 was done after Phase 5 (below). Next: Phase 5 (touch input), which needs WebKit or a real device.
 
 #### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
 

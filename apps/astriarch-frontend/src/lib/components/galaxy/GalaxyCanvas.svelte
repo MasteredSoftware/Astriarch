@@ -8,6 +8,7 @@
 	} from '#lib/stores/gameStore.ts';
 	import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 	import { layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import { canvasStageSize } from '#lib/stores/layoutRules.ts';
 	import { type ClientModelData, type Grid, GALAXY_WIDTH, GALAXY_HEIGHT } from 'astriarch-engine';
 	import Konva from 'konva';
 	import { DrawnPlanet } from './DrawnPlanet';
@@ -79,9 +80,22 @@
 	const MAX_ZOOM = 3.0;
 	const ZOOM_SPEED = 1.1;
 
-	// Reactive canvas dimensions based on layout mode
-	$: canvasWidth = $layoutDimensions.canvasWidth;
-	$: canvasHeight = $layoutDimensions.canvasHeight;
+	// The stage is sized to its container as measured (bind:clientWidth/Height, a
+	// ResizeObserver: no polling). The layout estimate only covers the moment before the
+	// first measurement; it ignored the canvas area's real margins, so the stage was smaller
+	// than the area and the map sat off-centre.
+	let containerWidth = 0;
+	let containerHeight = 0;
+	$: stageSize = stageSizeFor(containerWidth, containerHeight, $layoutMode);
+	$: canvasWidth = stageSize.width;
+	$: canvasHeight = stageSize.height;
+
+	function stageSizeFor(width: number, height: number, mode: typeof $layoutMode) {
+		return canvasStageSize({ width, height }, mode, {
+			width: $layoutDimensions.canvasWidth,
+			height: $layoutDimensions.canvasHeight
+		});
+	}
 
 	// React to layout changes
 	$: if (stage && ($layoutMode || canvasWidth || canvasHeight)) {
@@ -203,11 +217,18 @@
 			console.log('Grid loaded w`ith', grid.hexes.length, 'hexes');
 		}
 
+		// Measure now: the bound container size arrives after mount
+		const initialSize = stageSizeFor(
+			canvasContainer.clientWidth,
+			canvasContainer.clientHeight,
+			$layoutMode
+		);
+
 		// Create Konva stage with proper galaxy dimensions
 		stage = new Konva.Stage({
 			container: canvasContainer,
-			width: canvasWidth,
-			height: canvasHeight,
+			width: initialSize.width,
+			height: initialSize.height,
 			draggable: true, // Enable panning the galaxy view
 			perfectDrawEnabled: false,
 			listening: false // Disable events
@@ -234,12 +255,13 @@
 		createSpaceBackground(galaxyWidth, galaxyHeight);
 
 		// Center the view on the galaxy
-		const scale = Math.min(canvasWidth / galaxyWidth, canvasHeight / galaxyHeight) * 0.8; // Leave some padding
+		const scale =
+			Math.min(initialSize.width / galaxyWidth, initialSize.height / galaxyHeight) * 0.8; // Leave some padding
 
 		stage.scale({ x: scale, y: scale });
 		stage.position({
-			x: (canvasWidth - galaxyWidth * scale) / 2,
-			y: (canvasHeight - galaxyHeight * scale) / 2
+			x: (initialSize.width - galaxyWidth * scale) / 2,
+			y: (initialSize.height - galaxyHeight * scale) / 2
 		});
 
 		// Initialize zoom state
@@ -1072,7 +1094,11 @@
 </script>
 
 <!-- Wrapper container for both canvas and UI overlays -->
-<div class="galaxy-container relative h-full w-full">
+<div
+	class="galaxy-container relative h-full w-full"
+	bind:clientWidth={containerWidth}
+	bind:clientHeight={containerHeight}
+>
 	<!-- Konva canvas container -->
 	<div
 		bind:this={canvasContainer}

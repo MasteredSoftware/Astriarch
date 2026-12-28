@@ -94,3 +94,24 @@ export function computeLayout(width: number, height: number): Layout {
 		panelPosition: 'bottom'
 	};
 }
+
+/**
+ * The galaxy stage's size from its measured container (CSS px). In landscape the stage fills
+ * the container. In portrait the view panel covers the container's bottom half (`h-1/2`, with
+ * a PANEL_MARGIN gap below it), so the stage is the part above the panel. Until the container
+ * has been measured (0 × 0), the `estimate` from computeLayout is used.
+ */
+export function canvasStageSize(
+	container: { width: number; height: number },
+	mode: LayoutMode,
+	estimate: { width: number; height: number }
+): { width: number; height: number } {
+	if (container.width <= 0 || container.height <= 0) return estimate;
+	if (mode === 'portrait') {
+		return {
+			width: container.width,
+			height: Math.max(0, Math.round(container.height / 2) - PANEL_MARGIN)
+		};
+	}
+	return { width: container.width, height: container.height };
+}

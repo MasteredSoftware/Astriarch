@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeLayout, layoutModeFor, sidebarWidthFor } from './layoutRules.ts';
+import { canvasStageSize, computeLayout, layoutModeFor, sidebarWidthFor } from './layoutRules.ts';
 
 // Viewports match the Playwright audit projects (playwright.config.ts)
 describe('layoutRules', () => {
@@ -62,5 +62,28 @@ describe('layoutRules', () => {
 		expect(sidebarWidthFor(1024)).toBe(480);
 		expect(sidebarWidthFor(1279)).toBe(480);
 		expect(sidebarWidthFor(1280)).toBe(600);
+	});
+});
+
+describe('canvasStageSize', () => {
+	const estimate = { width: 648, height: 608 };
+
+	it('fills the measured container in landscape', () => {
+		expect(canvasStageSize({ width: 680, height: 638 }, 'landscape', estimate)).toEqual({
+			width: 680,
+			height: 638
+		});
+	});
+
+	it('stops above the bottom-half view panel in portrait', () => {
+		// 393px phone: the canvas area is 361 wide; the panel's top is at half height less 16px
+		expect(canvasStageSize({ width: 361, height: 600 }, 'portrait', estimate)).toEqual({
+			width: 361,
+			height: 284
+		});
+	});
+
+	it('uses the estimate until the container is measured', () => {
+		expect(canvasStageSize({ width: 0, height: 0 }, 'landscape', estimate)).toBe(estimate);
 	});
 });
