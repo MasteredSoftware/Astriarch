@@ -49,8 +49,25 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
+			// e2e/visual runs only in the visual projects below (`pnpm test:visual`).
+			testIgnore: ['perf/**', 'visual/**'],
 			use: { ...devices['Desktop Chrome'] }
-		}
+		},
+		// Desktop visual baselines (docs/plan_mobile_responsive.md, Phase 1): a regression
+		// guard so mobile/tablet layout work leaves the desktop UI unchanged.
+		...(
+			[
+				['visual-desktop-1280', { width: 1280, height: 720 }],
+				['visual-desktop-1920', { width: 1920, height: 1080 }]
+			] as const
+		).map(([name, viewport]) => ({
+			name,
+			testMatch: 'visual/**/*.spec.ts',
+			testIgnore: ['perf/**'],
+			snapshotPathTemplate: '{testDir}/visual/__screenshots__/{projectName}/{arg}-{platform}{ext}',
+			expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
+			use: { ...devices['Desktop Chrome'], viewport }
+		}))
 	],
 
 	webServer: [

@@ -8,6 +8,7 @@ This directory contains end-to-end tests that run the real frontend in a browser
 - `helpers/` reusable domain helpers (lobby setup, game options, in-game assertions)
 - `scenarios/` top-level test scenarios
 - `perf/` performance benchmark, separate from the e2e suite with its own config (see [perf/README.md](perf/README.md))
+- `visual/` desktop visual baselines (`toHaveScreenshot`), run only by `test:visual` (see below)
 - `global-setup.ts` suite-level cleanup before tests
 - `global-teardown.ts` suite-level cleanup after tests
 
@@ -18,6 +19,24 @@ From repo root:
 - `pnpm --filter astriarch-frontend test:e2e`
 - `pnpm --filter astriarch-frontend test:e2e:headed`
 - `pnpm --filter astriarch-frontend test:e2e:ui`
+- `pnpm --filter astriarch-frontend test:visual` (desktop visual baselines; add `--update-snapshots` after a deliberate visual change)
+
+`test:e2e` runs only the `chromium` project, so the visual projects stay out of CI.
+
+## Visual Baselines
+
+`visual/desktop-baselines.spec.ts` screenshots every main screen at 1280×720 and 1920×1080 (projects `visual-desktop-1280` and `visual-desktop-1920`) and compares them with `visual/__screenshots__/<project>/<name>-<platform>.png`. It guards the desktop layout during the mobile/tablet work in [docs/plan_mobile_responsive.md](../../../docs/plan_mobile_responsive.md).
+
+To keep the screenshots repeatable, it:
+
+- pins the galaxy seed
+- replaces `Math.random` with a seeded PRNG (background stars)
+- stubs `/api/highscores` with a fixed leaderboard
+- plays at the slowest speed, taking every in-game shot in the first cycle
+- pauses the browser clock (`page.clock`) once the game view is up, then steps it by fixed amounts
+- masks wall-clock times, the stardate and the accruing decimal resource amounts
+
+Baselines exist only for macOS (`darwin`). Font rendering differs on Linux, so CI would need its own baselines, generated in the CI image.
 
 ## Fixture Model
 
