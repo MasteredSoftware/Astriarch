@@ -355,13 +355,25 @@ describe('WebSocketService reconnects (#96)', () => {
 
 		describe('the error toast', () => {
 			const notInGame = { error: 'Not in a game', errorType: ERROR_TYPE.NOT_IN_GAME };
+			type Notes = { id: string; type: string; message: string }[];
+			// Toasts shown so far: the store keeps one copy of a repeated message (the newest),
+			// so count each arrival by id rather than the copies held.
+			const shown = new WeakMap<object, Set<string>>();
+			const watch = (gameStore: { notifications: Parameters<typeof get>[0] }) => {
+				const ids = new Set<string>();
+				shown.set(gameStore, ids);
+				gameStore.notifications.subscribe((notes: unknown) => {
+					for (const n of notes as Notes) {
+						if (n.type === 'error' && n.message === 'Failed to resume game') ids.add(n.id);
+					}
+				});
+			};
 			const toasts = (gameStore: { notifications: Parameters<typeof get>[0] }) =>
-				(get(gameStore.notifications) as { type: string; message: string }[]).filter(
-					(n) => n.type === 'error' && n.message === 'Failed to resume game'
-				).length;
+				shown.get(gameStore)?.size ?? 0;
 
 			it('is shown once for failures in a row', async () => {
 				const { gameStore, second } = await reconnected();
+				watch(gameStore);
 
 				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
 				second.answer(MESSAGE_TYPE.ERROR, notInGame);
@@ -374,6 +386,7 @@ describe('WebSocketService reconnects (#96)', () => {
 
 			it('is shown again after a resume succeeds', async () => {
 				const { gameStore, second } = await reconnected();
+				watch(gameStore);
 
 				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
 				second.answer(MESSAGE_TYPE.ERROR, notInGame);
@@ -387,6 +400,7 @@ describe('WebSocketService reconnects (#96)', () => {
 
 			it('is shown again on the next connection', async () => {
 				const { gameStore, second } = await reconnected();
+				watch(gameStore);
 
 				second.answer(MESSAGE_TYPE.ERROR, resumeFailed);
 				second.closedByPeer();
@@ -399,6 +413,7 @@ describe('WebSocketService reconnects (#96)', () => {
 
 			it("is shown every time for a failed resume that wasn't after a reconnect", async () => {
 				const { gameStore } = await inGame();
+				watch(gameStore);
 				const ws = FakeWebSocket.last;
 
 				ws.answer(MESSAGE_TYPE.ERROR, resumeFailed);

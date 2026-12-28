@@ -15,6 +15,7 @@ const AUDIT_DIR = path.resolve(import.meta.dirname, '../../audit-results');
 const SCREENS = [
 	'home',
 	'lobby',
+	'lobby-details',
 	'game-options',
 	'game-planets',
 	'game-fleets',

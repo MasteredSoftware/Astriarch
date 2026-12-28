@@ -112,7 +112,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - [x] Area 2: canvas overlays (2026-12-28)
   - [x] Area 3: main views (2026-12-28)
   - [x] Area 4: dialogs and modals (2026-12-28)
-  - [ ] Area 5: lobby, game options, home
+  - [x] Area 5: lobby, game options, home (2026-12-28)
 - [ ] Phase 5: Touch input
 - [ ] Phase 6: Mobile regression tests
 
@@ -152,6 +152,15 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
 
+- 2026-12-28 (Phase 4, area 5: lobby, game options):
+  - **Lobby** (compact): one panel at a time. The game list fills the height; choosing a game shows its details in place of the list, with a 44px "‹ Games" back button. The subtitle is hidden, LOBBY is 24px, the logo is `md`, and Create becomes "New Game". Full layouts are unchanged.
+  - **Game options** (compact): one column (the 300px minimum width is gone, so it fits 320px), the empty starfield placeholder and the subtitle are hidden, and Back / Start Game are pinned to the bottom of the scrolling form. Back is the small button labelled "Back" so both fit side by side on a 320px phone.
+  - **Checkboxes** (Distribute Planets Evenly, Quick Start): 24px under `touch:`, with the 44px row as the tap target.
+  - **Toasts**: a repeated message replaces its earlier copy in `multiplayerGameStore.addNotification`, so it shows once. Each game options change sent "Game options updated", which stacked three identical toasts over the form, on desktop too. The activity log still records every arrival (it tracks new ids). Deliberate baseline change: `visual-desktop-1280/game-options` now shows one "Game options updated" toast and the "Game created" toast that was pushed out before.
+  - In compact layouts outside a game, toasts sit at the top of the screen, clear of the pinned actions.
+  - The screen walk has a new `lobby-details` screen (a waiting game selected), with new desktop baselines at 1280 and 1920.
+  - Dev only: `<vite-plugin-checker-overlay>` sits after `<main>` as an inline box and made the page 1px taller than the viewport, so Playwright's scroll-into-view moved the page by 1px (scenario K's "Join on screen without scrolling" check). app.css now takes it out of the flow (`position: fixed`); the production build never had it.
+
 - 2026-12-28 (Phase 4, area 2: canvas overlays):
   - The overlays moved into one component, [CanvasOverlays.svelte](../apps/astriarch-frontend/src/lib/components/galaxy/CanvasOverlays.svelte), shared by the landscape and portrait branches of `+page.svelte`. Outside compact it renders the original markup (desktop baselines unchanged).
   - In compact layouts there is one row along the top and one along the bottom of the canvas, so nothing stacks over the map:
@@ -189,7 +198,14 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - Totals: iPhone SE, iPhone 15 and iPhone 15 landscape 5 errors each; Pixel 7, both iPads 2. All of these are the lobby and game options (area 5).
 - Desktop 1280 is unchanged at 28 (mouse sizes kept on purpose).
 - One warning is a false positive: in phone landscape, when the nav strip has scrolled sideways, the off-screen Planets tab's centre lands on the canvas.
-- Next: area 5 (lobby, game options, home).
+- Next was area 5 (done below).
+
+#### Phase 4 area 5 (lobby, game options) audit (2026-12-28)
+
+- 0 errors on every screen on every touch device (8 device runs, 11 screens each, including the new `lobby-details`). Before: the lobby's game list was 21–36% reachable on phones, and the two game options checkboxes were 16px.
+- Desktop 1280: 28 errors, all mouse-sized controls kept on purpose.
+- Warnings left are mostly text under 12px (the lobby's Created/Last Active at 11px, the event log time column) and 24–43px targets.
+- Phase 4 is complete. Next: Phase 5 (touch input), which needs WebKit or a real device.
 
 #### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
 

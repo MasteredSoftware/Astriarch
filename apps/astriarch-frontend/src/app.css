@@ -244,3 +244,10 @@
 		scrollbar-color: rgb(6 182 212 / 0.4) transparent;
 	}
 }
+
+/* Dev only: the type checker's overlay element sits after <main> as an inline box, and its
+   line box made the page 1px taller than the viewport (scrollable by that pixel). Its panel
+   is drawn in its own shadow DOM, so taking the host out of the flow changes nothing else. */
+vite-plugin-checker-overlay {
+	position: fixed;
+}

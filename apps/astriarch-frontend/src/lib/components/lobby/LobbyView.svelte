@@ -7,6 +7,7 @@
 	import GameDetails from './GameDetails.svelte';
 	import GameOptionsView from './GameOptionsView.svelte';
 	import { getDefaultServerGameOptions } from 'astriarch-engine';
+	import { isCompactLayout } from '#lib/stores/layoutStore.ts';
 
 	let games: IGame[] = [];
 	// The selection is kept by id and looked up in the latest list, so the details panel shows
@@ -91,6 +92,11 @@
 		}
 	}
 
+	// Compact layouts show the list or the chosen game's details, one at a time
+	function handleBackToList() {
+		selectedGameId = null;
+	}
+
 	function handleGameSelect(event: CustomEvent<IGame>) {
 		selectedGameId = event.detail._id;
 	}
@@ -152,13 +158,17 @@
 	{#if currentView === 'lobby'}
 		<header class="lobby-header">
 			<Text
-				style="font-size: 32px; font-weight: bold; color: #00FFFF; text-shadow: 0 0 10px rgba(0,255,255,0.5);"
+				style="font-size: {$isCompactLayout
+					? 24
+					: 32}px; font-weight: bold; color: #00FFFF; text-shadow: 0 0 10px rgba(0,255,255,0.5);"
 			>
 				LOBBY
 			</Text>
-			<Text style="font-size: 16px; color: #94A3B8; margin-top: 8px;">
-				Join an existing game or create a new one
-			</Text>
+			{#if !$isCompactLayout}
+				<Text style="font-size: 16px; color: #94A3B8; margin-top: 8px;">
+					Join an existing game or create a new one
+				</Text>
+			{/if}
 		</header>
 	{/if}
 
@@ -167,40 +177,54 @@
 		{#if currentView === 'lobby'}
 			<!-- Regular Lobby View -->
 			<!-- Game Selection Interface -->
-			<div class="game-selection">
+			<div class="game-selection" class:single={$isCompactLayout}>
 				<!-- Left Panel - Game List -->
-				<div class="game-list-panel">
-					<div class="panel-header">
-						<Text style="font-size: 18px; color: #00FFFF; font-weight: 600;">
-							Available Games ({games.length})
-						</Text>
-						<Button
-							label="Create New Game"
-							size="md"
-							variant="primary"
-							onclick={handleCreateGame}
-							disabled={!isConnected}
-							data-testid="create-game-btn"
-						/>
+				{#if !$isCompactLayout || !selectedGame}
+					<div class="game-list-panel">
+						<div class="panel-header">
+							<Text style="font-size: 18px; color: #00FFFF; font-weight: 600;">
+								Available Games ({games.length})
+							</Text>
+							<Button
+								label={$isCompactLayout ? 'New Game' : 'Create New Game'}
+								size="md"
+								variant="primary"
+								onclick={handleCreateGame}
+								disabled={!isConnected}
+								data-testid="create-game-btn"
+							/>
+						</div>
+						<div class="panel-content">
+							<GameList {games} {selectedGame} on:gameSelect={handleGameSelect} />
+						</div>
 					</div>
-					<div class="panel-content">
-						<GameList {games} {selectedGame} on:gameSelect={handleGameSelect} />
-					</div>
-				</div>
+				{/if}
 
 				<!-- Right Panel - Game Details -->
-				<div class="game-details-panel">
-					<div class="panel-header">
-						<Text style="font-size: 18px; color: #00FFFF; font-weight: 600;">Game Details</Text>
+				{#if !$isCompactLayout || selectedGame}
+					<div class="game-details-panel">
+						<div class="panel-header">
+							{#if $isCompactLayout}
+								<button
+									type="button"
+									class="back-to-list"
+									data-testid="lobby-back-to-list"
+									on:click={handleBackToList}
+								>
+									‹ Games
+								</button>
+							{/if}
+							<Text style="font-size: 18px; color: #00FFFF; font-weight: 600;">Game Details</Text>
+						</div>
+						<div class="panel-content">
+							<GameDetails
+								game={selectedGame}
+								on:joinGame={handleJoinGame}
+								on:resumeGame={handleResumeGame}
+							/>
+						</div>
 					</div>
-					<div class="panel-content">
-						<GameDetails
-							game={selectedGame}
-							on:joinGame={handleJoinGame}
-							on:resumeGame={handleResumeGame}
-						/>
-					</div>
-				</div>
+				{/if}
 			</div>
 		{:else if currentView === 'game_options'}
 			<!-- Game Options Configuration View -->
@@ -310,6 +334,38 @@
 		padding: 1rem 1.5rem;
 		overflow-y: auto;
 		position: relative;
+	}
+
+	/* Compact layouts: one panel at a time, filling the height (the list, or the chosen game) */
+	.game-selection.single {
+		grid-template-columns: 1fr;
+		grid-template-rows: minmax(0, 1fr);
+		gap: 0;
+	}
+
+	:global([data-compact]) .lobby-container.lobby-view {
+		padding: 0.5rem 0.75rem 0.75rem;
+	}
+
+	:global([data-compact]) .panel-header {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding: 0.5rem 1rem;
+	}
+
+	:global([data-compact]) .panel-content {
+		padding: 0.75rem 1rem;
+	}
+
+	.back-to-list {
+		min-height: 2.75rem;
+		padding: 0 0.75rem;
+		margin-left: -0.75rem;
+		color: #67e8f9;
+		font-size: 14px;
 	}
 
 	/* Responsive Design */

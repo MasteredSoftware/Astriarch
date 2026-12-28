@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isCompactLayout } from '#lib/stores/layoutStore.ts';
 	import { createEventDispatcher } from 'svelte';
 	import { Text, Button } from '#lib/components/astriarch/index.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
@@ -185,9 +186,11 @@
 		<div class="content-wrapper">
 			<div class="form-header">
 				<Text style="font-size: 24px; color: #FFFFFF; font-weight: 700;">New Skirmish Game</Text>
-				<Text style="font-size: 16px; color: #94A3B8; margin-top: 0.5rem;">
-					Please enter your name and choose the desired game settings.
-				</Text>
+				<span class="form-subtitle">
+					<Text style="font-size: 16px; color: #94A3B8; margin-top: 0.5rem;">
+						Please enter your name and choose the desired game settings.
+					</Text>
+				</span>
 			</div>
 
 			<div class="game-options-content">
@@ -477,8 +480,8 @@
 			<div class="form-actions">
 				<Button
 					onclick={handleBackToLobby}
-					label="Back to Lobby"
-					size="md"
+					label={$isCompactLayout ? 'Back' : 'Back to Lobby'}
+					size={$isCompactLayout ? 'sm' : 'md'}
 					variant="outline"
 					data-testid="back-to-lobby-btn"
 				/>
@@ -532,6 +535,11 @@
 
 	.form-header {
 		text-align: center;
+	}
+
+	/* A wrapper only, so compact layouts can hide the subtitle; no box of its own */
+	.form-subtitle {
+		display: contents;
 	}
 
 	.game-options-content {
@@ -659,6 +667,94 @@
 		color: #888;
 		cursor: not-allowed;
 		border-color: rgba(255, 255, 255, 0.1);
+	}
+
+	/* Touch sizing (the touch: variant in app.css): the checkbox row is the 44px tap target */
+	:global([data-compact]) .checkbox-group {
+		min-height: 2.75rem;
+		gap: 0.75rem;
+	}
+
+	:global([data-compact]) .form-checkbox {
+		width: 24px;
+		height: 24px;
+		flex-shrink: 0;
+	}
+
+	@media (pointer: coarse) {
+		.checkbox-group {
+			min-height: 2.75rem;
+			gap: 0.75rem;
+		}
+
+		.form-checkbox {
+			width: 24px;
+			height: 24px;
+			flex-shrink: 0;
+		}
+	}
+
+	/* Compact layouts (phones, small tablets): one column, no placeholder, and the actions
+	   pinned to the bottom so Start Game is always in reach */
+	:global([data-compact]) .game-options-container {
+		padding: 0.5rem;
+	}
+
+	:global([data-compact]) .scrollable-content {
+		padding-right: 0;
+	}
+
+	:global([data-compact]) .content-wrapper {
+		padding: 0 0.25rem;
+		min-height: 100%;
+	}
+
+	:global([data-compact]) .form-subtitle {
+		display: none;
+	}
+
+	:global([data-compact]) .form-header {
+		margin-bottom: 0.5rem;
+	}
+
+	:global([data-compact]) .game-options-content {
+		flex-direction: column;
+		gap: 0;
+		padding: 1rem;
+	}
+
+	:global([data-compact]) .players-panel {
+		min-width: 0;
+	}
+
+	:global([data-compact]) .settings-panel {
+		flex-direction: column;
+		gap: 0;
+	}
+
+	:global([data-compact]) .settings-right {
+		display: none;
+	}
+
+	:global([data-compact]) .form-group {
+		margin-bottom: 1rem;
+	}
+
+	:global([data-compact]) .player-row {
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	:global([data-compact]) .form-actions {
+		position: sticky;
+		bottom: 0;
+		z-index: 1;
+		flex-direction: row;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: auto;
+		padding: 0.5rem;
+		background: rgba(10, 10, 20, 0.95);
 	}
 
 	/* Responsive Design */

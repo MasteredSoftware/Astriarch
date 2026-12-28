@@ -16,7 +16,7 @@
  */
 
 import { expect, type BrowserContext, type Page, type Locator } from '@playwright/test';
-import { openLobby, waitForConnected, createGame, setGameName } from './lobby';
+import { openLobby, waitForConnected, createGame, setGameName, selectGameByName } from './lobby';
 import { setOpponentSlot, startGame, OpponentType } from './gameOptions';
 import { waitForGameView } from './inGame';
 import { cleanupTestData } from './cleanup';
@@ -43,6 +43,7 @@ export const MAIN_TABS = ['Planets', 'Fleets', 'Research', 'Trading', 'Activity'
 export const SCREENS = [
 	'home',
 	'lobby',
+	'lobby-details',
 	'game-options',
 	...MAIN_TABS.map((tab) => `game-${tab.toLowerCase()}`),
 	'dialog-exit-game',
@@ -244,6 +245,14 @@ export async function walkScreens(page: Page, opts: WalkOptions): Promise<void> 
 		await openLobby(page);
 		await waitForConnected(page);
 		await onScreen('lobby');
+
+		// A waiting game's details. Compact layouts show them in place of the list, with a
+		// back button that brings the list (and Create) back.
+		await selectGameByName(page, 'Orion Skirmish');
+		await page.locator('[data-testid="join-game-btn"]').waitFor();
+		await onScreen('lobby-details');
+		const back = page.locator('[data-testid="lobby-back-to-list"]');
+		if (await back.isVisible()) await back.click(clickOpts);
 
 		await createGame(page, PLAYER_NAME);
 		await setGameName(page, GAME_NAME);

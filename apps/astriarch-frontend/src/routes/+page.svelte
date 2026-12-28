@@ -62,6 +62,7 @@
 	const gameStarted = $derived($clientGameModel !== null);
 	const inGameView = $derived(gameStarted && multiplayerState?.currentView === 'game');
 	const toasts = $derived(selectToasts($notifications, inGameView));
+	const lobbyToastsOnTop = $derived($layout.compact && !inGameView);
 
 	$effect(() => {
 		if (browser && !GalaxyCanvas) {
@@ -402,7 +403,7 @@
 			<!-- The viewport less the header (p-2 above): the lobby fits the window instead of scrolling the page -->
 			<div class="flex h-[calc(100dvh-1rem)] flex-col" data-testid="view-lobby">
 				<div class="flex flex-row gap-4">
-					<Logo size="lg" variant="primary" />
+					<Logo size={$layout.compact ? 'md' : 'lg'} variant="primary" />
 				</div>
 				<div class="flex min-h-0 flex-1 flex-col">
 					<LobbyView />
@@ -569,10 +570,12 @@
 
 	<!-- Toasts: errors in a game, everything elsewhere -->
 	{#if toasts.length > 0}
+		<!-- Compact, outside a game: at the top, clear of the pinned Start Game / Join actions -->
 		<div
 			class="fixed z-20 max-w-sm space-y-2"
 			class:right-4={$layoutMode === 'portrait' || !inGameView}
-			class:bottom-4={true}
+			class:bottom-4={!lobbyToastsOnTop}
+			class:top-2={lobbyToastsOnTop}
 			style={$layoutMode === 'landscape' && inGameView
 				? `right: calc(${$layoutDimensions.sidebarWidth}px + 1rem); bottom: 1rem;`
 				: undefined}

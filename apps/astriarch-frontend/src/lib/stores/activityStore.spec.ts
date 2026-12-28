@@ -39,6 +39,21 @@ describe('activityStore', () => {
 		expect(get(activityLog).map((e) => e.message)).toEqual(['Game started!']);
 	});
 
+	it('keeps one copy of a repeated notification to toast, and logs every arrival', () => {
+		multiplayerGameStore.setCurrentView('game');
+		notify('Trade failed');
+		notify('Scout built at Vega');
+		notify('Trade failed');
+
+		const shown = get(multiplayerGameStore.notifications).map((n) => n.message);
+		expect(shown).toEqual(['Scout built at Vega', 'Trade failed']);
+		expect(get(activityLog).map((e) => e.message)).toEqual([
+			'Trade failed',
+			'Scout built at Vega',
+			'Trade failed'
+		]);
+	});
+
 	it('records each notification once', () => {
 		multiplayerGameStore.setCurrentView('game');
 		notify('one');
