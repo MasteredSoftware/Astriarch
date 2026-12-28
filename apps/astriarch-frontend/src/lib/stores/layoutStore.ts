@@ -1,12 +1,8 @@
 import { writable, derived } from 'svelte/store';
 import { browser } from '$app/env';
+import { computeLayout } from './layoutRules.ts';
 
-// Layout mode types
-export type LayoutMode = 'portrait' | 'landscape';
-
-// Breakpoint configuration
-const LANDSCAPE_MIN_WIDTH = 1024; // Minimum width for landscape mode
-const LANDSCAPE_MIN_ASPECT_RATIO = 1.2; // Minimum aspect ratio for landscape mode
+export type { LayoutMode } from './layoutRules.ts';
 
 // Store for screen dimensions
 function createScreenDimensionsStore() {
@@ -79,19 +75,14 @@ export const aspectRatio = derived(screenDimensions, ($dimensions) => {
 	return $dimensions.width / $dimensions.height;
 });
 
-// Derived store for layout mode
-export const layoutMode = derived(
-	[screenDimensions, aspectRatio],
-	([$dimensions, $aspectRatio]) => {
-		// Landscape mode if:
-		// 1. Width is at least LANDSCAPE_MIN_WIDTH pixels, AND
-		// 2. Aspect ratio is at least LANDSCAPE_MIN_ASPECT_RATIO (wider than tall)
-		const isLandscape =
-			$dimensions.width >= LANDSCAPE_MIN_WIDTH && $aspectRatio >= LANDSCAPE_MIN_ASPECT_RATIO;
+// Full layout for the current viewport; the rules live in layoutRules.ts
+export const layout = derived(screenDimensions, ($d) => computeLayout($d.width, $d.height));
 
-		return isLandscape ? 'landscape' : 'portrait';
-	}
-);
+// Derived store for layout mode
+export const layoutMode = derived(layout, ($layout) => $layout.mode);
+
+// Phone-sized viewport (either dimension small), in either layout mode
+export const isCompactLayout = derived(layout, ($layout) => $layout.compact);
 
 // Derived store for responsive breakpoints
 export const breakpoints = derived(screenWidth, ($width) => ({
@@ -103,37 +94,14 @@ export const breakpoints = derived(screenWidth, ($width) => ({
 }));
 
 // Computed layout dimensions for game components
-export const layoutDimensions = derived(
-	[layoutMode, screenDimensions],
-	([$layoutMode, $dimensions]) => {
-		const HEADER_HEIGHT = 80; // Approximate header height
-		const SIDEBAR_WIDTH = 600; // Fixed sidebar width in landscape mode
-		const PANEL_MARGIN = 16; // Margin around panels (mx-4 = 16px)
-		const BOTTOM_NAV_HEIGHT = 48; // Height of bottom navigation bar
-
-		if ($layoutMode === 'landscape') {
-			// Landscape mode: sidebar on right (600px), full height canvas on left (remaining space)
-			return {
-				canvasWidth: $dimensions.width - SIDEBAR_WIDTH - PANEL_MARGIN * 2, // Account for margins
-				canvasHeight: $dimensions.height - HEADER_HEIGHT - PANEL_MARGIN * 2,
-				sidebarWidth: SIDEBAR_WIDTH,
-				sidebarHeight: $dimensions.height - HEADER_HEIGHT - PANEL_MARGIN * 2,
-				hasBottomNav: false,
-				panelPosition: 'right' as const
-			};
-		} else {
-			// Portrait mode: bottom panel, full width canvas
-			return {
-				canvasWidth: $dimensions.width - PANEL_MARGIN * 2,
-				canvasHeight: ($dimensions.height - HEADER_HEIGHT - BOTTOM_NAV_HEIGHT) * 0.5, // 50% for canvas
-				sidebarWidth: 0,
-				sidebarHeight: 0,
-				hasBottomNav: true,
-				panelPosition: 'bottom' as const
-			};
-		}
-	}
-);
+export const layoutDimensions = derived(layout, ($layout) => ({
+	canvasWidth: $layout.canvasWidth,
+	canvasHeight: $layout.canvasHeight,
+	sidebarWidth: $layout.sidebarWidth,
+	sidebarHeight: $layout.sidebarHeight,
+	hasBottomNav: $layout.hasBottomNav,
+	panelPosition: $layout.panelPosition
+}));
 
 // Debug store to log layout changes (can be removed in production)
 if (browser) {

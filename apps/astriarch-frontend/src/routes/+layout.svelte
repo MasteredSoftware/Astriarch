@@ -4,8 +4,18 @@
 	import { browser } from '$app/env';
 	import { enableAudioOnFirstInteraction } from '#lib/stores/audioStore.ts';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
+	import { layout } from '#lib/stores/layoutStore.ts';
 
 	let { children } = $props();
+
+	// Expose the layout to CSS (the compact:/layout-* variants in app.css and
+	// --sidebar-width), on <html> so portalled dialogs see it too.
+	$effect(() => {
+		const root = document.documentElement;
+		root.dataset['layout'] = $layout.mode;
+		root.toggleAttribute('data-compact', $layout.compact);
+		root.style.setProperty('--sidebar-width', `${$layout.sidebarWidth}px`);
+	});
 
 	onMount(() => {
 		if (browser) {

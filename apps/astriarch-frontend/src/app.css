@@ -24,6 +24,16 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Layout variants driven by layoutRules.ts (data attributes set on <html> by +layout.svelte).
+   Use these instead of one-off max-width media queries, so layout and CSS agree:
+   compact:            phone-sized viewport, either layout
+   layout-landscape:   sidebar on the right
+   layout-portrait:    panel at the bottom with the bottom nav
+   (Tailwind's own landscape:/portrait: are raw orientation media queries.) */
+@custom-variant compact (&:where([data-compact] *));
+@custom-variant layout-landscape (&:where([data-layout='landscape'] *));
+@custom-variant layout-portrait (&:where([data-layout='portrait'] *));
+
 :root {
 	--radius: 0.625rem;
 	--background: oklch(1 0 0);

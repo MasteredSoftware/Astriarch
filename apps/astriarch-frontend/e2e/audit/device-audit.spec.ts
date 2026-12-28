@@ -13,6 +13,7 @@
 import { test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { computeLayout } from '../../src/lib/stores/layoutRules.ts';
 import {
 	prepareContext,
 	setUpScreenWalk,
@@ -30,7 +31,7 @@ export interface DeviceAudit {
 	isMobile: boolean;
 	hasTouch: boolean;
 	/** The layout layoutStore.ts picks for this viewport. */
-	layoutMode: 'landscape' | 'portrait';
+	layoutMode: string;
 	screens: Partial<Record<ScreenName, ScreenAudit & { screenshot: string }>>;
 	failedSteps: { step: string; error: string }[];
 }
@@ -68,14 +69,13 @@ test('device layout audit', async ({ page }, testInfo) => {
 
 	const viewport = page.viewportSize()!;
 	const use = testInfo.project.use;
+	const layout = computeLayout(viewport.width, viewport.height);
 	const audit: DeviceAudit = {
 		project,
 		viewport,
 		isMobile: !!use.isMobile,
 		hasTouch: !!use.hasTouch,
-		// Mirrors layoutStore.ts (LANDSCAPE_MIN_WIDTH, LANDSCAPE_MIN_ASPECT_RATIO).
-		layoutMode:
-			viewport.width >= 1024 && viewport.width / viewport.height >= 1.2 ? 'landscape' : 'portrait',
+		layoutMode: layout.compact ? `${layout.mode} (compact)` : layout.mode,
 		screens: {},
 		failedSteps: []
 	};

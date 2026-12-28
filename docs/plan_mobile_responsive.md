@@ -18,13 +18,13 @@ This work spans many sessions. Keep the **Status** checklist at the bottom curre
 
 ## Target layouts
 
-| Device class               | Orientation | Layout mode                                       | Notes                                                                                                                                                     |
-| -------------------------- | ----------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop / laptop           | landscape   | `landscape`                                       | Must not regress. Protected by the Phase 1 baselines.                                                                                                     |
-| Tablet (iPad, ~768–1366px) | landscape   | `landscape`                                       | Sidebar may need to shrink from 600px on 1024px-wide screens.                                                                                             |
-| Tablet                     | portrait    | `portrait`                                        | Interaction panel at the bottom.                                                                                                                          |
-| Phone (~360–430px wide)    | portrait    | `portrait`                                        | Simplest layout: canvas on top, panel at the bottom, compact nav.                                                                                         |
-| Phone                      | landscape   | currently `portrait`, because the width is < 1024 | **Decision needed:** a compact landscape (narrow right panel), or portrait-style behaviour with a reduced canvas. Phone landscape heights are ~360–430px. |
+| Device class               | Orientation | Layout mode           | Notes                                                                                                       |
+| -------------------------- | ----------- | --------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Desktop / laptop           | landscape   | `landscape`           | Must not regress. Protected by the Phase 1 baselines.                                                       |
+| Tablet (iPad, ~768–1366px) | landscape   | `landscape`           | Sidebar is 480px below 1280px wide (iPad Mini/Air/Pro 11), 600px from 1280 up.                              |
+| Tablet                     | portrait    | `portrait`            | Interaction panel at the bottom.                                                                            |
+| Phone (~360–430px wide)    | portrait    | `portrait`            | Simplest layout: canvas on top, panel at the bottom, compact nav.                                           |
+| Phone                      | landscape   | `landscape` (compact) | **Decided 2026-12-28:** compact landscape with a 320px right panel. Phone landscape heights are ~340–430px. |
 
 Principle: landscape puts the main interaction on the **right**, and portrait puts it on the **bottom**. Keep those two layouts and make each one scale, rather than adding a third layout.
 
@@ -106,7 +106,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 
 - [x] Phase 1: Desktop visual baselines (branch `mobile-responsive-baselines`): `e2e/visual/desktop-baselines.spec.ts`, 10 screens × 2 sizes (1280×720, 1920×1080), macOS baselines
 - [x] Phase 2: Device screenshot audit: `e2e/audit/` (checks.ts, device-audit.spec.ts, report.mjs). The screen walk is shared with Phase 1 (`e2e/helpers/screenWalk.ts`). The first findings are below.
-- [ ] Phase 3: Layout decisions and breakpoints
+- [x] Phase 3: Layout decisions and breakpoints (safe areas moved to Phase 5, see the decisions log)
 - [ ] Phase 4: Layout fixes
 - [ ] Phase 5: Touch input
 - [ ] Phase 6: Mobile regression tests
@@ -114,12 +114,31 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 ### Decisions log
 
 - 2026-12-27: Support both portrait and landscape on phones and tablets. Landscape keeps the interaction panel on the right, and portrait keeps it on the bottom.
+- 2026-12-28 (Phase 3): Phone landscape uses the landscape layout with a compact right panel, not the portrait layout.
+  - The rules live in one pure module, [layoutRules.ts](../apps/astriarch-frontend/src/lib/stores/layoutRules.ts), with unit tests. `layoutStore.ts`, the audit spec and CSS all read from it.
+  - Landscape: width ≥ 640 and aspect ratio ≥ 1.2 (was width ≥ 1024).
+  - Sidebar width steps: 600px from 1280 wide (desktop unchanged), 480px from 1024, 320px below.
+  - `compact`: width < 1024 or height < 500, in either layout. Phones and iPad Mini portrait are compact; iPad landscape is not.
+  - CSS: `+layout.svelte` sets `data-layout`, `data-compact` and `--sidebar-width` on `<html>`. Tailwind variants `compact:`, `layout-landscape:` and `layout-portrait:` (app.css) read them. Use these for Phase 4 fixes instead of new `max-width` media queries. Tailwind's built-in `landscape:`/`portrait:` are raw orientation queries and don't match the layout.
+  - Game view heights use `100dvh` (same as `100vh` on desktop; follows the mobile address bar).
+  - Nav: the slanted SVG tabs stay wherever they fit at full size (the 600px sidebar, and wide portrait). Anywhere narrower, `NavigationController` switches to a flat strip of 44px buttons with 12px labels, which scrolls sideways and keeps the selected tab in view. It measures its own width (`bind:clientWidth`), so there's no polling.
+  - Safe areas (`viewport-fit=cover`, `env(safe-area-inset-*)`): deferred to Phase 5. They change nothing in Chromium emulation, so they need WebKit or a real iPhone to verify.
+  - Proposed for Phase 4, not yet decided: in `compact`, a one-line header (the 80px header is 23% of a phone landscape screen), with the planet info card and event log collapsed by default. The portrait bottom panel stays at 50% until those overlays are fixed.
 
 ### Findings log
 
 - 2026-12-27 (Phase 1): At 1280×720 the galaxy canvas fills only the middle of its area (the stage is smaller than the container). The "Mouse wheel: zoom · Drag: pan" hint is partly covered by the build-queue toast. On touch devices, that hint is also wrong.
 - 2026-12-27 (Phase 1): Snapshot determinism needed a paused browser clock and masks for decimal resource amounts. The server's 10s game clock can push state while the browser clock is paused.
 - 2026-12-27 (Phase 1/2): The lobby list came from whatever the test DB held (stale "New Game" entries). The screen walk now rewrites LIST_GAMES/GAME_LIST_UPDATED to a fixed list (`routeWebSocket`) and pins locale and time zone.
+
+#### Phase 3 audit (2026-12-28)
+
+Desktop baselines unchanged at 1280 and 1920.
+
+- All five tabs are now reachable on every device. Before, three tabs failed on each phone, and Activity failed on the iPad Mini.
+- The only failed step left is Exit, on the six devices under 1194px wide: the fixed-width TopOverview covers it (Phase 4 area 1).
+- Canvas, Planets tab: iPhone 15 landscape 382×231 (was 702×108); iPad Mini landscape 512×656 (was 392×656); iPad Pro 11 682×722 (was 562×722).
+- Error counts on phones rose, because the walk now reaches Planets, Trading and Activity, which it couldn't before.
 
 #### Phase 2 audit, first run (2026-12-27)
 

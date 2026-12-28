@@ -20,7 +20,7 @@
 
 	import { currentView, navigationActions, type GameView } from '#lib/stores/navigationStore.ts';
 	import { audioActions, currentAudioPhase } from '#lib/stores/audioStore.ts';
-	import { layoutMode } from '#lib/stores/layoutStore.ts';
+	import { layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
 
 	import {
 		TopOverview,
@@ -330,7 +330,7 @@
 	/>
 </svelte:head>
 
-<main class="min-h-screen bg-gradient-to-b from-slate-900 via-slate-800 to-black text-white">
+<main class="min-h-dvh bg-gradient-to-b from-slate-900 via-slate-800 to-black text-white">
 	<!-- Space Background Effect -->
 	<div class="fixed inset-0 opacity-20">
 		<div
@@ -399,7 +399,7 @@
 			<!-- Game View -->
 			{#if $layoutMode === 'landscape'}
 				<!-- Landscape Layout: Right sidebar with navigation -->
-				<div class="flex h-[calc(100vh-80px)] flex-row" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-80px)] flex-row" data-testid="view-game">
 					<!-- Galaxy Canvas - Full width left side -->
 					<div class="relative flex-1 overflow-hidden rounded-l-lg">
 						<div class="absolute inset-0">
@@ -427,7 +427,11 @@
 					</div>
 
 					<!-- Right Sidebar with Navigation and View Panel -->
-					<div class="flex w-[600px] flex-shrink-0 flex-col">
+					<div
+						class="flex flex-shrink-0 flex-col"
+						style:width="{$layoutDimensions.sidebarWidth}px"
+						data-testid="game-sidebar"
+					>
 						<!-- Navigation Controller (Vertical) -->
 						<div class="flex-shrink-0">
 							<NavigationController
@@ -457,7 +461,7 @@
 				</div>
 			{:else}
 				<!-- Portrait Layout: Bottom panels with navigation -->
-				<div class="flex h-[calc(100vh-80px)] flex-col" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-80px)] flex-col" data-testid="view-game">
 					<!-- Central Game Content Area with Galaxy Canvas as background -->
 					<div class="relative mx-4 flex-1 overflow-hidden rounded-lg">
 						<!-- Galaxy Canvas - Always visible as background (client-side only) -->
@@ -589,7 +593,7 @@
 			class:right-4={$layoutMode === 'portrait' || !inGameView}
 			class:bottom-4={true}
 			style={$layoutMode === 'landscape' && inGameView
-				? `right: calc(600px + 1rem); bottom: 1rem;`
+				? `right: calc(${$layoutDimensions.sidebarWidth}px + 1rem); bottom: 1rem;`
 				: undefined}
 		>
 			{#each toasts as notification (notification.id)}
