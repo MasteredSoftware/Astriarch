@@ -64,6 +64,14 @@
 	const toasts = $derived(selectToasts($notifications, inGameView));
 	const lobbyToastsOnTop = $derived($layout.compact && !inGameView);
 
+	// In a game, pinch and double-tap act on the map (or nothing), not the page: page zoom
+	// broke the layout on phones. See app.css [data-in-game]. Outside a game the page still zooms.
+	$effect(() => {
+		if (!browser) return;
+		document.documentElement.toggleAttribute('data-in-game', inGameView);
+		return () => document.documentElement.removeAttribute('data-in-game');
+	});
+
 	$effect(() => {
 		if (browser && !GalaxyCanvas) {
 			import('#lib/components/galaxy/GalaxyCanvas.svelte').then((module) => {

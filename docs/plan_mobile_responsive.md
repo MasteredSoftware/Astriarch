@@ -113,7 +113,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - [x] Area 3: main views (2026-12-28)
   - [x] Area 4: dialogs and modals (2026-12-28)
   - [x] Area 5: lobby, game options, home (2026-12-28)
-- [ ] Phase 5: Touch input
+- [ ] Phase 5: Touch input: gestures, touch hit area and page-zoom lock done in Chromium emulation (2026-12-28); real-device check pending (iOS Safari, Android Chrome)
 - [ ] Phase 6: Mobile regression tests
 
 ### Decisions log
@@ -151,6 +151,18 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The ship-type tabs are 44px, sized to their labels, and scroll sideways.
     - The ship list loses its `60vh` cap.
   - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
+
+- 2026-12-28 (Phase 5: touch input):
+  - Gesture rules live in [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts) (pure, unit tested); GalaxyCanvas feeds it pointer events (down on the canvas, move/up/cancel on the window).
+  - **Tap vs pan**: a click on the map selects only if the press was a tap: one pointer, released within 4px (mouse), 8px (pen) or 10px (touch) of where it went down. This also fixes desktop: dragging the map from a planet used to select that planet on release. A moved touch never had the problem (browsers drop that click).
+  - **Pinch-to-zoom**: a second finger stops the stage drag and pinches; the galaxy point under the fingers' midpoint stays under it, the scale follows the finger spread (clamped to the wheel's 0.3–3), and moving both fingers pans. Panning returns once every finger is up, so the finger left after a pinch doesn't make the map jump. A pinch cancels an auto-pan, as a drag or the wheel does.
+  - **Touch hit area**: a touch (not a mouse click) on an empty hex selects the nearest planet within 24 screen px.
+  - **touch-action**: the canvas is `none` (it handles its own gestures). In a game, `<html data-in-game>` is `pan-x pan-y`: no page pinch-zoom or double-tap zoom, which resized the whole layout. The lobby, menus and home page still zoom.
+  - **Hover**: the only hover-only behaviour is the destination preview line in Fleets, and tapping a planet already confirms the destination (the confirmed line shows), so touch needs nothing extra. The mouse hint is hidden on touch (area 2).
+  - **Keyboard-only actions**: only the Fleets number keys (select the first N ships); tapping ship cards and Select All cover that on touch. No new controls.
+  - **Safe areas**: no `viewport-fit=cover`, so iOS keeps the page inside the safe area itself (letterboxed around the notch in landscape) and no `env(safe-area-inset-*)` padding is needed. Revisit if the game goes full-bleed or becomes an installed web app.
+  - **Test**: [scenario-t-touch-input.spec.ts](../apps/astriarch-frontend/e2e/scenarios/scenario-t-touch-input.spec.ts) runs on a Pixel 7 landscape profile in Chromium with touches sent through CDP: a tap selects, a pan or mouse drag from a planet doesn't, a pinch zooms both ways, and the touch-action values. Against the old canvas it fails on the pinch and the mouse drag.
+  - Still needs a real device: how the gestures feel, iOS Safari's support for `touch-action: pan-x pan-y` on the root, and whether 24px is the right reach.
 
 - 2026-12-28 (Phase 4, area 5: lobby, game options):
   - **Lobby** (compact): one panel at a time. The game list fills the height; choosing a game shows its details in place of the list, with a 44px "‹ Games" back button. The subtitle is hidden, LOBBY is 24px, the logo is `md`, and Create becomes "New Game". Full layouts are unchanged.
@@ -205,7 +217,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - 0 errors on every screen on every touch device (8 device runs, 11 screens each, including the new `lobby-details`). Before: the lobby's game list was 21–36% reachable on phones, and the two game options checkboxes were 16px.
 - Desktop 1280: 28 errors, all mouse-sized controls kept on purpose.
 - Warnings left are mostly text under 12px (the lobby's Created/Last Active at 11px, the event log time column) and 24–43px targets.
-- Phase 4 is complete. Next: Phase 5 (touch input), which needs WebKit or a real device.
+- Phase 4 is complete except the canvas sizing left in area 1 (the stage smaller than its container, from the Phase 1 findings). Next: Phase 5 (touch input), which needs WebKit or a real device.
 
 #### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
 

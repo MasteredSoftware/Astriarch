@@ -251,3 +251,10 @@
 vite-plugin-checker-overlay {
 	position: fixed;
 }
+
+/* In a game (set by routes/+page.svelte): no page pinch-zoom or double-tap zoom, which
+   resized the whole layout on phones. Scrolling still works, and the galaxy canvas
+   (touch-action: none) handles its own pinch. */
+html[data-in-game] {
+	touch-action: pan-x pan-y;
+}

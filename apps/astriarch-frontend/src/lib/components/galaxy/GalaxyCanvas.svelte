@@ -15,6 +15,14 @@
 	import { keyFleets } from './fleetKeys';
 	import { shouldRunFleetAnimation } from './fleetMotion';
 	import { DrawnTravelLine, TravelLineType } from './DrawnTravelLine';
+	import {
+		TapTracker,
+		TOUCH_PLANET_RADIUS_PX,
+		nearestWithin,
+		pinchView,
+		type Point,
+		type StageView
+	} from './touchGestures';
 	import { perfCount, perfStart, perfEnd, perfRegisterKonvaStage } from '#lib/perf/perfMonitor.ts';
 
 	let canvasContainer: HTMLDivElement;
@@ -37,6 +45,13 @@
 	type PlanetLocation = { id: number; boundingHexMidPoint: { x: number; y: number } };
 	let planetByHexCoords: Map<string, PlanetLocation> = new Map();
 	let planetSetKey = '';
+
+	// Touch input (docs/plan_mobile_responsive.md, Phase 5). A click only selects when the
+	// press was a tap, not the end of a pan or pinch; two fingers pinch-zoom the stage.
+	const tapTracker = new TapTracker();
+	let lastPointerType = 'mouse';
+	const activeTouches = new Map<number, Point>();
+	let pinch: { view: StageView; touches: [Point, Point]; ids: [number, number] } | null = null;
 
 	// Event-driven canvas updates: store changes mark the canvas dirty and a
 	// single update is coalesced into a microtask. Nothing polls.
@@ -149,6 +164,10 @@
 		cancelPendingPan();
 		stopPan();
 		window.removeEventListener('resize', handleResize);
+		canvasContainer?.removeEventListener('pointerdown', handlePointerDown);
+		window.removeEventListener('pointermove', handlePointerMove);
+		window.removeEventListener('pointerup', handlePointerEnd);
+		window.removeEventListener('pointercancel', handlePointerEnd);
 		// Clean up prospective travel line
 		if (prospectiveTravelLine) {
 			prospectiveTravelLine.destroy();
@@ -238,6 +257,13 @@
 		});
 		stage.on('mousemove', handleMouseMove);
 		stage.on('mouseout', handleMouseOut);
+
+		// Tap / pan / pinch. Down on the canvas; move and up on the window, so a press that
+		// ends outside the canvas still ends the gesture.
+		canvasContainer.addEventListener('pointerdown', handlePointerDown);
+		window.addEventListener('pointermove', handlePointerMove);
+		window.addEventListener('pointerup', handlePointerEnd);
+		window.addEventListener('pointercancel', handlePointerEnd);
 
 		console.log('GalaxyCanvas initialization complete');
 	}
@@ -394,6 +420,69 @@
 		// Zooming in can make a slow fleet move visibly (start the animation);
 		// zooming out is handled by the frame callback, which stops it.
 		updateFleetAnimation();
+	}
+
+	/** A pointer event's position on the canvas, in CSS px from its top left. */
+	function canvasPoint(e: PointerEvent): Point {
+		const rect = canvasContainer.getBoundingClientRect();
+		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+	}
+
+	function handlePointerDown(e: PointerEvent) {
+		const at = canvasPoint(e);
+		lastPointerType = e.pointerType;
+		if (e.isPrimary) {
+			// A new gesture: forget fingers whose release never arrived
+			activeTouches.clear();
+			pinch = null;
+		}
+		tapTracker.down(e.pointerId, at, e.pointerType, e.isPrimary);
+		if (e.pointerType !== 'touch') return;
+		activeTouches.set(e.pointerId, at);
+		if (activeTouches.size === 2 && stage) startPinch();
+	}
+
+	/** A second finger: the stage stops following the first one and the pinch takes over. */
+	function startPinch() {
+		const [first, second] = [...activeTouches.entries()];
+		if (!first || !second) return;
+		const [idA, a] = first;
+		const [idB, b] = second;
+		stage.stopDrag();
+		stage.draggable(false);
+		cancelPendingPan();
+		stopPan();
+		pinch = {
+			view: { scale: stage.scaleX(), position: stage.position() },
+			touches: [a, b],
+			ids: [idA, idB]
+		};
+	}
+
+	function handlePointerMove(e: PointerEvent) {
+		if (!canvasContainer) return;
+		const at = canvasPoint(e);
+		tapTracker.move(e.pointerId, at);
+		if (!activeTouches.has(e.pointerId)) return;
+		activeTouches.set(e.pointerId, at);
+		if (!pinch || !stage) return;
+		const a = activeTouches.get(pinch.ids[0]);
+		const b = activeTouches.get(pinch.ids[1]);
+		if (!a || !b) return;
+		const view = pinchView(pinch.view, pinch.touches, [a, b], MIN_ZOOM, MAX_ZOOM);
+		stage.scale({ x: view.scale, y: view.scale });
+		stage.position(view.position);
+		zoomLevel = view.scale;
+		updateFleetAnimation();
+	}
+
+	function handlePointerEnd(e: PointerEvent) {
+		tapTracker.up(e.pointerId);
+		if (!activeTouches.delete(e.pointerId)) return;
+		if (activeTouches.size < 2) pinch = null;
+		// Panning comes back once every finger is up, so the one left after a pinch
+		// doesn't make the map jump.
+		if (activeTouches.size === 0 && stage && !canvasDestroyed) stage.draggable(true);
 	}
 
 	/**
@@ -772,6 +861,8 @@
 	// Handle galaxy interaction with hex-based planet selection
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any
 	function handleStageClick(_e: any) {
+		// The release of a pan or a pinch is not a selection
+		if (!tapTracker.wasTap()) return;
 		const stagePos = stage.getPointerPosition();
 		if (!stagePos || !currentGrid) return;
 
@@ -792,6 +883,18 @@
 
 		if (planetAtHex) {
 			handlePlanetSelection(planetAtHex);
+		} else if (lastPointerType !== 'mouse') {
+			// A fingertip is wide and the hexes are small on a phone: a touch just outside a
+			// planet's hex selects the nearest planet within about half a fingertip.
+			const near = nearestWithin(
+				[...planetByHexCoords.values()].map((planet) => ({
+					planet,
+					point: planet.boundingHexMidPoint
+				})),
+				layerPos,
+				TOUCH_PLANET_RADIUS_PX / stage.scaleX()
+			);
+			if (near) handlePlanetSelection(near.planet);
 		}
 	}
 
@@ -973,7 +1076,7 @@
 	<!-- Konva canvas container -->
 	<div
 		bind:this={canvasContainer}
-		class="galaxy-canvas absolute inset-0 rounded-lg border border-cyan-500/20 bg-black"
+		class="galaxy-canvas absolute inset-0 touch-none rounded-lg border border-cyan-500/20 bg-black"
 		on:click={handleStageClick}
 		aria-label="Galaxy map - Click to interact with planets and fleets"
 	></div>
