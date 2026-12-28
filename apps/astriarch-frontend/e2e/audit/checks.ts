@@ -30,6 +30,7 @@ export interface Finding {
 		| 'page-overflow-x'
 		| 'page-overflow-y'
 		| 'clipped'
+		| 'dialog-fit'
 		| 'covered'
 		| 'tap-target'
 		| 'small-text';
@@ -186,8 +187,37 @@ export function runLayoutChecks(opts: CheckOptions): ScreenAudit {
 		const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(
 			isVisible
 		);
-		if (dialogs.length) scope = dialogs[dialogs.length - 1];
-		else
+		if (dialogs.length) {
+			scope = dialogs[dialogs.length - 1];
+			// The dialog box must fit the viewport (it may scroll inside), and nothing may
+			// sit on top of its top edge (the game header did, below desktop).
+			const r = scope.getBoundingClientRect();
+			const out = [
+				r.left < -1 && `left edge at ${Math.round(r.left)}px`,
+				r.top < -1 && `top edge at ${Math.round(r.top)}px`,
+				r.right > vw + 1 && `right edge at ${Math.round(r.right)}px (viewport ${vw}px)`,
+				r.bottom > vh + 1 && `bottom edge at ${Math.round(r.bottom)}px (viewport ${vh}px)`
+			].filter(Boolean);
+			if (out.length)
+				findings.push({
+					check: 'dialog-fit',
+					severity: 'error',
+					element: describe(scope),
+					detail: `outside the viewport: ${out.join(', ')}`,
+					rect: rectOut(r)
+				});
+			const topY = Math.max(0, r.top) + 8;
+			const topX = Math.min(Math.max(r.left + r.width / 2, 0), vw - 1);
+			const hit = document.elementFromPoint(topX, topY);
+			if (hit && !scope.contains(hit))
+				findings.push({
+					check: 'dialog-fit',
+					severity: 'error',
+					element: describe(scope),
+					detail: `top edge covered by ${describe(hit)}`,
+					rect: rectOut(r)
+				});
+		} else
 			findings.push({
 				check: 'clipped',
 				severity: 'error',

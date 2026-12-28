@@ -28,6 +28,7 @@ const CHECK_ORDER = [
 	'step-failed',
 	'page-overflow-x',
 	'clipped',
+	'dialog-fit',
 	'page-overflow-y',
 	'covered',
 	'tap-target',

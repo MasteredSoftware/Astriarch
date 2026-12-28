@@ -110,8 +110,8 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [ ] Phase 4: Layout fixes
   - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
   - [ ] Area 2: canvas overlays
-  - [ ] Area 3: main views
-  - [ ] Area 4: dialogs and modals
+  - [ ] Area 3: main views. Fleets done (2026-12-28); Planets, Research, Trading and Activity are next
+  - [x] Area 4: dialogs and modals (2026-12-28)
   - [ ] Area 5: lobby, game options, home
 - [ ] Phase 5: Touch input
 - [ ] Phase 6: Mobile regression tests
@@ -140,6 +140,22 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - 2026-12-27 (Phase 1): At 1280×720 the galaxy canvas fills only the middle of its area (the stage is smaller than the container). The "Mouse wheel: zoom · Drag: pan" hint is partly covered by the build-queue toast. On touch devices, that hint is also wrong.
 - 2026-12-27 (Phase 1): Snapshot determinism needed a paused browser clock and masks for decimal resource amounts. The server's 10s game clock can push state while the browser clock is paused.
 - 2026-12-27 (Phase 1/2): The lobby list came from whatever the test DB held (stale "New Game" entries). The screen walk now rewrites LIST_GAMES/GAME_LIST_UPDATED to a fixed list (`routeWebSocket`) and pins locale and time zone.
+
+- 2026-12-28 (Phase 4, areas 4 and 3):
+  - **Dialogs** ([Dialog.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/dialog/Dialog.svelte)): the desktop layout is unchanged. In `compact`, both styles size to `min(400 or 500px, 100vw - 1rem)` wide and at most `100dvh - 1rem` tall, and scroll inside.
+    - The SVG style switches from absolutely positioned content in a fixed 400×380 box to flowing content with the SVG background stretched behind it. The background is a snippet shared by both branches.
+    - The default style tightens padding and the title, and gets 44px buttons and a 44px close target.
+  - Compact dialogs and their overlay use z-index 150, so they sit above the header and nav (z-100). On desktop they stay at z-50, below the header: the header isn't dimmed behind a dialog. Changing that would be a deliberate baseline update.
+  - **Fleets** (compact):
+    - The title, prompt and buttons wrap into a stack, and the whole view scrolls vertically.
+    - The ship-type tabs are 44px, sized to their labels, and scroll sideways.
+    - The ship list loses its `60vh` cap.
+  - **Audit**: a new `dialog-fit` check fails when the open dialog is outside the viewport or something covers its top edge. Before, the 400px SVG modal ran off a 320px phone without any finding.
+
+#### Phase 4 areas 4 and 3 (Fleets) audit (2026-12-28)
+
+- Errors on phones: `dialog-exit-game` 0 (before, it couldn't be reached or Cancel was off-screen); `game-fleets` 2–3 (was 8–10, Send Ships and the type tabs were unreachable). No `dialog-fit` findings.
+- What's left on Fleets is shared with other screens (the event log controls).
 
 #### Phase 4 area 1 audit (2026-12-28)
 

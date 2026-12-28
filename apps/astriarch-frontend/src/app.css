@@ -34,6 +34,13 @@
 @custom-variant layout-landscape (&:where([data-layout='landscape'] *));
 @custom-variant layout-portrait (&:where([data-layout='portrait'] *));
 
+/* Compact: dialogs (z-50) go above the game header and nav (z-100). On desktop they
+   don't overlap, and the desktop baselines keep the header undimmed. */
+[data-compact] [data-slot='dialog-overlay'],
+[data-compact] [data-slot='dialog-content'] {
+	z-index: 150;
+}
+
 :root {
 	/* Set from layoutRules.ts by +layout.svelte; these are the full-layout defaults */
 	--header-height: 80px;
