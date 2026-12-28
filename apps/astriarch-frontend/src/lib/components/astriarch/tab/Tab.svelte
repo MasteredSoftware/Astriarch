@@ -15,8 +15,9 @@
 	const uniqueId = Math.random().toString(36).substring(2, 15);
 </script>
 
+<!-- touch: the hit area covers the whole 37px tab shape, not only the 20px label line -->
 <div
-	class="relative w-[180px] cursor-pointer"
+	class="touch:min-h-[37px] relative w-[180px] cursor-pointer"
 	{style}
 	role="button"
 	tabindex="0"

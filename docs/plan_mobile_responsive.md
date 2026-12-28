@@ -110,7 +110,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - [ ] Phase 4: Layout fixes
   - [ ] Area 1, app shell: header and bottom nav done (2026-12-28); canvas sizing is next, with the overlays (area 2)
   - [ ] Area 2: canvas overlays
-  - [ ] Area 3: main views. Fleets, Research and Planets done (2026-12-28); Trading and Activity are next
+  - [x] Area 3: main views (2026-12-28)
   - [x] Area 4: dialogs and modals (2026-12-28)
   - [ ] Area 5: lobby, game options, home
 - [ ] Phase 5: Touch input
@@ -161,6 +161,18 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - The segment glow moved from ResearchLabView's scoped CSS into the component.
   - **Research layout** (compact): the sections stack, and the tile groups wrap instead of sitting 64px apart in a fixed 220px row. The advantage/disadvantage dropdowns stack.
   - **Planets** (compact): the header wraps (no more one word per line on "Pop: 2 | Max: 9"). The three columns stack and the whole view scrolls; in phone landscape each column used to get a third of a short panel. Steppers (`IconButton variant="boxed"`) are 44px under `touch:` sizing.
+
+- 2026-12-28 (Phase 4, area 3: Trading and Activity):
+  - **Trading**: the trade amount bar uses `AllocationBar` as well, which now takes `emptyClass` and `glow` so Trading keeps its own look (no glow, hover on empty segments only). In compact, the sections stack, the stockpile rows wrap, and the padding and title shrink.
+  - **Activity** (compact): the feed and chat stack; before, the 554px chat panel sat off-screen to the right on phones. The chat is 320px tall and the whole view scrolls. The chat input row stacks, because the Send button had squeezed the input to 18px on the iPhone SE.
+  - **TabController** (Activity's All / Important / Combat): it measures its width like `NavigationController`. The slanted SVG tabs stay when they fit (180px steps, plus ~120px for the last label), which includes the desktop sidebar. Anything narrower gets a flat strip of 44px tabs. Under `touch:`, an SVG tab's hit area is its whole 37px shape, not only the 20px label line.
+
+#### Phase 4 area 3 (Trading, Activity) audit (2026-12-28)
+
+- Errors per screen: Trading 22–25 → 2–3 on every device; Activity 6–8 → 2–3 on touch devices.
+- Totals: iPhone SE 15 errors (96 before Phase 4 area 3), iPhone 15 landscape 20, iPad Mini 12, iPad Mini landscape 17, desktop 1280 28.
+- Every game screen is now at 2–3 errors on touch devices. Most of what's left is the event log controls shared by all of them (area 2).
+- Next, area 2: the overlays on the canvas. In phone landscape the task notification ("Build Queue Empty") covers the nav tabs. The Events controls are small, and the planet card, toast, hint and event log stack over the map in portrait.
 
 #### Phase 4 area 3 (Research, Planets) audit (2026-12-28)
 

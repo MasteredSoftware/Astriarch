@@ -9,10 +9,14 @@
 		/** 0–1 */
 		value: number;
 		label: string;
-		/** Classes for a filled segment, e.g. 'bg-yellow-500' (filled segments also glow) */
+		/** Classes for a filled segment, e.g. 'bg-yellow-500' */
 		filledClass: string;
-		/** Hover class for a segment, e.g. 'hover:bg-yellow-400' */
-		hoverClass: string;
+		/** Classes for an empty segment */
+		emptyClass?: string;
+		/** Hover class for every segment, e.g. 'hover:bg-yellow-400' */
+		hoverClass?: string;
+		/** A soft white glow on filled segments */
+		glow?: boolean;
 		onchange: (value: number) => void;
 		segments?: number;
 		class?: string;
@@ -22,7 +26,9 @@
 		value,
 		label,
 		filledClass,
-		hoverClass,
+		emptyClass = 'bg-white/10',
+		hoverClass = '',
+		glow = true,
 		onchange,
 		segments = 20,
 		class: className = ''
@@ -90,8 +96,8 @@
 	{#each { length: segments }, i (i)}
 		<div
 			class="h-12 max-w-4 min-w-0 flex-1 rounded-sm {i < filled
-				? `glow ${filledClass}`
-				: 'bg-white/10'} transition-colors {hoverClass}"
+				? `${glow ? 'glow ' : ''}${filledClass}`
+				: emptyClass} transition-colors {hoverClass}"
 		></div>
 	{/each}
 </div>
