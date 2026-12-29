@@ -229,13 +229,17 @@ test.describe('Scenario R — allocation slider (desktop)', () => {
 test.describe('Scenario R — allocation slider (phone, compact row)', () => {
 	test.use(PHONE_PORTRAIT);
 
-	test('Research: tap, swipe and vertical scroll', async ({ page, context }) => {
+	async function openResearch(page: Page, context: BrowserContext) {
 		const sent = countResearchCommands(page); // before the socket opens
 		await startGameFor(page, context);
 		await page.getByRole('button', { name: 'Research', exact: true }).first().tap();
 		const slider = page.getByRole('slider', { name: 'Research allocation' });
 		await expect(slider).toBeVisible();
+		return { sent, slider };
+	}
 
+	test('Research: a tap sets the segment under the finger', async ({ page, context }) => {
+		const { sent, slider } = await openResearch(page, context);
 		let expectedCommands = 0;
 		for (const [index, percent] of [
 			[0, 5],
@@ -247,6 +251,19 @@ test.describe('Scenario R — allocation slider (phone, compact row)', () => {
 			await expectPercent(slider, percent);
 			expect(sent.count).toBe(expectedCommands);
 		}
+	});
+
+	test('Research: a swipe sends once, a vertical swipe scrolls', async ({
+		page,
+		context,
+		browserName
+	}) => {
+		test.skip(
+			browserName !== 'chromium',
+			'swipes are sent through the Chrome DevTools Protocol (Chromium only)'
+		);
+		const { sent, slider } = await openResearch(page, context);
+		let expectedCommands = 0;
 
 		// A horizontal swipe sends once
 		const cdp = await context.newCDPSession(page);

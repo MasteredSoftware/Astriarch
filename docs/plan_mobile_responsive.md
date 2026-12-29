@@ -46,7 +46,7 @@ Principle: landscape puts the main interaction on the **right**, and portrait pu
 - **Touch bugs on the map** (#135): a tap just off the hex grid misses a nearby planet; panning can stay off after a lost `pointerup`.
 - **Page pinch-zoom is off in a game** (#135): `html[data-in-game] { touch-action: pan-x pan-y }` stops low-vision users from enlarging panel, chat and event log text (WCAG 1.4.4).
 - ~~**Holding an arrow key on an allocation slider** moves one step per server round trip (#135).~~ Not a bug (R9): commands are applied to the client model optimistically.
-- **Chromium only.** No WebKit project, and nothing has been checked on a real iPhone (#135).
+- ~~**Chromium only.**~~ A `webkit` project now runs Scenarios T, R and U (R10); multi-touch steps stay Chromium only. Nothing has been checked on a real iPhone yet (R11, #135).
 - **Planet header colour bug.** Production is shown in the food colour.
 
 ## Phase 7: Refinement round 1 (one PR)
@@ -107,6 +107,8 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
 
 **R10. WebKit project.** Add a WebKit Playwright project for at least Scenario T and Scenario R. WebKit is installed locally (2026-12-29); on another machine, run `pnpm --filter astriarch-frontend exec playwright install webkit` first.
 
+Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with `pnpm --filter astriarch-frontend test:webkit`. Multi-touch steps (pans, pinches, swipes, the page pinch) are sent through the Chrome DevTools Protocol, so those tests are split out and skip in WebKit with that reason; taps, mouse drags, keys and the `touch-action` values run in both.
+
 **R11. Real-iPhone check (manual).** Run `pnpm --filter astriarch-frontend dev --host` and open the LAN URL in iOS Safari (debug with Safari Web Inspector). Check:
 
 - [ ] Tap selects a planet, a pan doesn't; a tap just off the grid selects the nearest planet (R3)
@@ -129,7 +131,7 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
 - Mobile gate before merging layout changes: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:mobile` (visual baselines, then the strict audit)
 - Update baselines after a deliberate change: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual --update-snapshots`
 - Device audit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:audit` (~3 min). It writes `apps/astriarch-frontend/audit-results/REPORT.md` (findings grouped by component, with the devices and screens each one affects), `<project>.json`, and `<project>/<screen>.png` screenshots. It never fails on findings. Regenerate only the report with `node e2e/audit/report.mjs`.
-- Audit devices (Chromium with the Playwright device profiles): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. WebKit: see R10.
+- Audit devices (Chromium with the Playwright device profiles): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. WebKit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:webkit` (Scenarios T, R, U; needs `playwright install webkit`).
 - Real device: `pnpm --filter astriarch-frontend dev --host`, then open the LAN URL on the phone (Safari Web Inspector on iOS, `chrome://inspect` on Android).
 
 ## Status
@@ -145,7 +147,7 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - [x] R7 remove `breakpoints` store and layout logging (2026-12-29)
   - [x] R8 layout viewport sizing, page pinch-zoom allowed again (2026-12-29; the iOS cause still to confirm in R11)
   - [x] R9 slider held keys: no change needed, regression test added (2026-12-29)
-  - [ ] R10 WebKit project for Scenarios T and R
+  - [x] R10 WebKit project for Scenarios T and R
   - [ ] R11 real-iPhone check (manual)
 
 ### Completed phases (summary)
@@ -182,6 +184,11 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, R10: WebKit project):
+  - First run of T, R and U in WebKit as they were: 7 passed, 4 failed, every failure "CDP session is only available in Chromium". No WebKit layout or input bug showed: the CSS mask icons in the planet header, taps (Playwright's `touchscreen.tap`), the portrait turn played by tap, and the desktop slider tests all pass.
+  - Multi-touch isn't faked with synthetic `PointerEvent`s in WebKit: that would only test our own handlers against our own guesses at Safari's events. Instead the tests are split so each multi-touch step is its own test, skipped outside Chromium with the reason stated (shown as skipped, not passed). Scenario T: tap/touch-action vs pan/pinch; the lost-release test split into a swipe half (Chromium) and a mouse-drag half (both). Scenario R phone: taps vs swipe/vertical scroll.
+  - Result: 24 passed and 4 skipped (all WebKit) across both projects. Real iOS touch behaviour is still the R11 check.
 
 - 2026-12-29 (Phase 7, R9: held arrow key on the Research slider):
   - **Not a bug.** #135 assumed AllocationBar's `value` changes only when the server echoes the command back. In fact `webSocketService.sendCommand` runs the command through the CommandProcessor on the client model first (optimistic execution), so the research percent, and the bar's `value`, are current before the next key repeat.
