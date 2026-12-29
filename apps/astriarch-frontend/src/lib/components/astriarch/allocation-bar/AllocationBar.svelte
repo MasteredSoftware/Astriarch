@@ -18,6 +18,10 @@
 		/** A soft white glow on filled segments */
 		glow?: boolean;
 		onchange: (value: number) => void;
+		/** The next 0–1 value for an arrow key; defaults to one segment. */
+		step?: (direction: 1 | -1) => number;
+		/** Text for aria-valuetext, given the shown 0–1 value; defaults to a percent. */
+		valueText?: (value: number) => string;
 		segments?: number;
 		class?: string;
 	}
@@ -30,6 +34,8 @@
 		hoverClass = '',
 		glow = true,
 		onchange,
+		step,
+		valueText,
 		segments = 20,
 		class: className = ''
 	}: Props = $props();
@@ -39,10 +45,14 @@
 	let dragIndex = $state<number | null>(null);
 
 	const filled = $derived(dragIndex === null ? filledSegments(value, segments) : dragIndex + 1);
+	const shownValue = $derived(dragIndex === null ? value : valueForSegment(dragIndex, segments));
 
 	function indexAt(event: PointerEvent) {
-		const r = row.getBoundingClientRect();
-		return segmentIndexAt(event.clientX, r.left, r.width, segments);
+		// Measure the segments, not the row: the row can be wider than the segments (max-w-4).
+		const first = row.firstElementChild?.getBoundingClientRect();
+		const last = row.lastElementChild?.getBoundingClientRect();
+		if (!first || !last) return 0;
+		return segmentIndexAt(event.clientX, first.left, last.right - first.left, segments);
 	}
 
 	function handlePointerDown(event: PointerEvent) {
@@ -63,11 +73,14 @@
 		onchange(valueForSegment(index, segments));
 	}
 
+	function nextValue(direction: 1 | -1) {
+		return step ? step(direction) : stepValue(value, direction, segments);
+	}
+
 	function handleKeydown(event: KeyboardEvent) {
 		let next: number | null = null;
-		if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = stepValue(value, 1, segments);
-		else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown')
-			next = stepValue(value, -1, segments);
+		if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = nextValue(1);
+		else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = nextValue(-1);
 		else if (event.key === 'Home') next = 0;
 		else if (event.key === 'End') next = 1;
 		if (next === null) return;
@@ -86,7 +99,7 @@
 	aria-valuemin={0}
 	aria-valuemax={100}
 	aria-valuenow={Math.round((filled / segments) * 100)}
-	aria-valuetext="{Math.round((filled / segments) * 100)}%"
+	aria-valuetext={valueText ? valueText(shownValue) : `${Math.round((filled / segments) * 100)}%`}
 	onpointerdown={handlePointerDown}
 	onpointermove={handlePointerMove}
 	onpointerup={handlePointerUp}

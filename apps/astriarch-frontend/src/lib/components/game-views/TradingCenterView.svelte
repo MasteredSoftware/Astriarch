@@ -2,6 +2,7 @@
 	import { clientGameModel, selectedPlanet } from '#lib/stores/gameStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
 	import AllocationBar from '#lib/components/astriarch/allocation-bar/AllocationBar.svelte';
+	import { stepAmount } from '#lib/components/astriarch/allocation-bar/allocationBar.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import {
 		GameModel,
@@ -15,6 +16,7 @@
 	let selectedTradeType: TradeType = TradeType.BUY;
 	let selectedResourceType: TradingCenterResourceType = TradingCenterResourceType.FOOD;
 	let tradeAmount = 0;
+	const amountFor = (v: number) => Math.min(Math.round(v * maxTradeAmount), maxTradeAmount);
 	let estimatedCost = 0;
 
 	// Reactive calculations
@@ -427,8 +429,10 @@
 						filledClass="{getResourceColor(selectedResourceType)} shadow-sm shadow-white/25"
 						emptyClass="bg-white/10 hover:bg-white/20"
 						glow={false}
-						onchange={(v) =>
-							(tradeAmount = Math.min(Math.round(v * maxTradeAmount), maxTradeAmount))}
+						onchange={(v) => (tradeAmount = amountFor(v))}
+						step={(d) =>
+							maxTradeAmount > 0 ? stepAmount(tradeAmount, maxTradeAmount, d) / maxTradeAmount : 0}
+						valueText={(v) => `${amountFor(v)} of ${maxTradeAmount}`}
 					/>
 
 					<!-- Amount indicators -->

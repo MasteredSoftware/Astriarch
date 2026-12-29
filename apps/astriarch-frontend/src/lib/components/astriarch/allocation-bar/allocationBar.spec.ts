@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { filledSegments, segmentIndexAt, stepValue, valueForSegment } from './allocationBar.ts';
+import {
+	filledSegments,
+	segmentIndexAt,
+	stepAmount,
+	stepValue,
+	valueForSegment
+} from './allocationBar.ts';
 
 describe('allocationBar', () => {
 	it('fills segments to the nearest one', () => {
@@ -31,5 +37,22 @@ describe('allocationBar', () => {
 		expect(stepValue(0.52, -1, 20)).toBeCloseTo(0.45);
 		expect(stepValue(1, 1, 20)).toBe(1);
 		expect(stepValue(0, -1, 20)).toBe(0);
+	});
+
+	it("maps pointers over the segments' own extent at desktop width", () => {
+		// 20 segments of 16px with 4px gaps: 396px from x=0
+		expect(segmentIndexAt(0, 0, 396, 20)).toBe(0);
+		expect(segmentIndexAt(200, 0, 396, 20)).toBe(10);
+		expect(segmentIndexAt(388, 0, 396, 20)).toBe(19);
+		expect(segmentIndexAt(450, 0, 396, 20)).toBe(19);
+	});
+
+	it('steps a whole-unit amount by max(1, round(max / 20))', () => {
+		expect([0, 1, 2, 3].map((a) => stepAmount(a, 3, 1))).toEqual([1, 2, 3, 3]);
+		expect(stepAmount(1, 3, -1)).toBe(0);
+		expect(stepAmount(0, 3, -1)).toBe(0);
+		expect(stepAmount(0, 40, 1)).toBe(2);
+		expect(stepAmount(10, 40, -1)).toBe(8);
+		expect(stepAmount(2, 2.5, 1)).toBe(2.5);
 	});
 });

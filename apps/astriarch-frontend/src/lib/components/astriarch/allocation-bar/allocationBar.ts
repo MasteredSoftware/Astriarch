@@ -20,3 +20,9 @@ export function stepValue(value: number, direction: 1 | -1, segments: number): n
 	const next = (filledSegments(value, segments) + direction) / segments;
 	return Math.max(0, Math.min(1, next));
 }
+
+/** Keyboard step for a whole-unit amount: max(1, round(max / segments)) units, clamped to 0–max. */
+export function stepAmount(amount: number, max: number, direction: 1 | -1, segments = 20): number {
+	const unit = Math.max(1, Math.round(max / segments));
+	return Math.max(0, Math.min(max, amount + direction * unit));
+}

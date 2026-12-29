@@ -158,6 +158,7 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - **Determinism fixes in the walk**: it waits for the fixed lobby list before the lobby screenshot (a fast run caught "No games available"), and takes game options with no toasts (it waits for the server's "Game options updated", then for every toast to time out), because whether the last change's toast was up depended on server timing. Deliberate baseline change: both desktop game-options baselines lose their toasts. The toast container has `data-testid="toasts"`.
   - **Strict audit** (`test:audit:strict`, `AUDIT_STRICT=1`): fails when a touch device has any error finding or a failed step. Every touch device is at 0, so it only fires on something new. Warnings and the mouse-only desktop never fail it. Checked by shrinking the event log toggle: it failed with the button, its size and the screens.
   - **Functional touch tests** (Scenario T, in the default `chromium` project so `test:e2e` runs them): on a Pixel 7 landscape profile, tap selects, pan / mouse drag / pinch don't, pinch zooms both ways; on a Pixel 7 portrait profile, a turn by touch only: bottom nav to Fleets, tap a ship, tap a destination on the map, tap Send Ships, and the fleet is in transit to that planet.
+  - **Slider test** (Scenario R, default `chromium` project): on desktop and a Pixel 7 portrait profile, click or tap the first, middle and last segment, drag or swipe once, keys step; Trading amount text and whole-unit steps; a vertical swipe over the row sends nothing.
   - **What runs when**: `test:e2e` (default) includes the touch tests. `test:mobile` (`test:visual`, then `test:audit:strict`, ~4.5 min) runs before merging layout changes. `test:audit` stays tolerant for exploring. WebKit and real devices stay manual until WebKit is installed.
 
 - 2026-12-28 (Phase 4, area 1: canvas sizing):
@@ -205,11 +206,12 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
     - `touch-action: pan-y` keeps vertical swipes scrolling the panel.
     - The segments are decoration, `flex-1 max-w-4`, so they're 16px exactly as before when there's room (desktop baselines unchanged) and stretch or shrink to the row otherwise.
     - The segment glow moved from ResearchLabView's scoped CSS into the component.
+    - The pointer maps over the segments' own extent (first segment's left to last segment's right), not the row, which is wider than the segments when the sidebar gives it room.
   - **Research layout** (compact): the sections stack, and the tile groups wrap instead of sitting 64px apart in a fixed 220px row. The advantage/disadvantage dropdowns stack.
   - **Planets** (compact): the header wraps (no more one word per line on "Pop: 2 | Max: 9"). The three columns stack and the whole view scrolls; in phone landscape each column used to get a third of a short panel. Steppers (`IconButton variant="boxed"`) are 44px under `touch:` sizing.
 
 - 2026-12-28 (Phase 4, area 3: Trading and Activity):
-  - **Trading**: the trade amount bar uses `AllocationBar` as well, which now takes `emptyClass` and `glow` so Trading keeps its own look (no glow, hover on empty segments only). In compact, the sections stack, the stockpile rows wrap, and the padding and title shrink.
+  - **Trading**: the trade amount bar uses `AllocationBar` as well, which now takes `emptyClass` and `glow` so Trading keeps its own look (no glow, hover on empty segments only). Its arrow keys step by `max(1, round(max / 20))` whole units (so a small maximum is still reachable), and `aria-valuetext` reads "<amount> of <max>". In compact, the sections stack, the stockpile rows wrap, and the padding and title shrink.
   - **Activity** (compact): the feed and chat stack; before, the 554px chat panel sat off-screen to the right on phones. The chat is 320px tall and the whole view scrolls. The chat input row stacks, because the Send button had squeezed the input to 18px on the iPhone SE.
   - **TabController** (Activity's All / Important / Combat): it measures its width like `NavigationController`. The slanted SVG tabs stay when they fit (180px steps, plus ~120px for the last label), which includes the desktop sidebar. Anything narrower gets a flat strip of 44px tabs. Under `touch:`, an SVG tab's hit area is its whole 37px shape, not only the 20px label line.
 
