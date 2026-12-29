@@ -5,6 +5,7 @@ export type Size = 'lg' | 'md' | 'sm' | 'xs';
 export type IconImageType =
 	| 'population'
 	| 'food'
+	| 'production'
 	| 'energy'
 	| 'research'
 	| 'ore'

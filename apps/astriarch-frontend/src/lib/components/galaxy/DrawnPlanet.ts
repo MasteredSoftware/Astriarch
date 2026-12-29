@@ -9,11 +9,7 @@ import type {
 import { StarShipType, Fleet } from 'astriarch-engine';
 import Konva from 'konva';
 
-// Import planet images
-import planetAsteroidImage from '#lib/assets/images/planet-asteroid.png';
-import planetDeadImage from '#lib/assets/images/planet-dead.png';
-import planetAridImage from '#lib/assets/images/planet-arid.png';
-import planetTerrestrialImage from '#lib/assets/images/planet-terestrial.png';
+import { planetImageUrl } from '#lib/utils/planetImages.ts';
 
 const PLANET_SIZE = 20; // Base planet size matching original
 const PLANET_IMAGE_WIDTH = 36; // Width for planet images (wider aspect ratio)
@@ -251,18 +247,7 @@ export class DrawnPlanet {
 	}
 
 	private getPlanetImageUrl(planetType: PlanetType): string {
-		switch (planetType) {
-			case 1: // AsteroidBelt
-				return planetAsteroidImage;
-			case 2: // DeadPlanet
-				return planetDeadImage;
-			case 3: // PlanetClass1 (Arid)
-				return planetAridImage;
-			case 4: // PlanetClass2 (Terrestrial)
-				return planetTerrestrialImage;
-			default:
-				return planetAridImage; // fallback
-		}
+		return planetImageUrl(planetType);
 	}
 
 	private createPlanetImage(): void {

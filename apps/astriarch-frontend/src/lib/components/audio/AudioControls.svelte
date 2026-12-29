@@ -347,14 +347,12 @@
 		color: #ff6b6b;
 	}
 
-	/* Responsive adjustments */
-	@media (max-width: 768px) {
-		.volume-slider {
-			width: 60px;
-		}
+	/* Compact layouts: a narrower slider and panel */
+	:global([data-compact]) .volume-slider {
+		width: 60px;
+	}
 
-		.volume-panel {
-			min-width: 160px;
-		}
+	:global([data-compact]) .volume-panel {
+		min-width: 160px;
 	}
 </style>

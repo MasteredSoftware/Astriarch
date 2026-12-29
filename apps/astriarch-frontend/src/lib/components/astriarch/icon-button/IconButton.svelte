@@ -29,6 +29,15 @@
 
 	let buttonEl: HTMLButtonElement | undefined = $state();
 
+	// Sizes are utilities, not scoped CSS, so the touch: variant (app.css: compact layouts or a
+	// coarse pointer) can raise them: boxed steppers become 44px tap targets
+	const sizeClass = $derived(
+		[
+			size === 'xs' ? 'text-[10px]' : 'text-[12px]',
+			variant === 'boxed' ? 'size-5 touch:size-11 touch:text-[18px]' : ''
+		].join(' ')
+	);
+
 	function handleClick(event: MouseEvent) {
 		onclick?.(event);
 		playFeedback(buttonEl, 'fired');
@@ -39,7 +48,7 @@
 	bind:this={buttonEl}
 	use:feedback
 	type="button"
-	class="fx icon-button variant-{variant} size-{size} {className}"
+	class="fx icon-button variant-{variant} {sizeClass} {className}"
 	aria-label={label}
 	title={label}
 	onclick={handleClick}
@@ -68,35 +77,10 @@
 		opacity: 0.5;
 	}
 
-	.icon-button.size-xs {
-		font-size: 10px;
-	}
-
-	.icon-button.size-sm {
-		font-size: 12px;
-	}
-
 	.variant-boxed {
-		width: 1.25rem;
-		height: 1.25rem;
 		border-radius: 0.25rem;
 		background-color: #475569; /* slate-600 */
 		color: #fff;
-	}
-
-	/* Touch sizing (the touch: variant in app.css): steppers become 44px tap targets */
-	:global([data-compact]) .variant-boxed {
-		width: 2.75rem;
-		height: 2.75rem;
-		font-size: 18px;
-	}
-
-	@media (pointer: coarse) {
-		.variant-boxed {
-			width: 2.75rem;
-			height: 2.75rem;
-			font-size: 18px;
-		}
 	}
 
 	.variant-boxed:hover:not(:disabled) {

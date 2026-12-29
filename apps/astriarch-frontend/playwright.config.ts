@@ -57,6 +57,18 @@ export default defineConfig({
 			testIgnore: ['perf/**', 'visual/**', 'audit/**'],
 			use: { ...devices['Desktop Chrome'] }
 		},
+		// WebKit (Safari's engine) for the touch, slider and planet-header scenarios
+		// (docs/plan_mobile_responsive.md, R10). Needs `playwright install webkit` once. Steps
+		// that drive multi-touch through the Chrome DevTools Protocol run in Chromium only.
+		{
+			name: 'webkit',
+			testMatch: [
+				'scenarios/scenario-t-*.spec.ts',
+				'scenarios/scenario-r-*.spec.ts',
+				'scenarios/scenario-u-*.spec.ts'
+			],
+			use: { ...devices['Desktop Safari'] }
+		},
 		// Desktop visual baselines (docs/plan_mobile_responsive.md, Phase 1): a regression
 		// guard so mobile/tablet layout work leaves the desktop UI unchanged.
 		...(

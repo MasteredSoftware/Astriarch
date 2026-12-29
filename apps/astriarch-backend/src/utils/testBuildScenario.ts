@@ -35,6 +35,10 @@ export interface BuildStatePlanet {
   addSpacePlatforms?: number;
   /** Number of Factories the planet has (prerequisite for Destroyers and Space Platforms). */
   factories?: number;
+  /** Built Farms, Mines and Colonies (for screens that show a planet's improvements). */
+  farms?: number;
+  mines?: number;
+  colonies?: number;
   /** Replaces the planet's build queue (no refunds). Resources are treated as already spent. */
   buildQueue?: BuildStateQueueItem[];
 }
@@ -108,6 +112,15 @@ export function setBuildState(modelData: engine.ModelData, options: BuildStateOp
     }
     if (spec.factories !== undefined) {
       planet.builtImprovements[engine.PlanetImprovementType.Factory] = spec.factories;
+    }
+    if (spec.farms !== undefined) {
+      planet.builtImprovements[engine.PlanetImprovementType.Farm] = spec.farms;
+    }
+    if (spec.mines !== undefined) {
+      planet.builtImprovements[engine.PlanetImprovementType.Mine] = spec.mines;
+    }
+    if (spec.colonies !== undefined) {
+      planet.builtImprovements[engine.PlanetImprovementType.Colony] = spec.colonies;
     }
     for (let i = 0; i < (spec.addSpacePlatforms ?? 0); i++) {
       planet.planetaryFleet.starships.push(

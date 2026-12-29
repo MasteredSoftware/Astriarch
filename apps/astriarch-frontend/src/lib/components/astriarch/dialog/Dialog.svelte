@@ -377,51 +377,12 @@
 		transform: scale(1.1);
 	}
 
-	/* Touch sizing (compact or coarse pointer): a 44px close target (the icon is 16px) */
-	:global([data-compact] .astriarch-modal [data-dialog-close]) {
-		top: 0.25rem;
-		right: 0.25rem;
-		display: flex;
-		width: 2.75rem;
-		height: 2.75rem;
-		align-items: center;
-		justify-content: center;
-	}
-
-	@media (pointer: coarse) {
-		:global(.astriarch-modal [data-dialog-close]) {
-			top: 0.25rem;
-			right: 0.25rem;
-			display: flex;
-			width: 2.75rem;
-			height: 2.75rem;
-			align-items: center;
-			justify-content: center;
-		}
-	}
+	/* Touch sizing (a 44px close target) is the touch: classes on the close button in
+	   ui/dialog/dialog-content.svelte */
 
 	/* Custom button styling for SVG modal to make them flexible */
 	.astriarch-modal-svg :global(button) {
 		width: 100% !important;
 		min-width: 120px;
-	}
-
-	/* Responsive adjustments */
-	@media (max-width: 640px) {
-		:global(.astriarch-modal-container) {
-			margin: 1rem;
-		}
-
-		:global(.astriarch-modal .text-3xl) {
-			font-size: 1.5rem;
-		}
-
-		.astriarch-modal-svg .absolute[style*='top: 8.33%'] {
-			font-size: 24px !important;
-		}
-
-		.astriarch-modal-svg .absolute[style*='top: 36.46%'] {
-			font-size: 14px !important;
-		}
 	}
 </style>

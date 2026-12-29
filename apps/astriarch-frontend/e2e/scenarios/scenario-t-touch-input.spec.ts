@@ -69,6 +69,13 @@ const { defaultBrowserType, ...PHONE } = devices['Pixel 7 landscape'];
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { defaultBrowserType: _portraitBrowser, ...PHONE_PORTRAIT } = devices['Pixel 7'];
 
+/**
+ * Pans, pinches and the page pinch are sent through the Chrome DevTools Protocol (real touch
+ * points); Playwright has no multi-touch for WebKit, so those tests run in Chromium only. Taps,
+ * mouse drags and the touch-action values run in both (the webkit project, R10).
+ */
+const CDP_ONLY = 'multi-touch is sent through the Chrome DevTools Protocol (Chromium only)';
+
 type P = { x: number; y: number };
 type TouchType = 'touchStart' | 'touchMove' | 'touchEnd';
 
@@ -77,6 +84,52 @@ function stageScale(page: Page) {
 	return page.evaluate(() => {
 		const konva = (window as unknown as { Konva: { stages: { scaleX(): number }[] } }).Konva;
 		return konva.stages[0]!.scaleX();
+	});
+}
+
+/** Whether the galaxy stage pans (Konva's draggable). */
+function stageDraggable(page: Page) {
+	return page.evaluate(() => {
+		const konva = (window as unknown as { Konva: { stages: { draggable(): boolean }[] } }).Konva;
+		return konva.stages[0]!.draggable();
+	});
+}
+
+/**
+ * Two fingers go down on the map and neither release arrives (a lost pointerup, as when the
+ * browser takes the gesture over), so the pinch that started turned panning off.
+ */
+async function pinchWithLostRelease(page: Page, centre: P) {
+	await page.locator('[aria-label^="Galaxy map"]').evaluate((el, c) => {
+		for (const [pointerId, dx, isPrimary] of [
+			[901, -30, true],
+			[902, 30, false]
+		] as const) {
+			el.dispatchEvent(
+				new PointerEvent('pointerdown', {
+					pointerId,
+					pointerType: 'touch',
+					isPrimary,
+					clientX: c.x + dx,
+					clientY: c.y,
+					bubbles: true
+				})
+			);
+		}
+	}, centre);
+	expect(await stageDraggable(page), 'the pinch turned panning off').toBe(false);
+}
+
+/** What the layout rules decided, as +layout.svelte puts it on <html>, plus the store's width. */
+function layoutState(page: Page) {
+	return page.evaluate(() => {
+		const root = document.documentElement;
+		return {
+			layout: root.getAttribute('data-layout'),
+			compact: root.hasAttribute('data-compact'),
+			sidebarWidth: root.style.getPropertyValue('--sidebar-width'),
+			headerHeight: root.style.getPropertyValue('--header-height')
+		};
 	});
 }
 
@@ -143,22 +196,34 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 		await cleanupTestData();
 	});
 
-	test('tap selects, pan and pinch move the map without selecting', async ({ page, context }) => {
+	test('touch-action values, and a tap selects a planet', async ({ page, context }) => {
 		await startTouchGame(page, context, { quickStart: false });
 
-		// Page zoom is off in a game; the map handles its own touches
+		// In a game the page pinch-zooms but doesn't double-tap zoom; the map handles its own touches
 		expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe(
-			'pan-x pan-y'
+			'manipulation'
 		);
 		expect(
 			await page.locator('.galaxy-canvas').evaluate((el) => getComputedStyle(el).touchAction)
 		).toBe('none');
 
+		const home = await selectedPlanet(page);
+		expect(home, 'home planet selected').not.toBeNull();
+		const planets = await tappablePlanets(page);
+		const [targetId, target] = [...planets].find(([id]) => id !== home) ?? [];
+		expect(targetId, `another planet on screen (tappable: ${[...planets.keys()]})`).toBeDefined();
+		await page.touchscreen.tap(target!.x, target!.y);
+		await expect.poll(() => selectedPlanet(page)).toBe(targetId);
+	});
+
+	test('pan and pinch move the map without selecting', async ({ page, context, browserName }) => {
+		test.skip(browserName !== 'chromium', CDP_ONLY);
+		await startTouchGame(page, context, { quickStart: false });
 		const cdp = await context.newCDPSession(page);
 		const home = await selectedPlanet(page);
 		expect(home, 'home planet selected').not.toBeNull();
 
-		// --- Tap: selects the planet ----------------------------------------------------------
+		// --- Tap another planet first, so a stray selection would show ----------------------
 		const planets = await tappablePlanets(page);
 		const [targetId, target] = [...planets].find(([id]) => id !== home) ?? [];
 		expect(targetId, `another planet on screen (tappable: ${[...planets.keys()]})`).toBeDefined();
@@ -206,6 +271,66 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 
 		await pinch(cdp, centre, 180, 60);
 		expect(await stageScale(page), 'pinching back zooms out').toBeLessThan(scaleAfter);
+	});
+	test('after a pinch whose release is lost, a one-finger swipe pans', async ({
+		page,
+		context,
+		browserName
+	}) => {
+		test.skip(browserName !== 'chromium', CDP_ONLY);
+		await startTouchGame(page, context, { quickStart: false });
+		const cdp = await context.newCDPSession(page);
+		const home = (await selectedPlanet(page))!;
+		const box = (await page.locator('canvas').first().boundingBox())!;
+		const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+		await pinchWithLostRelease(page, centre);
+		const before = await waitForStablePlanetPosition(page, home);
+		await swipe(cdp, centre, { x: centre.x - 80, y: centre.y });
+		const after = await waitForStablePlanetPosition(page, home);
+		expect(Math.abs(after!.x - before!.x), 'a one-finger swipe pans').toBeGreaterThan(20);
+	});
+
+	test('after a pinch whose release is lost, a mouse drag pans', async ({ page, context }) => {
+		await startTouchGame(page, context, { quickStart: false });
+		const home = (await selectedPlanet(page))!;
+		const box = (await page.locator('canvas').first().boundingBox())!;
+		const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+		await pinchWithLostRelease(page, centre);
+		const before = await waitForStablePlanetPosition(page, home);
+		await page.mouse.move(centre.x, centre.y);
+		await page.mouse.down();
+		await page.mouse.move(centre.x + 80, centre.y, { steps: 10 });
+		await page.mouse.up();
+		const after = await waitForStablePlanetPosition(page, home);
+		expect(Math.abs(after!.x - before!.x), 'a mouse drag pans').toBeGreaterThan(20);
+	});
+	test('pinch-zoom on a panel magnifies the page without changing the layout', async ({
+		page,
+		context,
+		browserName
+	}) => {
+		test.skip(browserName !== 'chromium', CDP_ONLY);
+		await startTouchGame(page, context, { quickStart: false });
+		const cdp = await context.newCDPSession(page);
+		const before = await layoutState(page);
+		expect(before.compact, 'phone landscape is compact').toBe(true);
+
+		// Two fingers spread over the view panel (not the map, which handles its own pinch).
+		// Raw touch points, not Input.synthesizePinchGesture: that never zooms in Chromium on
+		// Linux (CI), in headless or headed mode; touch points zoom the page on macOS and Linux.
+		const panel = (await page.getByTestId('planet-header').boundingBox())!;
+		await pinch(cdp, { x: panel.x + panel.width / 2, y: panel.y + 120 }, 40, 240, 30);
+		await expect
+			.poll(() => page.evaluate(() => window.visualViewport!.scale), {
+				message: 'the page zooms'
+			})
+			.toBeGreaterThan(1.5);
+
+		// Past the store's resize settling time: the layout is still the one for this screen
+		await page.waitForTimeout(400);
+		expect(await layoutState(page), 'zooming only magnifies').toEqual(before);
 	});
 });
 

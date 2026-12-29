@@ -39,14 +39,19 @@ async function startGameFor(page: Page, context: BrowserContext) {
 	await waitForGameView(page);
 }
 
-/** Counts ADJUST_RESEARCH_PERCENT commands the page sends. */
+/** Counts ADJUST_RESEARCH_PERCENT commands the page sends, with the percent each one asks for. */
 function countResearchCommands(page: Page) {
-	const state = { count: 0 };
+	const state = { count: 0, percents: [] as number[] };
 	page.on('websocket', (ws) => {
 		ws.on('framesent', ({ payload }) => {
 			const msg = parseFrame(payload);
-			const type = (msg?.payload?.command as { type?: string } | undefined)?.type;
-			if (msg?.type === 'GAME_COMMAND' && type === 'ADJUST_RESEARCH_PERCENT') state.count++;
+			const command = msg?.payload?.command as
+				| { type?: string; researchPercent?: number }
+				| undefined;
+			if (msg?.type === 'GAME_COMMAND' && command?.type === 'ADJUST_RESEARCH_PERCENT') {
+				state.count++;
+				state.percents.push(Math.round((command.researchPercent ?? NaN) * 100));
+			}
 		});
 	});
 	return state;
@@ -147,6 +152,24 @@ test.describe('Scenario R — allocation slider (desktop)', () => {
 		await expectPercent(slider, 0);
 		await page.keyboard.press('End');
 		await expectPercent(slider, 100);
+
+		// Held arrow key: repeats come faster than the server's echo. Each one must step on from
+		// the last, not resend the same step. This holds because sendCommand applies the command
+		// to the client model at once (optimistic execution), so `value` is already current. The
+		// five repeats go in one task, so no echo can arrive between them.
+		await page.keyboard.press('Home');
+		await expectPercent(slider, 0);
+		const before = sent.percents.length;
+		await slider.evaluate((el) => {
+			for (let i = 0; i < 5; i++) {
+				el.dispatchEvent(
+					new KeyboardEvent('keydown', { key: 'ArrowRight', repeat: i > 0, bubbles: true })
+				);
+			}
+		});
+		await expect.poll(() => sent.percents.length - before).toBe(5);
+		expect(sent.percents.slice(before), 'one step per repeat').toEqual([5, 10, 15, 20, 25]);
+		await expectPercent(slider, 25);
 	});
 
 	for (const [tradeType, resource, name] of [
@@ -206,13 +229,17 @@ test.describe('Scenario R — allocation slider (desktop)', () => {
 test.describe('Scenario R — allocation slider (phone, compact row)', () => {
 	test.use(PHONE_PORTRAIT);
 
-	test('Research: tap, swipe and vertical scroll', async ({ page, context }) => {
+	async function openResearch(page: Page, context: BrowserContext) {
 		const sent = countResearchCommands(page); // before the socket opens
 		await startGameFor(page, context);
 		await page.getByRole('button', { name: 'Research', exact: true }).first().tap();
 		const slider = page.getByRole('slider', { name: 'Research allocation' });
 		await expect(slider).toBeVisible();
+		return { sent, slider };
+	}
 
+	test('Research: a tap sets the segment under the finger', async ({ page, context }) => {
+		const { sent, slider } = await openResearch(page, context);
 		let expectedCommands = 0;
 		for (const [index, percent] of [
 			[0, 5],
@@ -224,6 +251,19 @@ test.describe('Scenario R — allocation slider (phone, compact row)', () => {
 			await expectPercent(slider, percent);
 			expect(sent.count).toBe(expectedCommands);
 		}
+	});
+
+	test('Research: a swipe sends once, a vertical swipe scrolls', async ({
+		page,
+		context,
+		browserName
+	}) => {
+		test.skip(
+			browserName !== 'chromium',
+			'swipes are sent through the Chrome DevTools Protocol (Chromium only)'
+		);
+		const { sent, slider } = await openResearch(page, context);
+		let expectedCommands = 0;
 
 		// A horizontal swipe sends once
 		const cdp = await context.newCDPSession(page);

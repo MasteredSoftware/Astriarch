@@ -38,6 +38,7 @@ The engine exports game models, controllers, and messaging types that are consum
 - `pnpm --filter astriarch-frontend lint` - Lint and format check
 - `pnpm --filter astriarch-frontend test:visual` - Visual baselines (`e2e/visual`, macOS snapshots): desktop 1280/1920 plus iPhone SE, iPhone 15 landscape and iPad Mini; `--update-snapshots` after a deliberate visual change. See docs/plan_mobile_responsive.md
 - `pnpm --filter astriarch-frontend test:audit` - Phone/tablet layout audit (`e2e/audit`); writes `audit-results/REPORT.md` and screenshots, never fails on findings. `test:audit:strict` fails on any error finding on a touch device; `test:mobile` runs `test:visual` then `test:audit:strict` (run before merging layout changes)
+- `pnpm --filter astriarch-frontend test:webkit` - Scenarios T, R and U in WebKit (Desktop Safari profile; needs `playwright install webkit`). Multi-touch steps go through CDP and skip there, so they run in Chromium only
 - `pnpm --filter astriarch-frontend perf` - Run the Chromium + Firefox performance benchmark (headed, production build; see apps/astriarch-frontend/e2e/perf/README.md)
 - `pnpm --filter astriarch-frontend perf:compare <base> <head>` - Compare two perf result files
 - `pnpm --filter astriarch-frontend check` - Run svelte-check (type-checks .svelte and .ts; import engine types from `astriarch-engine`, not `astriarch-engine/src/...`)

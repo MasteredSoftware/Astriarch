@@ -2,98 +2,128 @@
 
 Goal: make Astriarch playable on phones and tablets in portrait and landscape, without making the desktop experience worse.
 
-This work spans many sessions. Keep the **Status** checklist at the bottom current, and add findings and decisions to it as you go.
+Phases 1–6 shipped in #134 (2026-12-28): Astriarch is playable on phones and tablets in Chromium emulation. The work now is refinement: the UX gaps found by playing on small screens, and the follow-ups in [#135](https://github.com/MasteredSoftware/Astriarch/issues/135). Keep the **Status** checklist current, and add decisions and findings to the logs at the bottom as you go.
 
-## Current state (as of 2026-12-27)
+## How layout works now (as of 2026-12-29)
 
-- **Layout switching already exists.** [layoutStore.ts](../apps/astriarch-frontend/src/lib/stores/layoutStore.ts) chooses `landscape` when the width is ≥ 1024px and the aspect ratio is ≥ 1.2. Anything else is `portrait`.
-  - Landscape: galaxy canvas on the left, a fixed **600px** sidebar on the right.
-  - Portrait: canvas on the top 50%, the main interaction panel at the bottom, with a bottom nav bar.
-  - [+page.svelte](../apps/astriarch-frontend/src/routes/+page.svelte) renders the two layouts in separate branches.
-  - `breakpoints` (`isMobile` < 640, `isTablet` < 1024, …) exists but is barely used.
-- **There is very little responsive CSS.** Only the lobby, game options, Dialog and AudioControls have `max-width` media queries. Most in-game views have fixed pixel widths, for example the `w-[364px]` in ResearchLabView.
-- **The canvas has no touch support.** [GalaxyCanvas.svelte](../apps/astriarch-frontend/src/lib/components/galaxy/GalaxyCanvas.svelte) pans with Konva's `draggable` and zooms only with `wheel`. There's no pinch zoom.
-- **Some features need a keyboard or a mouse.** [keyboardShortcuts.ts](../apps/astriarch-frontend/src/lib/services/keyboardShortcuts.ts) covers hotkeys, and some information is only shown on hover.
-- **Playwright covers desktop only.** [playwright.config.ts](../apps/astriarch-frontend/playwright.config.ts) has a single Desktop Chrome project. The helpers in `e2e/helpers/` and the test-only backend routes (galaxy seed, grant planet, set build state) can put the game into almost any state.
+There is **no user-agent detection**. (`navigator.userAgent` is only recorded in perf benchmark results, [perfMonitor.ts](../apps/astriarch-frontend/src/lib/perf/perfMonitor.ts).) Three inputs decide what a client gets:
 
-## Target layouts
+1. **Viewport size → layout.** [layoutStore.ts](../apps/astriarch-frontend/src/lib/stores/layoutStore.ts) reads the layout viewport, `document.documentElement.clientWidth/clientHeight` (again on `resize`, debounced 100ms, and on `orientationchange`; a reading that hasn't changed, such as during page zoom, changes nothing) and passes them to `computeLayout()` in [layoutRules.ts](../apps/astriarch-frontend/src/lib/stores/layoutRules.ts), the one module that decides the layout (unit tested):
 
-| Device class               | Orientation | Layout mode           | Notes                                                                                                       |
-| -------------------------- | ----------- | --------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Desktop / laptop           | landscape   | `landscape`           | Must not regress. Protected by the Phase 1 baselines.                                                       |
-| Tablet (iPad, ~768–1366px) | landscape   | `landscape`           | Sidebar is 480px below 1280px wide (iPad Mini/Air/Pro 11), 600px from 1280 up.                              |
-| Tablet                     | portrait    | `portrait`            | Interaction panel at the bottom.                                                                            |
-| Phone (~360–430px wide)    | portrait    | `portrait`            | Simplest layout: canvas on top, panel at the bottom, compact nav.                                           |
-| Phone                      | landscape   | `landscape` (compact) | **Decided 2026-12-28:** compact landscape with a 320px right panel. Phone landscape heights are ~340–430px. |
+   | Decision                  | Rule                                                                    |
+   | ------------------------- | ----------------------------------------------------------------------- |
+   | `landscape` / `portrait`  | landscape when width ≥ 640 and width / height ≥ 1.2, otherwise portrait |
+   | `compact`                 | width < 1024 or height < 500, in either mode                            |
+   | `fullHeader`              | width ≥ 1280 and height ≥ 500; otherwise the one-line 48px header       |
+   | sidebar width (landscape) | 600px from 1280 wide, 480px from 1024, 320px below                      |
 
-Principle: landscape puts the main interaction on the **right**, and portrait puts it on the **bottom**. Keep those two layouts and make each one scale, rather than adding a third layout.
+   [+layout.svelte](../apps/astriarch-frontend/src/routes/+layout.svelte) puts the result on `<html>`: `data-layout`, `data-compact`, `--sidebar-width` and `--header-height`. The Tailwind variants `compact:`, `layout-landscape:` and `layout-portrait:` in [app.css](../apps/astriarch-frontend/src/app.css) read those attributes.
 
-## Phases
+2. **`pointer: coarse` → tap-target size only.** The `touch:` variant (app.css) applies in compact layouts _or_ under `@media (pointer: coarse)`, so an iPad in landscape (not compact) still gets 44px targets. It never changes which layout is used. Use `compact:` for layout and `touch:` for target size.
 
-### Phase 1: Desktop visual baselines (regression guard)
+3. **Per-event `pointerType` → gestures.** [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts) uses each event's pointer type for the tap slop (mouse 4px, pen 8px, touch 10px), pinch-to-zoom and the fingertip search for planets. Decided per event, so a touchscreen laptop works with both a mouse and a finger.
 
-Before changing any layout or CSS, record `toHaveScreenshot` baselines at desktop size for every main screen:
+Consequences: the layout is purely viewport-based. A narrow desktop window gets the phone layout, and a large tablet gets the desktop layout plus touch sizing. The visual baselines rely on this.
 
-- Home (pre-lobby), Lobby, Game Options
-- In-game: each main tab (Planets, Fleets, Research, Trading, Activity), with the galaxy canvas, top overview, planet info panel and event log
-- Dialogs/modals that are easy to open (for example the Planet build dialog and the player-eliminated modal through the test hook)
+### Target layouts
 
-Making snapshots deterministic:
+| Device class               | Orientation | Layout mode           | Notes                                                                                                                          |
+| -------------------------- | ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Desktop / laptop           | landscape   | `landscape`           | Must not regress. Protected by the desktop baselines (1280, 1920).                                                             |
+| Tablet (iPad, ~768–1366px) | landscape   | `landscape`           | 480px sidebar below 1280 wide (iPad Mini/Air/Pro 11), 600px from 1280. Not compact; `touch:` sizing through `pointer: coarse`. |
+| Tablet                     | portrait    | `portrait`            | Interaction panel at the bottom. iPad Mini portrait is compact.                                                                |
+| Phone (~360–430px wide)    | portrait    | `portrait` (compact)  | Canvas on top, panel at the bottom, flat 44px nav strip.                                                                       |
+| Phone                      | landscape   | `landscape` (compact) | 320px right panel. Heights are ~340–430px, which is what Planets struggles with.                                               |
 
-- `POST /api/test/galaxy-seed` pins the galaxy.
-- An init script replaces `Math.random` with a seeded PRNG. Background stars and SVG ids use it.
-- Use a fixed game name (`__e2e__snapshot`) and player name.
-- Use the slowest game speed and capture right after the game starts, before the first cycle advances or the AI moves.
-- `animations: 'disabled'`, `caret: 'hide'`, and masks for anything that is still live (cycle/tick progress, timers).
+Principle: landscape puts the main interaction on the **right**, and portrait puts it on the **bottom**. Keep those two layouts and make each one scale, rather than adding a third.
 
-The spec lives in its own Playwright project (`visual-desktop`), so the functional scenarios aren't slowed down. Baselines are committed under `e2e/visual/__screenshots__/`.
+## Known gaps
 
-Baselines depend on the OS and font rendering, so they're generated on macOS for local use. If they're ever run in CI, regenerate them in the CI image (or the Playwright Docker image).
+- **Planets in compact landscape is barely usable.** On iPhone 15 landscape (393px tall), roughly: game header 48px, tab strip ~45px, the planet header ~130px (three stacked text rows: name/type/pop, "Resources:" chips, "Improvements:" chips), and the "Build Items" / "Buildings" headings ~40px. That leaves ~130px of build cards.
+- **Layout rules outside layoutRules.ts.** Hard-coded `@media (max-width: 768px / 640px)` in LobbyView, GameOptionsView, AudioControls and Dialog can disagree with `compact`. The `breakpoints` store (`isMobile`, `isTablet`, … by width only) is used by nothing.
+- **Compact and touch rules written twice.** Dialog, IconButton and GameOptionsView repeat the same rules under `[data-compact]` and `@media (pointer: coarse)` instead of using the `touch:` variant.
+- **Leftover debug logging.** layoutStore.ts `console.log`s every layout and size change.
+- **Touch bugs on the map** (#135): a tap just off the hex grid misses a nearby planet; panning can stay off after a lost `pointerup`.
+- **Page pinch-zoom is off in a game** (#135): `html[data-in-game] { touch-action: pan-x pan-y }` stops low-vision users from enlarging panel, chat and event log text (WCAG 1.4.4).
+- ~~**Holding an arrow key on an allocation slider** moves one step per server round trip (#135).~~ Not a bug (R9): commands are applied to the client model optimistically.
+- ~~**Chromium only.**~~ A `webkit` project now runs Scenarios T, R and U (R10); multi-touch steps stay Chromium only. Nothing has been checked on a real iPhone yet (R11, #135).
+- **Planet header colour bug.** Production is shown in the food colour.
 
-### Phase 2: Device screenshot audit
+## Phase 7: Refinement round 1 (one PR)
 
-- Add device projects: phone portrait (iPhone 15 / Pixel 7), phone landscape, tablet portrait (iPad), tablet landscape (iPad), plus desktop. Use `hasTouch` and `isMobile` where Playwright's device descriptors set them.
-- Write one audit spec that walks the same screens as Phase 1 at each size and saves screenshots as attachments. Don't assert on them yet.
-- Automated checks that write a report (JSON + summary):
-  - horizontal overflow (`scrollWidth > clientWidth` on the document and the main panels)
-  - interactive elements cut off by the viewport or by a clipping ancestor
-  - tap targets smaller than 44×44px
-  - computed font sizes under ~11px
-  - the canvas visible area falling below a minimum
-- Turn the report into a list of issues grouped by screen or component. Optionally create a Linear/GitHub issue for each group.
+Scope: the Planets header, the planet resources, and every item in #135. Item IDs (R1…) are for the PR description and commits.
 
-### Phase 3: Layout decisions and breakpoints
+### A. Planet view
 
-- Settle phone landscape (see the table above).
-- Define the breakpoints and container sizes in one place (`layoutStore` and Tailwind config) so fixes don't become one-off media queries.
-- Decide how the panels behave on small screens. Candidates: the portrait bottom panel as a resizable or collapsible sheet; the landscape sidebar width as `clamp()` instead of a fixed 600px; the event log and task notifications as collapsible overlays.
-- Handle `dvh` units, safe-area insets (`env(safe-area-inset-*)`, `viewport-fit=cover`), and the iOS address bar.
+**R1. One-row icon header, at every size.** Replace the three text rows in [PlanetOverviewView.svelte](../apps/astriarch-frontend/src/lib/components/game-views/PlanetOverviewView.svelte) with one row, about 44px tall in compact:
 
-### Phase 4: Layout fixes by area
+```
+[planet image] A1 ▾   [population] 2/9   [farm 3] [mine 2] [factory 1] [colony 1]
+```
 
-Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 desktop baselines. The desktop baselines must not change unless the change is deliberate and reviewed.
+- **Planet image instead of the type text.** Use the textures the galaxy canvas already uses (`src/lib/assets/images/planet-*.png`, imported in `DrawnPlanet.ts`), about 32px in compact. The type name becomes its accessible label and tooltip.
+- **The name carries the planet selector** (the separate `PlanetSelector` chip goes away when there's more than one planet).
+- **Population** as the `population` icon with `pop/max` (same values as today's "Pop: 2 | Max: 9").
+- **Improvements**: icon + count for each built improvement type, using the existing icons in `src/lib/assets/icons/` (`farm`, `mine`, `factory`, `colony`; `space_platform` is available too). Each icon is tinted by what it produces (farm: food, mine: ore, factory: primary cyan, colony: population), because farm and mine share a house outline and are hard to tell apart at 16–20px. The icons are applied as a CSS mask so they take the tint.
+- **Demolish**: the improvements are **one button** (44px under `touch:`), not one tap target per type: four 44px targets don't fit a 320px panel. Its popover lists each improvement ("Farm ×3") with a 44px Demolish button; Demolish closes the popover. Colony demolition still asks for confirmation when it would cost population.
+- **One design at every size.** Text labels show next to the icons only when `fullHeader` is true (≥ 1280 × 500); otherwise icons and counts only.
+- **Build Items** starts directly below the header. In compact, drop the "Build Items" heading (the tab already says Planets). The Buildings / Starships subheadings stay.
+- **Icons:** start with the existing set. Redraw only after seeing them in use (Space Platform is the weakest).
+- The early Figma designs (planet detail modal: avatar, single info strip, icon + count pills) are the inspiration, not the spec: the game has moved on since they were made.
 
-1. App shell: header/top overview, canvas sizing (`layoutDimensions`), bottom nav
-2. Galaxy canvas overlays (planet info panel, notifications, event log)
-3. Main views: Planets, Fleets, Research, Trading, Activity
-4. Dialogs and modals (build dialog, game over, eliminated)
-5. Lobby, game options, home page
+**R2. Planet resources move to Workers & Production** (done with R1, since the header no longer shows them). Build costs are checked against the player's total across all owned planets (`Player.getTotalResourceAmount`), which the top bar already shows, so the planet's own stock is reference information. Show it as an "On planet" row of icon pills (`food`, `production`, `energy`, `ore`, `iridium` icons, replacing the F/P/E/O/I letters), under Worker Assignment and above Resource Production per Turn. Fix the production colour (it uses `text-astriarch-food`).
 
-### Phase 5: Touch input (real-device testing required)
+Verify: Planets baselines change on every device (deliberate, review each). Re-run `test:audit` and record the Planets canvas/build-card numbers for iPhone 15 landscape in the findings log.
 
-- Pinch-to-zoom on the Konva stage, with the zoom centred on the pinch midpoint.
-- Tell a tap apart from a pan (a movement threshold), so selecting a planet doesn't start a drag.
-- Make the hit areas for planets and fleets large enough to tap.
-- Give hover-only information a touch equivalent (tap to show it, or a long press).
-- Add on-screen controls for actions that are currently keyboard-only.
-- Disable double-tap zoom and the browser's pinch zoom on the game UI with `touch-action`.
-- Test on real devices: run `pnpm --filter astriarch-frontend dev --host` and open the LAN URL on the phone. Debug with Safari Web Inspector (iOS) or `chrome://inspect` (Android). Playwright's touch emulation covers taps but not pinch or how the controls feel.
+### B. Touch input on the map (#135)
 
-### Phase 6: Lock it in
+**R3. A tap just off the grid finds the nearest planet.** In `GalaxyCanvas.svelte`, `if (!clickedHex) return;` runs before the `nearestWithin` search. Run the search when no hex is hit _or_ the hex is empty, for any non-mouse pointer. Test: a near-miss tap just outside an edge hex selects the planet.
 
-- Promote the audit screenshots to `toHaveScreenshot` baselines per device once the layouts settle.
-- Add functional mobile tests: tap-select a planet, send a fleet using touch only, switch tabs from the bottom nav.
-- Decide which device projects run by default and which run on demand (the full matrix is slow).
+**R4. Panning comes back after a lost release.** The `isPrimary` reset in `handlePointerDown` clears `activeTouches` and `pinch` but leaves `stage.draggable(false)`. Call `stage.draggable(true)` in the same reset. Test: drop a `pointerup` during a pinch, then a one-finger pan and a mouse drag both pan.
+
+### C. Layout rules in one place
+
+**R5. Fold duplicated compact/touch rules into `touch:`** (#135) in Dialog, IconButton and GameOptionsView, so the copies can't drift apart.
+
+**R6. Replace the hard-coded `max-width` media queries** in LobbyView, GameOptionsView, AudioControls and Dialog with `[data-compact]` / `compact:`. Done together with R5.
+
+**R7. Remove the unused `breakpoints` store and the layout `console.log`s** in layoutStore.ts.
+
+Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baselines must not change.
+
+### D. Accessibility: page pinch-zoom (#135)
+
+**R8. Size the layout from the layout viewport, then allow page pinch-zoom again.** Hypothesis to confirm: the layout store reads `window.innerWidth/innerHeight`, which on iOS Safari report the _visual_ viewport and shrink while pinch-zoomed. That would explain why page zoom "resized the whole layout" and led to the `touch-action` lock. If the store used `document.documentElement.clientWidth/clientHeight` (the layout viewport), zoom would only magnify.
+
+- Then remove `html[data-in-game] { touch-action: pan-x pan-y }`, and keep `touch-action: none` on the galaxy canvas only (it handles its own pinch). Panel, chat and event log text can then be enlarged (WCAG 1.4.4).
+- Fallback, if real-device testing shows `innerWidth` isn't the cause: scope the lock to the game shell outside the scrolling panels, as #135 suggests.
+- Scenario T's `touch-action` assertions change with this.
+
+### E. Allocation slider (#135)
+
+**R9. Holding an arrow key moves smoothly.** [AllocationBar.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/allocation-bar/AllocationBar.svelte) steps from `value`, which only changes when the server echoes it, so a held key resends the same `ADJUST_RESEARCH_PERCENT`. Keep a local pending value that each key step builds on, and drop it once `value` catches up. Test: several key presses before the echo arrive at the expected value (Scenario R).
+
+### F. WebKit and real devices (#135)
+
+**R10. WebKit project.** Add a WebKit Playwright project for at least Scenario T and Scenario R. WebKit is installed locally (2026-12-29); on another machine, run `pnpm --filter astriarch-frontend exec playwright install webkit` first.
+
+Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with `pnpm --filter astriarch-frontend test:webkit`. Multi-touch steps (pans, pinches, swipes, the page pinch) are sent through the Chrome DevTools Protocol, so those tests are split out and skip in WebKit with that reason; taps, mouse drags, keys and the `touch-action` values run in both.
+
+**R11. Real-iPhone check (manual).** Run `pnpm --filter astriarch-frontend dev --host` and open the LAN URL in iOS Safari (debug with Safari Web Inspector). Check:
+
+- [ ] Tap selects a planet, a pan doesn't; a tap just off the grid selects the nearest planet (R3)
+- [ ] Pinch on the canvas zooms around the fingers; one-finger pan works after a pinch (R4)
+- [ ] Page pinch-zoom enlarges panel and chat text without changing the layout (R8). If the layout still changes while zoomed, `clientWidth` isn't the fix on iOS: fall back to scoping the lock to the game shell
+- [ ] Allocation slider: tap, drag, and vertical swipes still scroll the panel (`touch-pan-y`)
+- [ ] Planets header: planet image, pills and the Demolish popover in portrait and landscape (R1)
+- [ ] Double-tap doesn't zoom the page in a game
+
+### Done when
+
+- R1–R10 merged with their tests, and `test:e2e` and `test:mobile` pass.
+- Deliberate baseline changes (Planets on every device, anything from R5/R6) are listed in the PR.
+- R11 results are recorded in the findings log; anything that fails becomes an issue.
+- #135 is closed by the PR, or left open with only what real-device testing still needs.
 
 ## How to run
 
@@ -101,24 +131,41 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
 - Mobile gate before merging layout changes: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:mobile` (visual baselines, then the strict audit)
 - Update baselines after a deliberate change: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:visual --update-snapshots`
 - Device audit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:audit` (~3 min). It writes `apps/astriarch-frontend/audit-results/REPORT.md` (findings grouped by component, with the devices and screens each one affects), `<project>.json`, and `<project>/<screen>.png` screenshots. It never fails on findings. Regenerate only the report with `node e2e/audit/report.mjs`.
-- Audit devices (Chromium with the Playwright device profiles, because WebKit isn't installed yet): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. To add WebKit later: `pnpm --filter astriarch-frontend exec playwright install webkit`, then drop `browserName: 'chromium'` from the audit projects.
+- Audit devices (Chromium with the Playwright device profiles): iPhone SE, iPhone 15 (portrait and landscape), Pixel 7, iPad Mini (portrait and landscape), iPad Pro 11 landscape, Desktop 1280. WebKit: `TEST_BACKEND_PORT=8022 pnpm --filter astriarch-frontend test:webkit` (Scenarios T, R, U; needs `playwright install webkit`).
+- Real device: `pnpm --filter astriarch-frontend dev --host`, then open the LAN URL on the phone (Safari Web Inspector on iOS, `chrome://inspect` on Android).
 
 ## Status
 
-- [x] Phase 1: Desktop visual baselines (branch `mobile-responsive-baselines`): `e2e/visual/desktop-baselines.spec.ts`, 10 screens × 2 sizes (1280×720, 1920×1080), macOS baselines
-- [x] Phase 2: Device screenshot audit: `e2e/audit/` (checks.ts, device-audit.spec.ts, report.mjs). The screen walk is shared with Phase 1 (`e2e/helpers/screenWalk.ts`). The first findings are below.
-- [x] Phase 3: Layout decisions and breakpoints (safe areas moved to Phase 5, see the decisions log)
-- [x] Phase 4: Layout fixes (2026-12-28)
-  - [x] Area 1, app shell: header, bottom nav and canvas sizing (2026-12-28)
-  - [x] Area 2: canvas overlays (2026-12-28)
-  - [x] Area 3: main views (2026-12-28)
-  - [x] Area 4: dialogs and modals (2026-12-28)
-  - [x] Area 5: lobby, game options, home (2026-12-28)
-- [ ] Phase 5: Touch input: gestures, touch hit area and page-zoom lock done in Chromium emulation (2026-12-28); real-device check pending (iOS Safari, Android Chrome)
-- [x] Phase 6: Mobile regression tests (2026-12-28)
+- [x] Phases 1–6 (#134, 2026-12-28): desktop baselines, device audit, layout rules, layout fixes by area, touch input in Chromium emulation, mobile regression tests. Details are in the logs below.
+- [ ] Phase 7: Refinement round 1
+  - [x] R1 one-row icon header (2026-12-29)
+  - [x] R2 planet resources in Workers & Production, production colour (2026-12-29)
+  - [x] R3 near-miss tap off the grid (2026-12-29)
+  - [x] R4 panning after a lost release (2026-12-29)
+  - [x] R5 fold duplicated compact/touch rules into `touch:` (2026-12-29)
+  - [x] R6 hard-coded `max-width` queries to `compact` (2026-12-29)
+  - [x] R7 remove `breakpoints` store and layout logging (2026-12-29)
+  - [x] R8 layout viewport sizing, page pinch-zoom allowed again (2026-12-29; the iOS cause still to confirm in R11)
+  - [x] R9 slider held keys: no change needed, regression test added (2026-12-29)
+  - [x] R10 WebKit project for Scenarios T and R
+  - [ ] R11 real-iPhone check (manual)
+
+### Completed phases (summary)
+
+1. **Desktop visual baselines**: `e2e/visual/desktop-baselines.spec.ts`, deterministic through the galaxy seed, a seeded `Math.random`, a paused clock and masks.
+2. **Device screenshot audit**: `e2e/audit/` (checks, device-audit spec, report), sharing the screen walk in `e2e/helpers/screenWalk.ts`.
+3. **Layout decisions**: `layoutRules.ts`, the `data-layout` / `data-compact` attributes and Tailwind variants.
+4. **Layout fixes by area**: app shell, canvas overlays, main views, dialogs, lobby and game options.
+5. **Touch input**: tap vs pan, pinch-to-zoom, the fingertip hit area, `touch-action`. Real-device check carried into R11.
+6. **Lock it in**: device baselines, the strict audit, Scenarios T (touch) and R (slider).
 
 ### Decisions log
 
+- 2026-12-29 (Phase 7 scope): one PR covers the Planets header, the planet resources and every item in #135.
+  - The planet header uses the same icon design at every size; text labels appear next to the icons only with the full header.
+  - Planet resources are reference information (costs come from the player's total), so they move under Worker Assignment instead of staying above the fold.
+  - Icons: start with the existing set in `src/lib/assets/icons/`; redraw only after seeing them in use. The early Figma designs are inspiration, not a spec.
+  - Layout decisions stay viewport-based, with no user-agent detection. Remaining width-only rules (the `breakpoints` store, `max-width` media queries) are removed or moved onto `compact`.
 - 2026-12-27: Support both portrait and landscape on phones and tablets. Landscape keeps the interaction panel on the right, and portrait keeps it on the bottom.
 - 2026-12-28 (Phase 3): Phone landscape uses the landscape layout with a compact right panel, not the portrait layout.
   - The rules live in one pure module, [layoutRules.ts](../apps/astriarch-frontend/src/lib/stores/layoutRules.ts), with unit tests. `layoutStore.ts`, the audit spec and CSS all read from it.
@@ -137,6 +184,53 @@ Work in this order. After each area, re-run the Phase 2 audit and the Phase 1 de
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, PR #136 CI: page pinch-zoom test):
+  - The R8 test failed in CI (Linux) with `visualViewport.scale` at 1, while it passed on macOS. Probed in the `mcr.microsoft.com/playwright:v1.65.1-noble` image on a plain page: `Input.synthesizePinchGesture` never zooms Linux Chromium (headless shell, `channel: 'chromium'`, or headed under xvfb, with or without `--enable-pinch`), while two fingers sent as `Input.dispatchTouchEvent` points do.
+  - The test now spreads two fingers with the file's `pinch` helper (40 to 240px, 30 moves; a quick 40 to 160px spread zoomed only 1.33x). It still fails with the old `pan-x pan-y` lock (scale stays 1).
+
+- 2026-12-29 (Phase 7, R10: WebKit project):
+  - First run of T, R and U in WebKit as they were: 7 passed, 4 failed, every failure "CDP session is only available in Chromium". No WebKit layout or input bug showed: the CSS mask icons in the planet header, taps (Playwright's `touchscreen.tap`), the portrait turn played by tap, and the desktop slider tests all pass.
+  - Multi-touch isn't faked with synthetic `PointerEvent`s in WebKit: that would only test our own handlers against our own guesses at Safari's events. Instead the tests are split so each multi-touch step is its own test, skipped outside Chromium with the reason stated (shown as skipped, not passed). Scenario T: tap/touch-action vs pan/pinch; the lost-release test split into a swipe half (Chromium) and a mouse-drag half (both). Scenario R phone: taps vs swipe/vertical scroll.
+  - Result: 24 passed and 4 skipped (all WebKit) across both projects. Real iOS touch behaviour is still the R11 check.
+
+- 2026-12-29 (Phase 7, R9: held arrow key on the Research slider):
+  - **Not a bug.** #135 assumed AllocationBar's `value` changes only when the server echoes the command back. In fact `webSocketService.sendCommand` runs the command through the CommandProcessor on the client model first (optimistic execution), so the research percent, and the bar's `value`, are current before the next key repeat.
+  - Shown by a new check in Scenario R: five ArrowRight `keydown`s dispatched in one task (so no echo can arrive between them) send 5, 10, 15, 20 and 25%, with the unchanged component. A version with a local "unconfirmed values" list was built and then reverted, since it changed nothing.
+  - The check stays as a regression guard: if optimistic execution ever stopped covering ADJUST_RESEARCH_PERCENT, it would see the same step sent five times.
+
+- 2026-12-29 (Phase 7, R8: page pinch-zoom):
+  - **Layout viewport**: layoutStore reads `document.documentElement.clientWidth/clientHeight` instead of `window.innerWidth/innerHeight`. The inner sizes follow the visual viewport where the browser does that while zoomed (the suspected iOS Safari cause of "page zoom resized the layout"); the client sizes are the box CSS lays out in, and don't move with zoom. The store only publishes a size that changed (a Svelte store counts every object as a change, so the check is explicit).
+  - **touch-action**: `html[data-in-game]` is `manipulation` (was `pan-x pan-y`): scrolling and page pinch-zoom work, double-tap zoom stays off, so quick taps on steppers don't zoom the page. The canvas stays `none`.
+  - **Test**: Scenario T has a new case on the Pixel 7 landscape profile: a two-finger spread over the view panel (raw CDP touch points) zooms the page (`visualViewport.scale` > 1.5) and the layout (`data-layout`, `data-compact`, `--sidebar-width`, `--header-height`) is unchanged. With the old lock the zoom check fails (scale stays 1).
+  - **What Chromium can't show**: with `innerWidth` put back, the test still passes. Chromium keeps `innerWidth` at the layout viewport while pinch-zoomed, so the original bug can't be reproduced here; Playwright's WebKit has no pinch either. Whether `clientWidth` fixes it on iOS is the R11 check.
+  - No baseline changed (`test:mobile` passes): Chromium's scrollbars don't take width here, so `clientWidth` equals `innerWidth`. On a desktop browser with classic scrollbars the layout would now be measured without the scrollbar, which is the space it actually has.
+
+- 2026-12-29 (Phase 7, R5–R7: layout rules in one place):
+  - **R5**: the rules written twice (under `[data-compact]` and `@media (pointer: coarse)`) are now `touch:` utilities in the markup: IconButton's boxed steppers (`size-5 touch:size-11 touch:text-[18px]`), the dialog close button (on the close in `ui/dialog/dialog-content.svelte`, the only user being `Dialog.svelte`) and the game options checkboxes. For a utility to win, the property it overrides must be a utility too: scoped Svelte CSS is unlayered and beats Tailwind's layers, so the base sizes (IconButton font sizes and stepper size, checkbox size, checkbox-row gap) moved from scoped CSS to utilities as well.
+  - **R6**: no `max-width` / `min-width` media queries are left. Anything that narrow is always compact (compact is below 1024 wide), so most of them were already overridden by the compact rules:
+    - LobbyView and GameOptionsView (768px): dead apart from the lobby's `overflow-y: auto`, which moved into its compact rule.
+    - AudioControls (768px): now under `[data-compact]`.
+    - Dialog (640px): the SVG rules targeted the fixed-size SVG branch, which compact never renders. The title rule (`.text-3xl` → 1.5rem) silently beat the title's `compact:text-xl` on phones under 640px. `margin: 1rem` on the `w-full h-full` default-style container pushed it 1rem past the dialog's right edge, which is why the iPhone SE exit dialog was cut off on the right. All three removed.
+    - Deliberate baseline change: `visual-iphone-se/dialog-exit-game` (no longer cut off; compact title size). Nothing else changed: desktop, lobby, game options and the steppers are pixel-identical.
+  - **R7**: layoutStore.ts lost the unused `breakpoints`, `screenWidth`, `screenHeight`, `aspectRatio` and `layoutActions`, the `console.log`s, and an `onbeforeunload` override that only removed listeners while the page unloaded.
+  - `test:mobile` passes. The audit still gives iPads in landscape (coarse pointer, not compact) 44px steppers and dialog close.
+
+- 2026-12-29 (Phase 7, R3 and R4: touch input on the map):
+  - **R3**: which planet a tap selects is now a pure function, `planetForTap` in [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts): the planet in the tapped hex wins; otherwise a touch or pen (never a mouse) gets the nearest planet within 24 screen px, whether the hex was empty or there was no hex at all (just off the grid). GalaxyCanvas used to return early when the click missed the grid. Unit tests cover the off-grid near miss, out of reach, and the mouse cases. There is no e2e test for the off-grid tap: setting one up needs the grid's edge in page coordinates at a zoom where 24px reaches past it.
+  - **R4**: the `isPrimary` reset in `handlePointerDown` also turns panning back on (`stage.draggable(true)`). Scenario T has a new test: two synthetic touch `pointerdown`s with no release (a pinch whose `pointerup` was lost), then a one-finger swipe pans, and the same again with a mouse drag. Without the fix the swipe doesn't pan (checked).
+  - Checked and dropped: moving the `pointerdown` listener to the capture phase (so the reset runs before Konva's handler). The test passes without it, so Konva reads `draggable` after the press.
+
+- 2026-12-29 (Phase 7, R1 and R2: planet header):
+  - **[PlanetHeader.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/planet-header/PlanetHeader.svelte)**: planet image (type as alt text and tooltip; the texture comes from `planetImages.ts`, shared with `DrawnPlanet`), the name or the planet dropdown, population `pop/max`, and the Improvements button with its popover. The improvement order, tints and the label text are a pure module, `planetHeader.ts`, with unit tests.
+  - **PlanetSelector** has a `header` variant: the name is the dropdown in the headline style, and the ← B / N → chips are hidden in compact (their B/N hotkeys stay registered). The chips are hidden through a wrapper: ChipButton's scoped `display` rule beats a utility class on the chip itself.
+  - **Fit**: at iPhone 15 landscape (320px panel) the row first measured ~323px with all four improvement types (296px available). Compact now uses 16px icons, `text-xs` population and tighter gaps, and fits in one 44px row. Very large counts would wrap to a second row, which is the fallback. At desktop 1280 the labelled version wraps to two rows, by choice (there's room).
+  - **Icons as masks**: the url in `mask: url(...)` must be quoted. Vite inlines small SVGs (farm, mine) as `data:` URIs, which break an unquoted `url()`; the box then filled solid with the tint.
+  - **On Planet**: the planet's stored resources, as icon pills, under Worker Assignment. `IconImage` gained a `production` icon. Production is blue, matching the per-turn row (it was in the food colour).
+  - The "Build Items" heading is `sr-only` in compact.
+  - **Test-only route**: `set-build-state` accepts `farms`, `mines` and `colonies` alongside `factories`.
+  - **Scenario U** ([scenario-u-planet-header.spec.ts](../apps/astriarch-frontend/e2e/scenarios/scenario-u-planet-header.spec.ts), default `chromium` project): on desktop and an iPhone 15 landscape profile, with 3 Farms, 2 Mines, 1 Factory and 1 Colony and two planets: the Improvements label, the type alt text, the dropdown, one row (≤ 48px) in compact, 44px Demolish buttons, Demolish queues one item and closes the popover, and the resources are in "On Planet". It attaches screenshots for review.
+  - Deliberate baseline change: `game-planets` on all five visual projects. `test:mobile` passes; Planets has 0 error findings on every touch device.
 
 - 2026-12-27 (Phase 1): At 1280×720 the galaxy canvas fills only the middle of its area (the stage is smaller than the container). The "Mouse wheel: zoom · Drag: pan" hint is partly covered by the build-queue toast. On touch devices, that hint is also wrong.
 - 2026-12-27 (Phase 1): Snapshot determinism needed a paused browser clock and masks for decimal resource amounts. The server's 10s game clock can push state while the browser clock is paused.

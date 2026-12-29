@@ -3,16 +3,12 @@
 		Text,
 		AvailablePlanetProductionItem,
 		Dialog,
-		IconButton,
-		PlanetSelector
+		IconButton
 	} from '#lib/components/astriarch/index.ts';
-	import {
-		clientGameModel,
-		gameActions,
-		selectedPlanet,
-		selectedPlanetId
-	} from '#lib/stores/gameStore.ts';
-	import { layoutMode } from '#lib/stores/layoutStore.ts';
+	import PlanetHeader from '#lib/components/astriarch/planet-header/PlanetHeader.svelte';
+	import IconImage from '#lib/components/astriarch/icon-image/IconImage.svelte';
+	import { clientGameModel, gameActions, selectedPlanet } from '#lib/stores/gameStore.ts';
+	import { layout, layoutMode } from '#lib/stores/layoutStore.ts';
 	import { buildBarKey, tickProgress } from './tickProgress.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { shortBuildRejection } from '#lib/utils/buildRejection.ts';
@@ -83,6 +79,20 @@
 		isFullPlanetData($selectedPlanet)
 			? Planet.getPopulationByContentment($selectedPlanet)
 			: { protesting: [], content: [] }
+	);
+
+	// The planet's stored resources, shown under Worker Assignment
+	const PLANET_RESOURCES = [
+		{ key: 'food', name: 'Food', colorClass: 'text-astriarch-food' },
+		{ key: 'production', name: 'Production', colorClass: 'text-blue-400' },
+		{ key: 'energy', name: 'Energy', colorClass: 'text-astriarch-energy' },
+		{ key: 'ore', name: 'Ore', colorClass: 'text-astriarch-ore' },
+		{ key: 'iridium', name: 'Iridium', colorClass: 'text-astriarch-iridium' }
+	] as const;
+	let planetResources = $derived(
+		isFullPlanetData($selectedPlanet)
+			? PLANET_RESOURCES.map((r) => ({ ...r, amount: $selectedPlanet.resources?.[r.key] || 0 }))
+			: []
 	);
 
 	// Helper to check if planet is a full PlanetData (owned planet)
@@ -471,158 +481,23 @@
 
 <div class="flex h-full flex-col bg-slate-900/95 backdrop-blur-sm">
 	{#if $selectedPlanet && isOwnedPlanet}
-		<!-- Planet Header Summary -->
-		<div class="flex-shrink-0 border-b border-cyan-500/20 bg-slate-800/50 p-3">
-			<div
-				id="selected-planet-header"
-				class="compact:flex-col compact:items-start compact:gap-2 flex {$layoutMode === 'landscape'
-					? 'flex-col gap-2'
-					: 'items-center justify-between gap-6'}"
-			>
-				<!-- Row 1: Planet Name & Info -->
-				<div
-					class="compact:flex-wrap compact:gap-x-4 compact:gap-y-1 compact:space-x-0 flex items-center space-x-4"
-				>
-					<h2 class="text-astriarch-headline-24 text-astriarch-primary">
-						{$selectedPlanet.name}
-					</h2>
-					<span class="text-astriarch-body-14 text-astriarch-ui-light-grey">
-						{GameTools.planetTypeToFriendlyName($selectedPlanet.type || 1)}
-					</span>
-					{#if planetList.length > 1}
-						<PlanetSelector
-							planets={planetList}
-							selectedPlanetId={$selectedPlanetId}
-							onSelectPlanet={(planetId) => selectPlanet(planetList.find((p) => p.id === planetId))}
-						/>
-					{/if}
-					<div class="text-xs whitespace-nowrap text-slate-400">
-						{#if isFullPlanetData($selectedPlanet)}
-							Pop: {$selectedPlanet.population?.length || 0} | Max: {$selectedPlanet.maxImprovements +
-								($selectedPlanet.builtImprovements?.[2] || 0)}
-						{:else}
-							Planet Info: Limited View
-						{/if}
-					</div>
+		<!-- Planet Header Summary: one row of pictures and counts at every size -->
+		<div class="flex-shrink-0 border-b border-cyan-500/20 bg-slate-800/50 px-3 py-2">
+			{#if isFullPlanetData($selectedPlanet)}
+				<PlanetHeader
+					planet={$selectedPlanet}
+					planets={planetList}
+					onSelectPlanet={(planetId) => selectPlanet(planetList.find((p) => p.id === planetId))}
+					showLabels={$layout.fullHeader}
+					{canDemolish}
+					onDemolish={demolishImprovement}
+				/>
+			{:else}
+				<div id="selected-planet-header" class="flex items-center gap-3">
+					<h2 class="text-astriarch-headline-24 text-astriarch-primary">{$selectedPlanet.name}</h2>
+					<span class="text-xs text-slate-400">Planet Info: Limited View</span>
 				</div>
-
-				<!-- Row 2: Resources -->
-				<div class="compact:flex-wrap compact:gap-y-1 flex items-center space-x-3">
-					<span class="text-xs text-slate-400">Resources:</span>
-					{#if isFullPlanetData($selectedPlanet)}
-						<div class="flex space-x-2 text-xs">
-							<div class="flex items-center space-x-1 rounded bg-slate-800/30 px-2 py-1">
-								<span class="text-astriarch-food"
-									>{($selectedPlanet.resources?.food || 0).toFixed(1)}</span
-								>
-								<span class="text-astriarch-ui-light-grey text-xs">F</span>
-							</div>
-							<div class="flex items-center space-x-1 rounded bg-slate-800/30 px-2 py-1">
-								<span class="text-astriarch-food"
-									>{($selectedPlanet.resources?.production || 0).toFixed(1)}</span
-								>
-								<span class="text-astriarch-ui-light-grey text-xs">P</span>
-							</div>
-							<div class="flex items-center space-x-1 rounded bg-slate-800/30 px-2 py-1">
-								<span class="text-astriarch-energy"
-									>{($selectedPlanet.resources?.energy || 0).toFixed(1)}</span
-								>
-								<span class="text-astriarch-ui-light-grey text-xs">E</span>
-							</div>
-							<div class="flex items-center space-x-1 rounded bg-slate-800/30 px-2 py-1">
-								<span class="text-astriarch-ore"
-									>{($selectedPlanet.resources?.ore || 0).toFixed(1)}</span
-								>
-								<span class="text-astriarch-ui-light-grey text-xs">O</span>
-							</div>
-							<div class="flex items-center space-x-1 rounded bg-slate-800/30 px-2 py-1">
-								<span class="text-astriarch-iridium"
-									>{($selectedPlanet.resources?.iridium || 0).toFixed(1)}</span
-								>
-								<span class="text-astriarch-ui-light-grey text-xs">I</span>
-							</div>
-						</div>
-					{:else}
-						<span class="text-xs text-slate-500">Resources not available</span>
-					{/if}
-				</div>
-
-				<!-- Row 3: Improvements -->
-				<div class="flex items-center space-x-3">
-					<span class="text-xs text-slate-400">Improvements:</span>
-					{#if isFullPlanetData($selectedPlanet)}
-						<div class="flex flex-wrap gap-1 text-xs">
-							{#if $selectedPlanet.builtImprovements?.[PlanetImprovementType.Farm] > 0}
-								<span
-									class="flex items-center gap-1 rounded bg-slate-800/30 px-2 py-1 text-green-400"
-								>
-									Farm: {$selectedPlanet.builtImprovements[PlanetImprovementType.Farm]}
-									{#if canDemolish(PlanetImprovementType.Farm)}
-										<IconButton
-											variant="danger"
-											class="ml-1"
-											label="Demolish Farm"
-											onclick={() => demolishImprovement(PlanetImprovementType.Farm)}>✕</IconButton
-										>
-									{/if}
-								</span>
-							{/if}
-							{#if $selectedPlanet.builtImprovements?.[PlanetImprovementType.Mine] > 0}
-								<span
-									class="flex items-center gap-1 rounded bg-slate-800/30 px-2 py-1 text-orange-400"
-								>
-									Mine: {$selectedPlanet.builtImprovements[PlanetImprovementType.Mine]}
-									{#if canDemolish(PlanetImprovementType.Mine)}
-										<IconButton
-											variant="danger"
-											class="ml-1"
-											label="Demolish Mine"
-											onclick={() => demolishImprovement(PlanetImprovementType.Mine)}>✕</IconButton
-										>
-									{/if}
-								</span>
-							{/if}
-							{#if $selectedPlanet.builtImprovements?.[PlanetImprovementType.Factory] > 0}
-								<span
-									class="flex items-center gap-1 rounded bg-slate-800/30 px-2 py-1 text-blue-400"
-								>
-									Factory: {$selectedPlanet.builtImprovements[PlanetImprovementType.Factory]}
-									{#if canDemolish(PlanetImprovementType.Factory)}
-										<IconButton
-											variant="danger"
-											class="ml-1"
-											label="Demolish Factory"
-											onclick={() => demolishImprovement(PlanetImprovementType.Factory)}
-											>✕</IconButton
-										>
-									{/if}
-								</span>
-							{/if}
-							{#if $selectedPlanet.builtImprovements?.[PlanetImprovementType.Colony] > 0}
-								<span
-									class="flex items-center gap-1 rounded bg-slate-800/30 px-2 py-1 text-purple-400"
-								>
-									Colony: {$selectedPlanet.builtImprovements[PlanetImprovementType.Colony]}
-									{#if canDemolish(PlanetImprovementType.Colony)}
-										<IconButton
-											variant="danger"
-											class="ml-1"
-											label="Demolish Colony"
-											onclick={() => demolishImprovement(PlanetImprovementType.Colony)}
-											>✕</IconButton
-										>
-									{/if}
-								</span>
-							{/if}
-							{#if !$selectedPlanet.builtImprovements || Object.values($selectedPlanet.builtImprovements).every((count) => count === 0)}
-								<span class="text-xs text-slate-500">None</span>
-							{/if}
-						</div>
-					{:else}
-						<span class="text-xs text-slate-500">Improvements not available</span>
-					{/if}
-				</div>
-			</div>
+			{/if}
 		</div>
 
 		<!-- Main Content Layout: Responsive based on layout mode -->
@@ -640,7 +515,10 @@
 					? 'rounded border border-cyan-500/20 bg-slate-800/30'
 					: 'border-r border-cyan-500/20'}"
 			>
-				<h3 class="text-astriarch-body-16-semibold text-astriarch-primary mb-2">Build Items</h3>
+				<!-- Compact: the heading is left to screen readers; the Planets tab already names the view -->
+				<h3 class="text-astriarch-body-16-semibold text-astriarch-primary compact:sr-only mb-2">
+					Build Items
+				</h3>
 
 				<!-- Buildings Section -->
 				<div class="mb-4">
@@ -776,6 +654,28 @@
 							<span class="text-red-400">{populationByContentment.protesting.length}</span>
 						</div>
 					</div>
+				</div>
+
+				<!-- Resources stored on this planet: reference only (build costs come from the player's total) -->
+				<div class="my-4" data-testid="planet-resources">
+					<h4 class="text-astriarch-caption-12-semibold text-astriarch-ui-light-grey mb-1">
+						On Planet
+					</h4>
+					{#if isFullPlanetData($selectedPlanet)}
+						<div class="flex flex-wrap gap-2 text-xs">
+							{#each planetResources as resource (resource.key)}
+								<div
+									class="flex items-center gap-1 rounded bg-slate-800/30 px-2 py-1"
+									title={resource.name}
+								>
+									<IconImage type={resource.key} size={16} altText={resource.name} />
+									<span class={resource.colorClass}>{resource.amount.toFixed(1)}</span>
+								</div>
+							{/each}
+						</div>
+					{:else}
+						<span class="text-xs text-slate-500">Resources not available</span>
+					{/if}
 				</div>
 
 				<!-- Resource Production -->

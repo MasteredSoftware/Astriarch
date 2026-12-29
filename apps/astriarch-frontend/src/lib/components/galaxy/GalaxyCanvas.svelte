@@ -19,7 +19,7 @@
 	import {
 		TapTracker,
 		TOUCH_PLANET_RADIUS_PX,
-		nearestWithin,
+		planetForTap,
 		pinchView,
 		type Point,
 		type StageView
@@ -454,9 +454,11 @@
 		const at = canvasPoint(e);
 		lastPointerType = e.pointerType;
 		if (e.isPrimary) {
-			// A new gesture: forget fingers whose release never arrived
+			// A new gesture: forget fingers whose release never arrived, and the pinch they were
+			// part of, which had turned panning off
 			activeTouches.clear();
 			pinch = null;
+			if (stage && !canvasDestroyed) stage.draggable(true);
 		}
 		tapTracker.down(e.pointerId, at, e.pointerType, e.isPrimary);
 		if (e.pointerType !== 'touch') return;
@@ -893,31 +895,22 @@
 		const layerPos = galaxyLayer.getRelativePointerPosition();
 		if (!layerPos) return;
 
-		// Find the hex that contains this click position (using layer coordinates)
+		// The planet in the hex under the click, or null for an empty hex or a click off the grid
 		const clickedHex = currentGrid.getHexAt(layerPos);
-		if (!clickedHex) {
-			return;
-		}
+		const planetAtHex = clickedHex
+			? (planetByHexCoords.get(`${clickedHex.midPoint.x},${clickedHex.midPoint.y}`) ?? null)
+			: null;
 
-		// Fast lookup using spatial index
-		const hexKey = `${clickedHex.midPoint.x},${clickedHex.midPoint.y}`;
-		const planetAtHex = planetByHexCoords.get(hexKey);
-
-		if (planetAtHex) {
-			handlePlanetSelection(planetAtHex);
-		} else if (lastPointerType !== 'mouse') {
-			// A fingertip is wide and the hexes are small on a phone: a touch just outside a
-			// planet's hex selects the nearest planet within about half a fingertip.
-			const near = nearestWithin(
-				[...planetByHexCoords.values()].map((planet) => ({
-					planet,
-					point: planet.boundingHexMidPoint
-				})),
-				layerPos,
-				TOUCH_PLANET_RADIUS_PX / stage.scaleX()
-			);
-			if (near) handlePlanetSelection(near.planet);
-		}
+		// A fingertip is wide and the hexes are small on a phone: a touch on an empty hex or just
+		// past the grid's edge selects the nearest planet within about half a fingertip.
+		const planet = planetForTap(
+			planetAtHex,
+			lastPointerType,
+			[...planetByHexCoords.values()].map((p) => ({ planet: p, point: p.boundingHexMidPoint })),
+			layerPos,
+			TOUCH_PLANET_RADIUS_PX / stage.scaleX()
+		);
+		if (planet) handlePlanetSelection(planet);
 	}
 
 	// Handle planet selection for fleet command destination selection and normal planet selection
