@@ -151,7 +151,6 @@ function rewriteLobbyList(message: string | Buffer): string | Buffer {
 export function liveMasks(page: Page): Locator[] {
 	return [
 		page.getByText(/^Stardate /),
-		page.getByText(/RUNNING|PAUSED/),
 		// Wall-clock times: event log ("21:33") and Activity ("9:33:12 PM on 12/27/2026")
 		page.getByText(/^\d{2}:\d{2}$/),
 		page.getByText(/\d{1,2}:\d{2}:\d{2}.* on /),
