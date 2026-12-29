@@ -12,6 +12,7 @@ import { TradeData, TradeType, TradingCenterResourceType } from '../model/tradin
 import { calculateFleetCompositionHash } from '../utils/stateChecksum';
 import { CombatResultDiff } from '../model/battle';
 import { FleetData } from '../model/fleet';
+import { PlanetData } from '../model/planet';
 import { Planet } from './planet';
 import { Fleet } from './fleet';
 import {
@@ -402,6 +403,11 @@ export class EventApplicator {
       this.removeFleetFromTransit(clientModel, attackingFleetId);
     }
 
+    // Our other fleets parked at this planet get no event of their own: the server lands a fleet
+    // that arrives at a planet we already own without a battle (e.g. a second fleet arriving on the
+    // same tick as the one that captured it). Land them here so none stays parked as a ghost fleet.
+    this.landFleetsAwaitingConflictResolution(clientModel, planetData);
+
     // We captured a planet - add it to our owned planets
     // The planetData already has the merged fleet from the server
     GameModel.setPlanetOwnedByPlayer(clientModel.mainPlayer, planetId);
@@ -537,6 +543,31 @@ export class EventApplicator {
     // Recalculate fleet hash after applying changes
     const shipIds = fleet.starships.map((s) => s.id);
     fleet.compositionHash = calculateFleetCompositionHash(shipIds);
+  }
+
+  /**
+   * Removes the main player's fleets awaiting conflict resolution at `planet` from fleetsInTransit
+   * and lands them on it. Ships the server already merged into the planet's fleet are not added
+   * again; ships it has not (the server's fleet arrives on a later tick) are, as the server will
+   * land them without an event.
+   */
+  private static landFleetsAwaitingConflictResolution(clientModel: ClientModelData, planet: PlanetData): void {
+    const { mainPlayer } = clientModel;
+    const landedShipIds = new Set(planet.planetaryFleet.starships.map((s) => s.id));
+    mainPlayer.fleetsInTransit = mainPlayer.fleetsInTransit.filter((f) => {
+      if (
+        !f.awaitingConflictResolution ||
+        !f.destinationHexMidPoint ||
+        !Grid.pointsAreEqual(f.destinationHexMidPoint, planet.boundingHexMidPoint)
+      ) {
+        return true;
+      }
+      f.starships = f.starships.filter((s) => !landedShipIds.has(s.id));
+      if (f.starships.length) {
+        Fleet.landFleet(planet.planetaryFleet, f);
+      }
+      return false;
+    });
   }
 
   /**

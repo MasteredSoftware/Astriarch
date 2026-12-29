@@ -21,6 +21,22 @@ describe('Fleet', function () {
     planetById = ClientGameModel.getPlanetByIdIndex(testGameData.gameModel.modelData.planets);
   });
 
+  describe('landFleet()', () => {
+    it("merges the landing fleet's ships and updates the stored composition hash", () => {
+      const planetary = Fleet.generateFleetWithShipCount(1, 0, 0, 0, 0, 0, null);
+      const landing = Fleet.generateFleetWithShipCount(0, 2, 0, 0, 0, 0, null);
+      const hashBefore = planetary.compositionHash;
+
+      Fleet.landFleet(planetary, landing);
+
+      expect(planetary.starships).toHaveLength(3);
+      expect(planetary.compositionHash).not.toBe(hashBefore);
+      const rehashed = Fleet.cloneFleet(planetary);
+      Fleet.recalculateFleetCompositionHash(rehashed);
+      expect(planetary.compositionHash).toBe(rehashed.compositionHash);
+    });
+  });
+
   describe('strengthBoostFromLevel()', () => {
     it('should not give a boost for level 0', () => {
       const ss1 = Fleet.generateStarship(StarShipType.Battleship);
