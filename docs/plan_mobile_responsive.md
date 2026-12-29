@@ -140,9 +140,9 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - [x] R2 planet resources in Workers & Production, production colour (2026-12-29)
   - [x] R3 near-miss tap off the grid (2026-12-29)
   - [x] R4 panning after a lost release (2026-12-29)
-  - [ ] R5 fold duplicated compact/touch rules into `touch:`
-  - [ ] R6 hard-coded `max-width` queries to `compact`
-  - [ ] R7 remove `breakpoints` store and layout logging
+  - [x] R5 fold duplicated compact/touch rules into `touch:` (2026-12-29)
+  - [x] R6 hard-coded `max-width` queries to `compact` (2026-12-29)
+  - [x] R7 remove `breakpoints` store and layout logging (2026-12-29)
   - [ ] R8 layout viewport sizing, page pinch-zoom allowed again
   - [ ] R9 slider pending value for held keys
   - [ ] R10 WebKit project for Scenarios T and R
@@ -182,6 +182,16 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, R5–R7: layout rules in one place):
+  - **R5**: the rules written twice (under `[data-compact]` and `@media (pointer: coarse)`) are now `touch:` utilities in the markup: IconButton's boxed steppers (`size-5 touch:size-11 touch:text-[18px]`), the dialog close button (on the close in `ui/dialog/dialog-content.svelte`, the only user being `Dialog.svelte`) and the game options checkboxes. For a utility to win, the property it overrides must be a utility too: scoped Svelte CSS is unlayered and beats Tailwind's layers, so the base sizes (IconButton font sizes and stepper size, checkbox size, checkbox-row gap) moved from scoped CSS to utilities as well.
+  - **R6**: no `max-width` / `min-width` media queries are left. Anything that narrow is always compact (compact is below 1024 wide), so most of them were already overridden by the compact rules:
+    - LobbyView and GameOptionsView (768px): dead apart from the lobby's `overflow-y: auto`, which moved into its compact rule.
+    - AudioControls (768px): now under `[data-compact]`.
+    - Dialog (640px): the SVG rules targeted the fixed-size SVG branch, which compact never renders. The title rule (`.text-3xl` → 1.5rem) silently beat the title's `compact:text-xl` on phones under 640px. `margin: 1rem` on the `w-full h-full` default-style container pushed it 1rem past the dialog's right edge, which is why the iPhone SE exit dialog was cut off on the right. All three removed.
+    - Deliberate baseline change: `visual-iphone-se/dialog-exit-game` (no longer cut off; compact title size). Nothing else changed: desktop, lobby, game options and the steppers are pixel-identical.
+  - **R7**: layoutStore.ts lost the unused `breakpoints`, `screenWidth`, `screenHeight`, `aspectRatio` and `layoutActions`, the `console.log`s, and an `onbeforeunload` override that only removed listeners while the page unloaded.
+  - `test:mobile` passes. The audit still gives iPads in landscape (coarse pointer, not compact) 44px steppers and dialog close.
 
 - 2026-12-29 (Phase 7, R3 and R4: touch input on the map):
   - **R3**: which planet a tap selects is now a pure function, `planetForTap` in [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts): the planet in the tapped hex wins; otherwise a touch or pen (never a mouse) gets the nearest planet within 24 screen px, whether the hex was empty or there was no hex at all (just off the grid). GalaxyCanvas used to return early when the click missed the grid. Unit tests cover the off-grid near miss, out of reach, and the mouse cases. There is no e2e test for the off-grid tap: setting one up needs the grid's edge in page coordinates at a zoom where 24px reaches past it.

@@ -436,13 +436,13 @@
 						</div>
 
 						<div class="form-group">
-							<div class="checkbox-group">
+							<div class="checkbox-group touch:min-h-11 touch:gap-3 flex items-center gap-2">
 								<input
 									type="checkbox"
 									bind:checked={formData.distributePlanetsEvenly}
 									on:change={handleOptionChange}
 									disabled={!isHost}
-									class="form-checkbox"
+									class="form-checkbox touch:size-6 touch:shrink-0 size-4"
 									id="distributePlanets"
 								/>
 								<label for="distributePlanets" class="checkbox-label">
@@ -452,13 +452,13 @@
 						</div>
 
 						<div class="form-group">
-							<div class="checkbox-group">
+							<div class="checkbox-group touch:min-h-11 touch:gap-3 flex items-center gap-2">
 								<input
 									type="checkbox"
 									bind:checked={formData.quickStart}
 									on:change={handleOptionChange}
 									disabled={!isHost}
-									class="form-checkbox"
+									class="form-checkbox touch:size-6 touch:shrink-0 size-4"
 									id="quickStart"
 								/>
 								<label for="quickStart" class="checkbox-label">
@@ -625,15 +625,8 @@
 		font-weight: 600;
 	}
 
-	.checkbox-group {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
+	/* Layout and size are utilities in the markup, so touch: can raise them to tap size */
 	.form-checkbox {
-		width: 16px;
-		height: 16px;
 		accent-color: #00ffff;
 	}
 
@@ -667,31 +660,6 @@
 		color: #888;
 		cursor: not-allowed;
 		border-color: rgba(255, 255, 255, 0.1);
-	}
-
-	/* Touch sizing (the touch: variant in app.css): the checkbox row is the 44px tap target */
-	:global([data-compact]) .checkbox-group {
-		min-height: 2.75rem;
-		gap: 0.75rem;
-	}
-
-	:global([data-compact]) .form-checkbox {
-		width: 24px;
-		height: 24px;
-		flex-shrink: 0;
-	}
-
-	@media (pointer: coarse) {
-		.checkbox-group {
-			min-height: 2.75rem;
-			gap: 0.75rem;
-		}
-
-		.form-checkbox {
-			width: 24px;
-			height: 24px;
-			flex-shrink: 0;
-		}
 	}
 
 	/* Compact layouts (phones, small tablets): one column, no placeholder, and the actions
@@ -755,24 +723,5 @@
 		margin-top: auto;
 		padding: 0.5rem;
 		background: rgba(10, 10, 20, 0.95);
-	}
-
-	/* Responsive Design */
-	@media (max-width: 768px) {
-		.game-options-content {
-			flex-direction: column;
-		}
-
-		.settings-panel {
-			flex-direction: column;
-		}
-
-		.settings-right {
-			width: 100%;
-		}
-
-		.form-actions {
-			flex-direction: column;
-		}
 	}
 </style>

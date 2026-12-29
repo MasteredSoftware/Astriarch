@@ -345,6 +345,7 @@
 
 	:global([data-compact]) .lobby-container.lobby-view {
 		padding: 0.5rem 0.75rem 0.75rem;
+		overflow-y: auto;
 	}
 
 	:global([data-compact]) .panel-header {
@@ -366,30 +367,5 @@
 		margin-left: -0.75rem;
 		color: #67e8f9;
 		font-size: 14px;
-	}
-
-	/* Responsive Design */
-	@media (max-width: 768px) {
-		.lobby-container.lobby-view {
-			padding: 1rem;
-		}
-
-		/* Stacked: the details get the larger share, and the lobby scrolls only when even the
-		   minimum heights don't fit */
-		.lobby-container.lobby-view {
-			overflow-y: auto;
-		}
-
-		.game-selection {
-			grid-template-columns: 1fr;
-			grid-template-rows: minmax(10rem, 2fr) minmax(16rem, 3fr);
-			gap: 1rem;
-		}
-
-		.panel-header {
-			flex-direction: column;
-			gap: 0.5rem;
-			align-items: stretch;
-		}
 	}
 </style>
