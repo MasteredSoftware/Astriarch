@@ -8,6 +8,7 @@
 	} from '#lib/stores/gameStore.ts';
 	import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
 	import { layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import { canvasStageSize } from '#lib/stores/layoutRules.ts';
 	import { type ClientModelData, type Grid, GALAXY_WIDTH, GALAXY_HEIGHT } from 'astriarch-engine';
 	import Konva from 'konva';
 	import { DrawnPlanet } from './DrawnPlanet';
@@ -15,6 +16,14 @@
 	import { keyFleets } from './fleetKeys';
 	import { shouldRunFleetAnimation } from './fleetMotion';
 	import { DrawnTravelLine, TravelLineType } from './DrawnTravelLine';
+	import {
+		TapTracker,
+		TOUCH_PLANET_RADIUS_PX,
+		nearestWithin,
+		pinchView,
+		type Point,
+		type StageView
+	} from './touchGestures';
 	import { perfCount, perfStart, perfEnd, perfRegisterKonvaStage } from '#lib/perf/perfMonitor.ts';
 
 	let canvasContainer: HTMLDivElement;
@@ -37,6 +46,13 @@
 	type PlanetLocation = { id: number; boundingHexMidPoint: { x: number; y: number } };
 	let planetByHexCoords: Map<string, PlanetLocation> = new Map();
 	let planetSetKey = '';
+
+	// Touch input (docs/plan_mobile_responsive.md, Phase 5). A click only selects when the
+	// press was a tap, not the end of a pan or pinch; two fingers pinch-zoom the stage.
+	const tapTracker = new TapTracker();
+	let lastPointerType = 'mouse';
+	const activeTouches = new Map<number, Point>();
+	let pinch: { view: StageView; touches: [Point, Point]; ids: [number, number] } | null = null;
 
 	// Event-driven canvas updates: store changes mark the canvas dirty and a
 	// single update is coalesced into a microtask. Nothing polls.
@@ -64,9 +80,22 @@
 	const MAX_ZOOM = 3.0;
 	const ZOOM_SPEED = 1.1;
 
-	// Reactive canvas dimensions based on layout mode
-	$: canvasWidth = $layoutDimensions.canvasWidth;
-	$: canvasHeight = $layoutDimensions.canvasHeight;
+	// The stage is sized to its container as measured (bind:clientWidth/Height, a
+	// ResizeObserver: no polling). The layout estimate only covers the moment before the
+	// first measurement; it ignored the canvas area's real margins, so the stage was smaller
+	// than the area and the map sat off-centre.
+	let containerWidth = 0;
+	let containerHeight = 0;
+	$: stageSize = stageSizeFor(containerWidth, containerHeight, $layoutMode);
+	$: canvasWidth = stageSize.width;
+	$: canvasHeight = stageSize.height;
+
+	function stageSizeFor(width: number, height: number, mode: typeof $layoutMode) {
+		return canvasStageSize({ width, height }, mode, {
+			width: $layoutDimensions.canvasWidth,
+			height: $layoutDimensions.canvasHeight
+		});
+	}
 
 	// React to layout changes
 	$: if (stage && ($layoutMode || canvasWidth || canvasHeight)) {
@@ -149,6 +178,10 @@
 		cancelPendingPan();
 		stopPan();
 		window.removeEventListener('resize', handleResize);
+		canvasContainer?.removeEventListener('pointerdown', handlePointerDown);
+		window.removeEventListener('pointermove', handlePointerMove);
+		window.removeEventListener('pointerup', handlePointerEnd);
+		window.removeEventListener('pointercancel', handlePointerEnd);
 		// Clean up prospective travel line
 		if (prospectiveTravelLine) {
 			prospectiveTravelLine.destroy();
@@ -184,11 +217,18 @@
 			console.log('Grid loaded w`ith', grid.hexes.length, 'hexes');
 		}
 
+		// Measure now: the bound container size arrives after mount
+		const initialSize = stageSizeFor(
+			canvasContainer.clientWidth,
+			canvasContainer.clientHeight,
+			$layoutMode
+		);
+
 		// Create Konva stage with proper galaxy dimensions
 		stage = new Konva.Stage({
 			container: canvasContainer,
-			width: canvasWidth,
-			height: canvasHeight,
+			width: initialSize.width,
+			height: initialSize.height,
 			draggable: true, // Enable panning the galaxy view
 			perfectDrawEnabled: false,
 			listening: false // Disable events
@@ -215,12 +255,13 @@
 		createSpaceBackground(galaxyWidth, galaxyHeight);
 
 		// Center the view on the galaxy
-		const scale = Math.min(canvasWidth / galaxyWidth, canvasHeight / galaxyHeight) * 0.8; // Leave some padding
+		const scale =
+			Math.min(initialSize.width / galaxyWidth, initialSize.height / galaxyHeight) * 0.8; // Leave some padding
 
 		stage.scale({ x: scale, y: scale });
 		stage.position({
-			x: (canvasWidth - galaxyWidth * scale) / 2,
-			y: (canvasHeight - galaxyHeight * scale) / 2
+			x: (initialSize.width - galaxyWidth * scale) / 2,
+			y: (initialSize.height - galaxyHeight * scale) / 2
 		});
 
 		// Initialize zoom state
@@ -238,6 +279,13 @@
 		});
 		stage.on('mousemove', handleMouseMove);
 		stage.on('mouseout', handleMouseOut);
+
+		// Tap / pan / pinch. Down on the canvas; move and up on the window, so a press that
+		// ends outside the canvas still ends the gesture.
+		canvasContainer.addEventListener('pointerdown', handlePointerDown);
+		window.addEventListener('pointermove', handlePointerMove);
+		window.addEventListener('pointerup', handlePointerEnd);
+		window.addEventListener('pointercancel', handlePointerEnd);
 
 		console.log('GalaxyCanvas initialization complete');
 	}
@@ -394,6 +442,69 @@
 		// Zooming in can make a slow fleet move visibly (start the animation);
 		// zooming out is handled by the frame callback, which stops it.
 		updateFleetAnimation();
+	}
+
+	/** A pointer event's position on the canvas, in CSS px from its top left. */
+	function canvasPoint(e: PointerEvent): Point {
+		const rect = canvasContainer.getBoundingClientRect();
+		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+	}
+
+	function handlePointerDown(e: PointerEvent) {
+		const at = canvasPoint(e);
+		lastPointerType = e.pointerType;
+		if (e.isPrimary) {
+			// A new gesture: forget fingers whose release never arrived
+			activeTouches.clear();
+			pinch = null;
+		}
+		tapTracker.down(e.pointerId, at, e.pointerType, e.isPrimary);
+		if (e.pointerType !== 'touch') return;
+		activeTouches.set(e.pointerId, at);
+		if (activeTouches.size === 2 && stage) startPinch();
+	}
+
+	/** A second finger: the stage stops following the first one and the pinch takes over. */
+	function startPinch() {
+		const [first, second] = [...activeTouches.entries()];
+		if (!first || !second) return;
+		const [idA, a] = first;
+		const [idB, b] = second;
+		stage.stopDrag();
+		stage.draggable(false);
+		cancelPendingPan();
+		stopPan();
+		pinch = {
+			view: { scale: stage.scaleX(), position: stage.position() },
+			touches: [a, b],
+			ids: [idA, idB]
+		};
+	}
+
+	function handlePointerMove(e: PointerEvent) {
+		if (!canvasContainer) return;
+		const at = canvasPoint(e);
+		tapTracker.move(e.pointerId, at);
+		if (!activeTouches.has(e.pointerId)) return;
+		activeTouches.set(e.pointerId, at);
+		if (!pinch || !stage) return;
+		const a = activeTouches.get(pinch.ids[0]);
+		const b = activeTouches.get(pinch.ids[1]);
+		if (!a || !b) return;
+		const view = pinchView(pinch.view, pinch.touches, [a, b], MIN_ZOOM, MAX_ZOOM);
+		stage.scale({ x: view.scale, y: view.scale });
+		stage.position(view.position);
+		zoomLevel = view.scale;
+		updateFleetAnimation();
+	}
+
+	function handlePointerEnd(e: PointerEvent) {
+		tapTracker.up(e.pointerId);
+		if (!activeTouches.delete(e.pointerId)) return;
+		if (activeTouches.size < 2) pinch = null;
+		// Panning comes back once every finger is up, so the one left after a pinch
+		// doesn't make the map jump.
+		if (activeTouches.size === 0 && stage && !canvasDestroyed) stage.draggable(true);
 	}
 
 	/**
@@ -772,6 +883,8 @@
 	// Handle galaxy interaction with hex-based planet selection
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-explicit-any
 	function handleStageClick(_e: any) {
+		// The release of a pan or a pinch is not a selection
+		if (!tapTracker.wasTap()) return;
 		const stagePos = stage.getPointerPosition();
 		if (!stagePos || !currentGrid) return;
 
@@ -792,6 +905,18 @@
 
 		if (planetAtHex) {
 			handlePlanetSelection(planetAtHex);
+		} else if (lastPointerType !== 'mouse') {
+			// A fingertip is wide and the hexes are small on a phone: a touch just outside a
+			// planet's hex selects the nearest planet within about half a fingertip.
+			const near = nearestWithin(
+				[...planetByHexCoords.values()].map((planet) => ({
+					planet,
+					point: planet.boundingHexMidPoint
+				})),
+				layerPos,
+				TOUCH_PLANET_RADIUS_PX / stage.scaleX()
+			);
+			if (near) handlePlanetSelection(near.planet);
 		}
 	}
 
@@ -969,27 +1094,32 @@
 </script>
 
 <!-- Wrapper container for both canvas and UI overlays -->
-<div class="galaxy-container relative h-full w-full">
+<div
+	class="galaxy-container relative h-full w-full"
+	bind:clientWidth={containerWidth}
+	bind:clientHeight={containerHeight}
+>
 	<!-- Konva canvas container -->
 	<div
 		bind:this={canvasContainer}
-		class="galaxy-canvas absolute inset-0 rounded-lg border border-cyan-500/20 bg-black"
+		class="galaxy-canvas absolute inset-0 touch-none rounded-lg border border-cyan-500/20 bg-black"
 		on:click={handleStageClick}
 		aria-label="Galaxy map - Click to interact with planets and fleets"
 	></div>
 	<!-- Zoom level indicator: bottom right, clear of the task panel at top right.
-	     In portrait the view panel covers the canvas's bottom half, so sit above it. -->
+	     In portrait the view panel covers the canvas's bottom half, so sit above it.
+	     Hidden in compact layouts, where the event log spans the bottom. -->
 	<div
-		class="pointer-events-none absolute right-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400"
+		class="compact:hidden pointer-events-none absolute right-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400"
 		style:bottom={$layoutMode === 'portrait' ? 'calc(50% + 1.5rem)' : '1rem'}
 		data-testid="zoom-indicator"
 	>
 		Zoom: {Math.round(zoomLevel * 100)}%
 	</div>
 
-	<!-- Controls hint -->
+	<!-- Controls hint: mouse only (wrong on touch), and no room for it in compact layouts -->
 	<div
-		class="pointer-events-none absolute top-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400/70"
+		class="compact:hidden touch:hidden pointer-events-none absolute top-4 z-10 rounded border border-cyan-500/30 bg-black/70 px-2 py-1 text-xs text-cyan-400/70"
 		style="left: 18rem"
 	>
 		Mouse wheel: zoom • Drag: pan

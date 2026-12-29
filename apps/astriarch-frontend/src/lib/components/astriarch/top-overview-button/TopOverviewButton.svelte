@@ -4,12 +4,15 @@
 	export let onclick: (() => void) | undefined = undefined;
 	export let disabled: boolean = false;
 	export let title: string = '';
+	/** 44px wide (compact header tap target) instead of 32px */
+	export let wide: boolean = false;
 
 	// eslint-disable-next-line @typescript-eslint/no-unused-vars
 	type $$Props = {
 		onclick?: () => void;
 		disabled?: boolean;
 		title?: string;
+		wide?: boolean;
 		class?: string;
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		[key: string]: any;
@@ -25,7 +28,7 @@
 	}
 </script>
 
-<div class="relative h-12 w-8 {$$props['class'] || ''}" {...$$restProps}>
+<div class="relative h-12 {wide ? 'w-11' : 'w-8'} {$$props['class'] || ''}" {...$$restProps}>
 	<!-- Button Content -->
 	<button
 		bind:this={buttonEl}

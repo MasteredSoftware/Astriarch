@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { clientGameModel, selectedPlanet } from '#lib/stores/gameStore.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
+	import AllocationBar from '#lib/components/astriarch/allocation-bar/AllocationBar.svelte';
+	import { stepAmount } from '#lib/components/astriarch/allocation-bar/allocationBar.ts';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import {
 		GameModel,
@@ -14,6 +16,7 @@
 	let selectedTradeType: TradeType = TradeType.BUY;
 	let selectedResourceType: TradingCenterResourceType = TradingCenterResourceType.FOOD;
 	let tradeAmount = 0;
+	const amountFor = (v: number) => Math.min(Math.round(v * maxTradeAmount), maxTradeAmount);
 	let estimatedCost = 0;
 
 	// Reactive calculations
@@ -84,20 +87,6 @@
 		}
 	}
 
-	// Function to render trade amount bars (similar to research bars)
-	function renderTradeAmountBars(currentAmount: number, maxAmount: number) {
-		const percentage = maxAmount > 0 ? currentAmount / maxAmount : 0;
-		const filledBars = Math.round(percentage * 20);
-		const bars = [];
-		for (let i = 0; i < 20; i++) {
-			bars.push(i < filledBars);
-		}
-		return bars;
-	}
-
-	// Calculate trade amount bars for the selected resource
-	$: tradeAmountBars = renderTradeAmountBars(tradeAmount, maxTradeAmount);
-
 	// Function to get resource icon type for IconImage component
 	function getResourceIcon(resourceType: TradingCenterResourceType): 'food' | 'ore' | 'iridium' {
 		switch (resourceType) {
@@ -124,12 +113,6 @@
 			default:
 				return 'bg-orange-500';
 		}
-	}
-
-	// Function to handle clicking on trade amount bars
-	function handleTradeAmountBarClick(barIndex: number) {
-		const newAmount = Math.round(((barIndex + 1) / 20) * maxTradeAmount);
-		tradeAmount = Math.min(newAmount, maxTradeAmount);
 	}
 
 	// Helper functions
@@ -249,15 +232,22 @@
 	class="relative h-full w-full overflow-y-auto bg-gradient-to-b from-slate-900/90 to-slate-800/90 backdrop-blur-md"
 >
 	<!-- Header -->
-	<div class="p-8">
-		<h1 class="font-['Orbitron'] text-3xl font-bold tracking-wider text-white">
+	<div class="compact:p-4 p-8">
+		<h1 class="compact:text-xl font-['Orbitron'] text-3xl font-bold tracking-wider text-white">
 			Trading from {currentPlanet?.name || 'Unknown'}
 		</h1>
 	</div>
 
-	<div class="flex min-h-0 flex-1 gap-8 px-8 pb-8 {$layoutMode === 'landscape' ? 'flex-col' : ''}">
+	<div
+		class="compact:flex-col compact:gap-4 compact:px-4 compact:pb-4 flex min-h-0 flex-1 gap-8 px-8 pb-8 {$layoutMode ===
+		'landscape'
+			? 'flex-col'
+			: ''}"
+	>
 		<!-- Left Panel: Resources Overview -->
-		<div class="flex flex-col {$layoutMode === 'landscape' ? 'w-full' : 'w-[364px]'}">
+		<div
+			class="compact:w-full flex flex-col {$layoutMode === 'landscape' ? 'w-full' : 'w-[364px]'}"
+		>
 			<div class="rounded bg-gradient-to-b from-white/10 to-transparent p-4 backdrop-blur-sm">
 				<h2 class="mb-4 font-['Orbitron'] text-xl font-bold tracking-wider text-white">
 					Resources overview
@@ -266,7 +256,7 @@
 				<!-- Your Stockpile -->
 				<div class="mb-4">
 					<p class="mb-2 font-['Orbitron'] text-xs text-white/80">Your Stockpile (After trade)</p>
-					<div class="flex gap-4">
+					<div class="flex flex-wrap gap-4">
 						<div class="flex items-center gap-2">
 							<IconImage type="food" size={24} />
 							<span class="font-['Orbitron'] text-base font-semibold text-white">
@@ -324,7 +314,7 @@
 				<!-- Current Prices -->
 				<div>
 					<p class="mb-2 font-['Orbitron'] text-xs text-white/80">Current Prices</p>
-					<div class="flex gap-4">
+					<div class="flex flex-wrap gap-4">
 						<div class="flex items-center gap-2">
 							<IconImage type="food" size={24} />
 							<span class="font-['Orbitron'] text-base font-semibold text-white">
@@ -369,7 +359,11 @@
 			</div>
 
 			<!-- Three Column Layout -->
-			<div class="mb-6 flex gap-8 {$layoutMode === 'landscape' ? 'flex-col' : 'flex-row'}">
+			<div
+				class="compact:flex-col compact:gap-4 mb-6 flex gap-8 {$layoutMode === 'landscape'
+					? 'flex-col'
+					: 'flex-row'}"
+			>
 				<!-- Column 1: Resource Selection -->
 				<div class="flex-1">
 					<p class="mb-4 font-['Orbitron'] text-sm text-white">
@@ -379,7 +373,7 @@
 					</p>
 
 					<!-- Resource Selection Cards -->
-					<div class="mb-8 flex gap-4">
+					<div class="compact:mb-2 compact:flex-wrap compact:gap-2 mb-8 flex gap-4">
 						<ToggleButton
 							variant="tile"
 							selected={selectedResourceType === TradingCenterResourceType.FOOD}
@@ -427,25 +421,19 @@
 						</span>
 					</div>
 
-					<!-- Clickable Trade Amount Bars (like Research view) -->
-					<div class="mb-4 flex gap-1">
-						{#each tradeAmountBars as filled, index (index)}
-							<div
-								class="h-12 w-4 cursor-pointer rounded-sm transition-colors {filled
-									? `${getResourceColor(selectedResourceType)} shadow-sm shadow-white/25`
-									: 'bg-white/10 hover:bg-white/20'}"
-								on:click={() => handleTradeAmountBarClick(index)}
-								on:keydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										handleTradeAmountBarClick(index);
-									}
-								}}
-								role="button"
-								tabindex="0"
-							></div>
-						{/each}
-					</div>
+					<!-- Trade amount: one slider (tap or drag a segment, arrow keys) -->
+					<AllocationBar
+						class="mb-4"
+						label="Amount of {getResourceName(selectedResourceType).toLowerCase()}"
+						value={maxTradeAmount > 0 ? tradeAmount / maxTradeAmount : 0}
+						filledClass="{getResourceColor(selectedResourceType)} shadow-sm shadow-white/25"
+						emptyClass="bg-white/10 hover:bg-white/20"
+						glow={false}
+						onchange={(v) => (tradeAmount = amountFor(v))}
+						step={(d) =>
+							maxTradeAmount > 0 ? stepAmount(tradeAmount, maxTradeAmount, d) / maxTradeAmount : 0}
+						valueText={(v) => `${amountFor(v)} of ${maxTradeAmount}`}
+					/>
 
 					<!-- Amount indicators -->
 					<div class="mb-4 flex justify-between text-xs text-white/60">
@@ -465,7 +453,7 @@
 			</div>
 
 			<!-- Submit Trade Button -->
-			<div class="flex flex-row justify-end gap-4">
+			<div class="compact:flex-wrap flex flex-row justify-end gap-4">
 				<div class="flex-1">
 					<!-- Submitted Trades List (if any) -->
 					{#if tradingCenter?.mainPlayerTrades && tradingCenter.mainPlayerTrades.length > 0}

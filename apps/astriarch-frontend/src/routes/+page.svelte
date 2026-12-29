@@ -20,7 +20,8 @@
 
 	import { currentView, navigationActions, type GameView } from '#lib/stores/navigationStore.ts';
 	import { audioActions, currentAudioPhase } from '#lib/stores/audioStore.ts';
-	import { layoutMode } from '#lib/stores/layoutStore.ts';
+	import { layout, layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import CompactTopOverview from '#lib/components/astriarch/top-overview/CompactTopOverview.svelte';
 
 	import {
 		TopOverview,
@@ -29,8 +30,7 @@
 		Text
 	} from '#lib/components/astriarch/index.ts';
 	import NotificationItem from '#lib/components/astriarch/notification/NotificationItem.svelte';
-	import TaskNotificationPanel from '#lib/components/astriarch/notification/TaskNotificationPanel.svelte';
-	import EventLog from '#lib/components/astriarch/notification/EventLog.svelte';
+	import CanvasOverlays from '#lib/components/galaxy/CanvasOverlays.svelte';
 	import { selectToasts } from '#lib/components/astriarch/notification/eventLog.ts';
 	import { Logo } from '#lib/components/atoms/index.ts';
 
@@ -40,7 +40,6 @@
 	import ResearchLabView from '#lib/components/game-views/ResearchLabView.svelte';
 	import TradingCenterView from '#lib/components/game-views/TradingCenterView.svelte';
 	import ActivityView from '#lib/components/game-views/ActivityView.svelte';
-	import PlanetInfoPanel from '#lib/components/game-views/PlanetInfoPanel.svelte';
 	import GameOverModal from '#lib/components/game/GameOverModal.svelte';
 	import GamePausedModal from '#lib/components/game/GamePausedModal.svelte';
 	import PlayerEliminatedModal from '#lib/components/modals/PlayerEliminatedModal.svelte';
@@ -63,6 +62,15 @@
 	const gameStarted = $derived($clientGameModel !== null);
 	const inGameView = $derived(gameStarted && multiplayerState?.currentView === 'game');
 	const toasts = $derived(selectToasts($notifications, inGameView));
+	const lobbyToastsOnTop = $derived($layout.compact && !inGameView);
+
+	// In a game, pinch and double-tap act on the map (or nothing), not the page: page zoom
+	// broke the layout on phones. See app.css [data-in-game]. Outside a game the page still zooms.
+	$effect(() => {
+		if (!browser) return;
+		document.documentElement.toggleAttribute('data-in-game', inGameView);
+		return () => document.documentElement.removeAttribute('data-in-game');
+	});
 
 	$effect(() => {
 		if (browser && !GalaxyCanvas) {
@@ -330,7 +338,7 @@
 	/>
 </svelte:head>
 
-<main class="min-h-screen bg-gradient-to-b from-slate-900 via-slate-800 to-black text-white">
+<main class="min-h-dvh bg-gradient-to-b from-slate-900 via-slate-800 to-black text-white">
 	<!-- Space Background Effect -->
 	<div class="fixed inset-0 opacity-20">
 		<div
@@ -345,42 +353,56 @@
 	</div>
 
 	<!-- Top HUD -->
-	<header class="relative z-100 p-2">
-		<div class="flex items-center justify-between">
-			<div class="flex items-center space-x-4">
-				{#if gameStarted}
-					<Logo size="lg" variant="primary" />
+	{#if gameStarted && !$layout.fullHeader}
+		<!-- One line, fixed height (layoutRules HEADER_HEIGHT_COMPACT): phones, tablets, narrow windows -->
+		<header class="relative z-100">
+			<CompactTopOverview
+				resourceData={$resourceData}
+				population={$population}
+				stardate={$gameTime.stardate}
+				isRunning={$isGameRunning}
+				onExitGame={handleExitGame}
+			/>
+		</header>
+	{:else}
+		<!-- overflow-x-clip: the bar's button frames reach 1303px; without it a 1280px window scrolls sideways -->
+		<header class="relative z-100 overflow-x-clip p-2">
+			<div class="flex items-center justify-between">
+				<div class="flex items-center space-x-4">
+					{#if gameStarted}
+						<Logo size="lg" variant="primary" />
 
-					<!-- Game time info - only show when game is started -->
-					<div class="flex flex-col items-center">
-						<Text style="font-size: 14px; color: #94A3B8; margin-left: 16px;">
-							Stardate {$gameTime.stardate}
+						<!-- Game time info - only show when game is started -->
+						<div class="flex flex-col items-center">
+							<Text style="font-size: 14px; color: #94A3B8; margin-left: 16px;">
+								Stardate {$gameTime.stardate}
+							</Text>
+						</div>
+						<!-- Resource Overview -->
+						<div class="flex justify-center">
+							<TopOverview
+								resourceData={$resourceData}
+								population={$population}
+								onExitGame={handleExitGame}
+							/>
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex items-center space-x-4">
+					{#if gameStarted}
+						<Text
+							style="font-size: 12px; color: {$isGameRunning
+								? '#10B981'
+								: '#EF4444'}; margin-left: 8px;"
+						>
+							{$isGameRunning ? '● RUNNING' : '⏸ PAUSED'}
 						</Text>
-					</div>
-					<!-- Resource Overview -->
-					<div class="flex justify-center">
-						<TopOverview
-							resourceData={$resourceData}
-							population={$population}
-							onExitGame={handleExitGame}
-						/>
-					</div>
-				{/if}
+					{/if}
+				</div>
 			</div>
-
-			<div class="flex items-center space-x-4">
-				{#if gameStarted}
-					<Text
-						style="font-size: 12px; color: {$isGameRunning
-							? '#10B981'
-							: '#EF4444'}; margin-left: 8px;"
-					>
-						{$isGameRunning ? '● RUNNING' : '⏸ PAUSED'}
-					</Text>
-				{/if}
-			</div>
-		</div>
-	</header>
+		</header>
+	{/if}
 
 	<!-- Main Game Area -->
 	<div class="relative z-10 flex-1">
@@ -389,7 +411,7 @@
 			<!-- The viewport less the header (p-2 above): the lobby fits the window instead of scrolling the page -->
 			<div class="flex h-[calc(100dvh-1rem)] flex-col" data-testid="view-lobby">
 				<div class="flex flex-row gap-4">
-					<Logo size="lg" variant="primary" />
+					<Logo size={$layout.compact ? 'md' : 'lg'} variant="primary" />
 				</div>
 				<div class="flex min-h-0 flex-1 flex-col">
 					<LobbyView />
@@ -399,7 +421,7 @@
 			<!-- Game View -->
 			{#if $layoutMode === 'landscape'}
 				<!-- Landscape Layout: Right sidebar with navigation -->
-				<div class="flex h-[calc(100vh-80px)] flex-row" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-var(--header-height))] flex-row" data-testid="view-game">
 					<!-- Galaxy Canvas - Full width left side -->
 					<div class="relative flex-1 overflow-hidden rounded-l-lg">
 						<div class="absolute inset-0">
@@ -408,26 +430,16 @@
 							{/if}
 						</div>
 
-						<!-- Info Panel - Top Left -->
-						<div
-							class="absolute top-4 left-4 z-20 max-h-80 max-w-48 overflow-y-auto rounded-lg border border-cyan-500/30 bg-black/80 backdrop-blur-sm"
-						>
-							<PlanetInfoPanel />
-						</div>
-
-						<!-- Task Notifications Panel - Top Right of canvas (not overlapping sidebar) -->
-						<div class="absolute top-4 right-4 z-20">
-							<TaskNotificationPanel />
-						</div>
-
-						<!-- Event Log - Bottom Left of canvas -->
-						<div class="absolute bottom-4 left-4 z-20 max-w-[calc(100%-2rem)]">
-							<EventLog />
-						</div>
+						<!-- Planet card, task notifications, event log -->
+						<CanvasOverlays />
 					</div>
 
 					<!-- Right Sidebar with Navigation and View Panel -->
-					<div class="flex w-[600px] flex-shrink-0 flex-col">
+					<div
+						class="flex flex-shrink-0 flex-col"
+						style:width="{$layoutDimensions.sidebarWidth}px"
+						data-testid="game-sidebar"
+					>
 						<!-- Navigation Controller (Vertical) -->
 						<div class="flex-shrink-0">
 							<NavigationController
@@ -457,7 +469,7 @@
 				</div>
 			{:else}
 				<!-- Portrait Layout: Bottom panels with navigation -->
-				<div class="flex h-[calc(100vh-80px)] flex-col" data-testid="view-game">
+				<div class="flex h-[calc(100dvh-var(--header-height))] flex-col" data-testid="view-game">
 					<!-- Central Game Content Area with Galaxy Canvas as background -->
 					<div class="relative mx-4 flex-1 overflow-hidden rounded-lg">
 						<!-- Galaxy Canvas - Always visible as background (client-side only) -->
@@ -467,26 +479,8 @@
 							{/if}
 						</div>
 
-						<!-- Info Panel - Top Left -->
-						<div
-							class="absolute top-4 left-4 z-20 max-h-80 max-w-48 overflow-y-auto rounded-lg border border-cyan-500/30 bg-black/80 backdrop-blur-sm"
-						>
-							<PlanetInfoPanel />
-						</div>
-
-						<!-- Task Notifications Panel - Top Right -->
-						<div class="absolute top-4 right-4 z-20">
-							<TaskNotificationPanel />
-						</div>
-
-						<!-- Event Log - just above the bottom-half view panel -->
-						<div
-							class="absolute left-4 z-20 max-w-[calc(100%-2rem)]"
-							style="bottom: calc(50% + 1.5rem);"
-						>
-							<!-- Collapsed by default: the canvas is only half the screen here -->
-							<EventLog defaultCollapsed />
-						</div>
+						<!-- Planet card, task notifications, event log (above the bottom-half view panel) -->
+						<CanvasOverlays portrait />
 
 						<!-- Overlay Panels for different views -->
 						{#if $currentView === 'fleet'}
@@ -584,12 +578,15 @@
 
 	<!-- Toasts: errors in a game, everything elsewhere -->
 	{#if toasts.length > 0}
+		<!-- Compact, outside a game: at the top, clear of the pinned Start Game / Join actions -->
 		<div
+			data-testid="toasts"
 			class="fixed z-20 max-w-sm space-y-2"
 			class:right-4={$layoutMode === 'portrait' || !inGameView}
-			class:bottom-4={true}
+			class:bottom-4={!lobbyToastsOnTop}
+			class:top-2={lobbyToastsOnTop}
 			style={$layoutMode === 'landscape' && inGameView
-				? `right: calc(600px + 1rem); bottom: 1rem;`
+				? `right: calc(${$layoutDimensions.sidebarWidth}px + 1rem); bottom: 1rem;`
 				: undefined}
 		>
 			{#each toasts as notification (notification.id)}

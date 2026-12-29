@@ -172,16 +172,16 @@
 {#if entries.length > 0}
 	<div
 		data-testid="event-log"
-		class="event-log w-80 max-w-full rounded-lg border border-cyan-500/30 bg-black/75 text-xs"
+		class="event-log compact:w-full w-80 max-w-full rounded-lg border border-cyan-500/30 bg-black/75 text-xs"
 	>
-		<div class="flex items-center gap-2 border-b border-cyan-500/20 px-2 py-1">
+		<div class="touch:py-0 flex items-center gap-2 border-b border-cyan-500/20 px-2 py-1">
 			<span class="font-['Orbitron'] text-[10px] tracking-[1px] text-cyan-400 uppercase"
 				>Events</span
 			>
 			<ChipButton
 				variant="ghost"
 				size="xs"
-				class="ml-auto"
+				class="touch:min-h-11 touch:px-3 ml-auto"
 				onclick={() => navigationActions.setView('activity')}
 			>
 				See all ›
@@ -189,6 +189,7 @@
 			<IconButton
 				data-testid="event-log-toggle"
 				size="xs"
+				class="touch:min-h-11 touch:min-w-11 touch:text-sm!"
 				aria-expanded={!collapsed}
 				label={collapsed ? 'Show event log' : 'Hide event log'}
 				onclick={toggleCollapsed}
@@ -207,7 +208,7 @@
 							<RowButton
 								data-testid="event-log-entry"
 								data-planet-id={newest.planetId}
-								class="group block truncate px-2 py-1 leading-5"
+								class="group touch:py-3 block truncate px-2 py-1 leading-5"
 								disabled={!isClickableEntry(newest)}
 								title={newest.message}
 								onclick={() => handleEntryClick(newest)}
@@ -223,7 +224,7 @@
 				<ul
 					bind:this={scroller}
 					onscroll={handleScroll}
-					class="max-h-28 overflow-y-auto py-0.5"
+					class="touch:max-h-36 max-h-28 overflow-y-auto py-0.5"
 					aria-live="polite"
 				>
 					{#each entries as entry (entry.id)}
@@ -231,7 +232,7 @@
 							<RowButton
 								data-testid="event-log-entry"
 								data-planet-id={entry.planetId}
-								class="group block truncate px-2 leading-5"
+								class="group touch:py-3 block truncate px-2 leading-5"
 								disabled={!isClickableEntry(entry)}
 								title={entry.message}
 								onclick={() => handleEntryClick(entry)}

@@ -24,7 +24,37 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Layout variants driven by layoutRules.ts (data attributes set on <html> by +layout.svelte).
+   Use these instead of one-off max-width media queries, so layout and CSS agree:
+   compact:            phone-sized viewport, either layout
+   layout-landscape:   sidebar on the right
+   layout-portrait:    panel at the bottom with the bottom nav
+   (Tailwind's own landscape:/portrait: are raw orientation media queries.) */
+@custom-variant compact (&:where([data-compact] *));
+@custom-variant layout-landscape (&:where([data-layout='landscape'] *));
+@custom-variant layout-portrait (&:where([data-layout='portrait'] *));
+/* touch: tap-target sizing (44px). Compact layouts, or any touch-first device such as an
+   iPad in landscape (not compact). Mouse desktops are unchanged. Use compact: for layout. */
+@custom-variant touch {
+	&:where([data-compact] *) {
+		@slot;
+	}
+	@media (pointer: coarse) {
+		@slot;
+	}
+}
+
+/* Compact: dialogs (z-50) go above the game header and nav (z-100). On desktop they
+   don't overlap, and the desktop baselines keep the header undimmed. */
+[data-compact] [data-slot='dialog-overlay'],
+[data-compact] [data-slot='dialog-content'] {
+	z-index: 150;
+}
+
 :root {
+	/* Set from layoutRules.ts by +layout.svelte; these are the full-layout defaults */
+	--header-height: 80px;
+	--sidebar-width: 600px;
 	--radius: 0.625rem;
 	--background: oklch(1 0 0);
 	--foreground: oklch(0.13 0.028 261.692);
@@ -213,4 +243,18 @@
 		scrollbar-width: thin;
 		scrollbar-color: rgb(6 182 212 / 0.4) transparent;
 	}
+}
+
+/* Dev only: the type checker's overlay element sits after <main> as an inline box, and its
+   line box made the page 1px taller than the viewport (scrollable by that pixel). Its panel
+   is drawn in its own shadow DOM, so taking the host out of the flow changes nothing else. */
+vite-plugin-checker-overlay {
+	position: fixed;
+}
+
+/* In a game (set by routes/+page.svelte): no page pinch-zoom or double-tap zoom, which
+   resized the whole layout on phones. Scrolling still works, and the galaxy canvas
+   (touch-action: none) handles its own pinch. */
+html[data-in-game] {
+	touch-action: pan-x pan-y;
 }

@@ -7,6 +7,7 @@
 		ToggleButton
 	} from '#lib/components/astriarch/index.ts';
 	import { layoutMode } from '#lib/stores/layoutStore.ts';
+	import AllocationBar from '#lib/components/astriarch/allocation-bar/AllocationBar.svelte';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import {
 		ResearchType,
@@ -197,19 +198,6 @@
 		return returnVal;
 	});
 
-	// eslint-disable-next-line @typescript-eslint/no-unused-vars
-	function renderResourceBar(percentage: number, _color: string) {
-		const filledBars = Math.round(percentage * 20);
-		const bars = [];
-		for (let i = 0; i < 20; i++) {
-			bars.push(i < filledBars);
-		}
-		return bars;
-	}
-
-	const energyBars = $derived(renderResourceBar(energyPercent, '#e2c631'));
-	const researchBars = $derived(renderResourceBar(currentResearchPercent, '#00ffa3'));
-
 	// Function to get the appropriate icon for a research type
 	function getResearchIcon(researchType: ResearchType): IconImageType {
 		// Find in improvements
@@ -328,26 +316,22 @@
 	function handleDisadvantageSelection(shipType: string) {
 		disadvantageAgainst = shipType;
 	}
-
-	// Handle clicking on resource bars
-	function handleBarClick(barIndex: number, isResearchBar: boolean) {
-		const newPercent = (barIndex + 1) / 20; // +1 to make it 1-20 range, then divide by 20
-		if (isResearchBar) {
-			adjustResearchPercent(newPercent);
-		} else {
-			// Energy bar - set research to complement of energy
-			adjustResearchPercent(1 - newPercent);
-		}
-	}
 </script>
 
 <!-- Horizontal layout similar to Planet View -->
 <div
 	class="relative h-full w-full overflow-y-auto bg-gradient-to-b from-slate-900/90 to-slate-800/90 backdrop-blur-md"
 >
-	<div class="flex min-h-0 flex-1 gap-8 p-8 {$layoutMode === 'landscape' ? 'flex-col' : ''}">
+	<div
+		class="compact:flex-col compact:gap-4 compact:p-4 flex min-h-0 flex-1 gap-8 p-8 {$layoutMode ===
+		'landscape'
+			? 'flex-col'
+			: ''}"
+	>
 		<!-- Left Section: Allocated Resources -->
-		<div class="flex flex-col {$layoutMode === 'landscape' ? 'w-full' : 'w-[364px]'}">
+		<div
+			class="compact:w-full flex flex-col {$layoutMode === 'landscape' ? 'w-full' : 'w-[364px]'}"
+		>
 			<div class="rounded bg-gradient-to-b from-white/10 to-transparent p-4 backdrop-blur-sm">
 				<h2 class="mb-4 font-['Orbitron'] text-xl font-bold tracking-wider text-white">
 					Allocated resources
@@ -365,24 +349,14 @@
 						</span>
 					</div>
 
-					<div class="ml-9 flex gap-1">
-						{#each energyBars as filled, index (index)}
-							<div
-								class="h-12 w-4 cursor-pointer rounded-sm {filled
-									? 'shadow-glow-white bg-yellow-500'
-									: 'bg-white/10'} transition-colors hover:bg-yellow-400"
-								on:click={() => handleBarClick(index, false)}
-								on:keydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										handleBarClick(index, false);
-									}
-								}}
-								role="button"
-								tabindex="0"
-							></div>
-						{/each}
-					</div>
+					<AllocationBar
+						class="compact:ml-0 ml-9"
+						label="Energy allocation"
+						value={energyPercent}
+						filledClass="bg-yellow-500"
+						hoverClass="hover:bg-yellow-400"
+						onchange={(v) => adjustResearchPercent(1 - v)}
+					/>
 				</div>
 
 				<!-- Research Bar -->
@@ -397,24 +371,14 @@
 						</span>
 					</div>
 
-					<div class="ml-9 flex gap-1">
-						{#each researchBars as filled, index (index)}
-							<div
-								class="h-12 w-4 cursor-pointer rounded-sm {filled
-									? 'shadow-glow-white bg-green-500'
-									: 'bg-white/10'} transition-colors hover:bg-green-400"
-								on:click={() => handleBarClick(index, true)}
-								on:keydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										handleBarClick(index, true);
-									}
-								}}
-								role="button"
-								tabindex="0"
-							></div>
-						{/each}
-					</div>
+					<AllocationBar
+						class="compact:ml-0 ml-9"
+						label="Research allocation"
+						value={currentResearchPercent}
+						filledClass="bg-green-500"
+						hoverClass="hover:bg-green-400"
+						onchange={(v) => adjustResearchPercent(v)}
+					/>
 				</div>
 			</div>
 		</div>
@@ -426,9 +390,10 @@
 					Research improvements
 				</h2>
 				<div class="flex {$layoutMode === 'landscape' ? 'flex-col' : ''}">
-					<div class="flex h-55">
+					<!-- Compact: the three tile groups wrap instead of overflowing -->
+					<div class="compact:h-auto compact:flex-wrap compact:gap-x-8 compact:gap-y-4 flex h-55">
 						<!-- Create Ships Column -->
-						<div class="mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Create Ships</p>
 
 							<div class="grid grid-cols-2 gap-2">
@@ -464,7 +429,7 @@
 						</div>
 
 						<!-- Ships Column -->
-						<div class="mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Ships</p>
 
 							<div class="grid grid-cols-1 gap-2">
@@ -494,7 +459,7 @@
 						</div>
 
 						<!-- Buildings -->
-						<div class="mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Buildings</p>
 
 							<div class="grid grid-cols-2 gap-2">
@@ -523,7 +488,7 @@
 							</div>
 						</div>
 					</div>
-					<div class="flex h-40">
+					<div class="compact:mt-4 compact:h-auto flex h-40">
 						<!-- Conditional Right Section -->
 						<div class="flex flex-1 flex-col">
 							{#if selectedCustomShipType && !isCustomShipResearch}
@@ -534,8 +499,8 @@
 											?.name} Research
 									</Text>
 
-									<div class="flex">
-										<div class="mr-4 flex-1">
+									<div class="compact:flex-col compact:gap-4 flex">
+										<div class="compact:mr-0 mr-4 flex-1">
 											<Text class="astriarch-body-14-semibold" style="margin-bottom: 16px;">
 												Advantage against
 											</Text>
@@ -647,9 +612,3 @@
 		</div>
 	</div>
 </div>
-
-<style>
-	.shadow-glow-white {
-		box-shadow: 0px 0px 14px rgba(255, 255, 255, 0.24);
-	}
-</style>

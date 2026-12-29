@@ -8,6 +8,8 @@ This directory contains end-to-end tests that run the real frontend in a browser
 - `helpers/` reusable domain helpers (lobby setup, game options, in-game assertions)
 - `scenarios/` top-level test scenarios
 - `perf/` performance benchmark, separate from the e2e suite with its own config (see [perf/README.md](perf/README.md))
+- `visual/` desktop visual baselines (`toHaveScreenshot`), run only by `test:visual` (see below)
+- `audit/` device layout audit (phone and tablet profiles), run only by `test:audit` (see below)
 - `global-setup.ts` suite-level cleanup before tests
 - `global-teardown.ts` suite-level cleanup after tests
 
@@ -18,6 +20,27 @@ From repo root:
 - `pnpm --filter astriarch-frontend test:e2e`
 - `pnpm --filter astriarch-frontend test:e2e:headed`
 - `pnpm --filter astriarch-frontend test:e2e:ui`
+- `pnpm --filter astriarch-frontend test:visual` (desktop visual baselines; add `--update-snapshots` after a deliberate visual change)
+- `pnpm --filter astriarch-frontend test:audit` (device layout audit, then `audit-results/REPORT.md`)
+
+`test:e2e` runs only the `chromium` project, so the visual and audit projects stay out of CI.
+
+## Visual Baselines
+
+Both suites walk the same screens with `helpers/screenWalk.ts` (`walkScreens`). `visual/desktop-baselines.spec.ts` screenshots every main screen at 1280×720 and 1920×1080 (projects `visual-desktop-1280` and `visual-desktop-1920`) and compares them with `visual/__screenshots__/<project>/<name>-<platform>.png`. It guards the desktop layout during the mobile/tablet work in [docs/plan_mobile_responsive.md](../../../docs/plan_mobile_responsive.md).
+
+To keep the screenshots repeatable, it:
+
+- pins the galaxy seed
+- replaces `Math.random` with a seeded PRNG (background stars)
+- stubs `/api/highscores` with a fixed leaderboard
+- rewrites the lobby's game list (LIST_GAMES / GAME_LIST_UPDATED, via `routeWebSocket`) to a fixed list, keeping the walk's own game
+- pins the locale and time zone (the projects' `use`)
+- plays at the slowest speed, taking every in-game shot in the first cycle
+- pauses the browser clock (`page.clock`) once the game view is up, then steps it by fixed amounts
+- masks wall-clock times, the stardate and the accruing decimal resource amounts
+
+Baselines exist only for macOS (`darwin`). Font rendering differs on Linux, so CI would need its own baselines, generated in the CI image.
 
 ## Fixture Model
 
@@ -209,3 +232,15 @@ The scenarios rely on these stable selectors:
 - `event-log` (the in-game event log), with `event-log-entry` (with `data-planet-id` when the event names a planet), `event-log-toggle` (collapse/expand) and `event-log-new` (the "N new" pill shown while scrolled up)
 
 When changing UI components, preserve these ids or update helpers/scenarios in the same change.
+
+## Device Audit
+
+`audit/device-audit.spec.ts` runs the same walk on each `audit-*` project (iPhone SE, iPhone 15 portrait and landscape, Pixel 7, iPad Mini portrait and landscape, iPad Pro 11 landscape, Desktop 1280; device profiles in Chromium). On each screen it saves a screenshot and runs `audit/checks.ts` in the page:
+
+- page overflow
+- interactive elements that are clipped, can't be scrolled to, or are covered
+- tap targets under 44px
+- text under 12px
+- the galaxy canvas's share of the viewport
+
+A walk step that fails on a device (for example a tab that is off screen) is recorded with Playwright's reason, and the walk goes on. Nothing is asserted. Output goes to `audit-results/` (gitignored): `<project>.json`, `<project>/<screen>.png`, and `REPORT.md` from `audit/report.mjs`, which groups findings by component across devices. Findings and plans are tracked in [docs/plan_mobile_responsive.md](../../../docs/plan_mobile_responsive.md).

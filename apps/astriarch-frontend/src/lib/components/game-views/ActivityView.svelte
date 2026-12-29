@@ -321,20 +321,26 @@
 	<div class="absolute inset-0 bg-gradient-to-b from-white/10 to-slate-800/0 opacity-20"></div>
 
 	<!-- Main content container -->
-	<div class="relative z-10 flex h-full {$layoutMode === 'landscape' ? 'flex-col' : ''}">
+	<!-- Compact: feed and chat stack, and the whole view scrolls (the chat was off-screen) -->
+	<div
+		class="compact:flex-col compact:overflow-y-auto relative z-10 flex h-full {$layoutMode ===
+		'landscape'
+			? 'flex-col'
+			: ''}"
+	>
 		<!-- Left Panel - Activity Feed -->
-		<div class="flex flex-1 flex-col">
+		<div class="compact:flex-none flex flex-1 flex-col">
 			<!-- Header -->
-			<div class="p-8 pb-4">
+			<div class="compact:p-4 compact:pb-2 p-8 pb-4">
 				<h1
-					class="font-['Orbitron'] text-[32px] leading-[40px] font-bold tracking-[0.64px] text-white"
+					class="compact:text-xl compact:leading-7 font-['Orbitron'] text-[32px] leading-[40px] font-bold tracking-[0.64px] text-white"
 				>
 					Activity Center
 				</h1>
 			</div>
 
 			<!-- Tab Controller -->
-			<div class="mb-4 px-8">
+			<div class="compact:px-4 mb-4 px-8">
 				<TabController {tabs} size="md">
 					<!-- Activity Feed Content -->
 					<div class="flex-1 overflow-y-auto">
@@ -518,7 +524,12 @@
 		</div>
 
 		<!-- Right Panel - Chat -->
-		<div class="relative h-full {$layoutMode === 'landscape' ? 'w-full' : 'w-[554px]'}">
+		<div
+			class="compact:h-80 compact:w-full compact:flex-none relative h-full {$layoutMode ===
+			'landscape'
+				? 'w-full'
+				: 'w-[554px]'}"
+		>
 			<!-- Chat background -->
 			<div
 				class="absolute inset-0 bg-gradient-to-b from-white/10 to-slate-800/0 opacity-50 backdrop-blur-[6px]"
@@ -558,8 +569,8 @@
 				</div>
 
 				<!-- Chat input -->
-				<div class="flex gap-2">
-					<div class="relative flex-1">
+				<div class="compact:flex-col flex gap-2">
+					<div class="compact:flex-none relative min-w-0 flex-1">
 						<input
 							bind:value={chatMessage}
 							onkeypress={handleKeyPress}

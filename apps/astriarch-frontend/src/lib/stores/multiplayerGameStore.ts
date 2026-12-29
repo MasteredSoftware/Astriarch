@@ -240,7 +240,15 @@ function createMultiplayerGameStore() {
 				clientEvent,
 				conflictData
 			};
-			notifications.update((prev) => [...prev, newNotification]);
+			// A repeat replaces the earlier copy, so the same message toasts once (each change on
+			// the game options screen sends "Game options updated"). The activity log still gets
+			// every arrival: it records new ids.
+			notifications.update((prev) => [
+				...prev.filter(
+					(n) => n.type !== newNotification.type || n.message !== newNotification.message
+				),
+				newNotification
+			]);
 
 			// Set up auto-removal timer if enabled
 			if (newNotification.duration) {

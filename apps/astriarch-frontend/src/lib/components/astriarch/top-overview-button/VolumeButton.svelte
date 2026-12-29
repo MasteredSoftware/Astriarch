@@ -6,12 +6,14 @@
 
 	interface Props {
 		disabled?: boolean;
+		/** Compact header: 44px button, popup aligned to the button's right edge */
+		compact?: boolean;
 		class?: string;
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		[key: string]: any;
 	}
 
-	let { disabled = false, class: className, ...restProps }: Props = $props();
+	let { disabled = false, compact = false, class: className, ...restProps }: Props = $props();
 
 	let showAudioControls = $state(false);
 	let buttonElement: HTMLElement;
@@ -41,6 +43,7 @@
 	<TopOverviewButton
 		onclick={handleVolumeClick}
 		{disabled}
+		wide={compact}
 		title={$audioStatus.muted ? 'Unmute Audio' : 'Mute Audio'}
 	>
 		<IconImage
@@ -52,7 +55,7 @@
 
 	<!-- AudioControls Popup -->
 	{#if showAudioControls}
-		<div class="absolute left-0 z-50">
+		<div class="absolute z-50 {compact ? 'right-0' : 'left-0'}">
 			<AudioControls showVolumeSlider={true} compact={false} position="top-left" />
 		</div>
 	{/if}

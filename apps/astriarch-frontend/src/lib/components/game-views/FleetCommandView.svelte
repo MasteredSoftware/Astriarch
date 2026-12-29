@@ -242,22 +242,29 @@
 <div
 	data-testid="view-fleet-command"
 	data-selected-planet-id={currentSelectedPlanet?.id ?? ''}
-	class="relative h-full w-full bg-gradient-to-b from-[#1B1F25] to-[#0a0d12] font-['Orbitron'] text-white"
+	class="compact:overflow-y-auto relative h-full w-full bg-gradient-to-b from-[#1B1F25] to-[#0a0d12] font-['Orbitron'] text-white"
 >
 	<!-- Header -->
-	<div class="flex items-center justify-between p-8 pb-0">
+	<!-- Compact: title, prompt and buttons stack, and the whole view scrolls -->
+	<div
+		class="compact:flex-wrap compact:gap-3 compact:p-4 compact:pb-0 flex items-center justify-between p-8 pb-0"
+	>
 		<div>
-			<h1 class="text-[32px] leading-[40px] font-bold tracking-[0.64px] text-white">
+			<h1
+				class="compact:text-xl compact:leading-7 text-[32px] leading-[40px] font-bold tracking-[0.64px] text-white"
+			>
 				{currentSelectedPlanet ? `Send ships from ${currentSelectedPlanet.name}` : 'Send ships'}
 			</h1>
-			<p class="mt-2 text-[14px] leading-[28px] tracking-[0.14px] text-white/75 opacity-80">
+			<p
+				class="compact:mt-0 mt-2 text-[14px] leading-[28px] tracking-[0.14px] text-white/75 opacity-80"
+			>
 				Select ships to explore or attack
 			</p>
 		</div>
 
 		<!-- Destination Selection Status -->
 		{#if currentSelectedPlanet}
-			<div class="px-4">
+			<div class="compact:w-full compact:px-0 px-4">
 				{#if $fleetCommandStore.destinationPlanetId}
 					<!-- Destination Selected -->
 					<div class="rounded border border-green-500/40 bg-green-600/20 p-4">
@@ -326,7 +333,11 @@
 
 		<!-- Action Buttons -->
 		{#if currentSelectedPlanet}
-			<div class={$layoutMode === 'landscape' ? 'flex flex-col gap-3' : 'flex gap-3'}>
+			<div
+				class="{$layoutMode === 'landscape'
+					? 'flex flex-col gap-3'
+					: 'flex gap-3'} compact:w-full compact:flex-row compact:flex-wrap"
+			>
 				<!-- Waypoint Buttons - only show when planet and destination are selected -->
 				<!-- Not C, E, F, R or T: the main tabs take those first (Activity is C) -->
 				{#if currentSelectedPlanet?.waypointBoundingHexMidPoint}
@@ -375,7 +386,7 @@
 
 	<!-- Planet Selector -->
 	{#if planetList.length > 1}
-		<div class="mb-4 px-8">
+		<div class="compact:mt-3 compact:px-4 mb-4 px-8">
 			<PlanetSelector
 				planets={planetList}
 				selectedPlanetId={$selectedPlanetId}
@@ -403,12 +414,15 @@
 		</div>
 	{:else}
 		<!-- Ship Type Tabs -->
-		<div class="relative mb-6 px-8">
-			<div class="flex h-[35px] items-end">
+		<div class="compact:mt-3 compact:mb-3 compact:px-4 relative mb-6 px-8">
+			<!-- Compact: 44px tabs sized to their labels, scrolling sideways -->
+			<div
+				class="compact:h-11 compact:overflow-x-auto compact:[scrollbar-width:none] flex h-[35px] items-end"
+			>
 				{#each shipTypeTabs as tab (tab.type)}
 					<ToggleButton
 						variant="underline"
-						class="mr-1 w-[200px]"
+						class="touch:h-11! compact:w-auto compact:shrink-0 compact:px-3 mr-1 w-[200px]"
 						selected={selectedShipType === tab.type}
 						onclick={() => {
 							selectedShipType = tab.type;
@@ -416,7 +430,7 @@
 						}}
 					>
 						<span
-							class="text-[14px] font-extrabold tracking-[2px] uppercase {selectedShipType ===
+							class="compact:text-xs compact:tracking-[1px] text-[14px] font-extrabold tracking-[2px] uppercase {selectedShipType ===
 							tab.type
 								? 'text-white'
 								: 'text-white/70'}"
@@ -431,7 +445,11 @@
 		</div>
 
 		<!-- Ships Grid -->
-		<div class="px-8 pb-8 {$layoutMode === 'landscape' ? 'max-h-[60vh] overflow-y-auto' : ''}">
+		<div
+			class="compact:max-h-none compact:px-4 px-8 pb-8 {$layoutMode === 'landscape'
+				? 'max-h-[60vh] overflow-y-auto'
+				: ''}"
+		>
 			{#if ships.length === 0}
 				<div class="flex h-32 items-center justify-center text-white/60">
 					{#if selectedShipType === 'all'}

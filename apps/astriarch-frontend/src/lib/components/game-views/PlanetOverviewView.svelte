@@ -475,12 +475,14 @@
 		<div class="flex-shrink-0 border-b border-cyan-500/20 bg-slate-800/50 p-3">
 			<div
 				id="selected-planet-header"
-				class="flex {$layoutMode === 'landscape'
+				class="compact:flex-col compact:items-start compact:gap-2 flex {$layoutMode === 'landscape'
 					? 'flex-col gap-2'
 					: 'items-center justify-between gap-6'}"
 			>
 				<!-- Row 1: Planet Name & Info -->
-				<div class="flex items-center space-x-4">
+				<div
+					class="compact:flex-wrap compact:gap-x-4 compact:gap-y-1 compact:space-x-0 flex items-center space-x-4"
+				>
 					<h2 class="text-astriarch-headline-24 text-astriarch-primary">
 						{$selectedPlanet.name}
 					</h2>
@@ -494,7 +496,7 @@
 							onSelectPlanet={(planetId) => selectPlanet(planetList.find((p) => p.id === planetId))}
 						/>
 					{/if}
-					<div class="text-xs text-slate-400">
+					<div class="text-xs whitespace-nowrap text-slate-400">
 						{#if isFullPlanetData($selectedPlanet)}
 							Pop: {$selectedPlanet.population?.length || 0} | Max: {$selectedPlanet.maxImprovements +
 								($selectedPlanet.builtImprovements?.[2] || 0)}
@@ -505,7 +507,7 @@
 				</div>
 
 				<!-- Row 2: Resources -->
-				<div class="flex items-center space-x-3">
+				<div class="compact:flex-wrap compact:gap-y-1 flex items-center space-x-3">
 					<span class="text-xs text-slate-400">Resources:</span>
 					{#if isFullPlanetData($selectedPlanet)}
 						<div class="flex space-x-2 text-xs">
@@ -624,10 +626,17 @@
 		</div>
 
 		<!-- Main Content Layout: Responsive based on layout mode -->
-		<div class="flex min-h-0 flex-1 {$layoutMode === 'landscape' ? 'flex-col gap-3 p-3' : ''}">
+		<!-- Compact: the three columns stack and the whole view scrolls (one short column each was unusable) -->
+		<div
+			class="compact:flex-col compact:gap-3 compact:overflow-y-auto compact:p-3 flex min-h-0 flex-1 {$layoutMode ===
+			'landscape'
+				? 'flex-col gap-3 p-3'
+				: ''}"
+		>
 			<!-- Column 1: Available Items to Build -->
 			<div
-				class="flex-1 overflow-y-auto p-3 {$layoutMode === 'landscape'
+				class="compact:flex-none compact:overflow-visible compact:rounded compact:border compact:border-cyan-500/20 compact:bg-slate-800/30 flex-1 overflow-y-auto p-3 {$layoutMode ===
+				'landscape'
 					? 'rounded border border-cyan-500/20 bg-slate-800/30'
 					: 'border-r border-cyan-500/20'}"
 			>
@@ -682,7 +691,8 @@
 
 			<!-- Column 2: Resources per Turn & Worker Management -->
 			<div
-				class="flex-1 overflow-y-auto p-3 {$layoutMode === 'landscape'
+				class="compact:flex-none compact:overflow-visible compact:rounded compact:border compact:border-cyan-500/20 compact:bg-slate-800/30 flex-1 overflow-y-auto p-3 {$layoutMode ===
+				'landscape'
 					? 'rounded border border-cyan-500/20 bg-slate-800/30'
 					: 'border-r border-cyan-500/20'}"
 			>
@@ -867,7 +877,8 @@
 
 			<!-- Column 3: Build Queue -->
 			<div
-				class="flex-1 overflow-y-auto p-3 {$layoutMode === 'landscape'
+				class="compact:flex-none compact:overflow-visible compact:rounded compact:border compact:border-cyan-500/20 compact:bg-slate-800/30 flex-1 overflow-y-auto p-3 {$layoutMode ===
+				'landscape'
 					? 'rounded border border-cyan-500/20 bg-slate-800/30'
 					: ''}"
 			>
@@ -883,10 +894,12 @@
 									)}
 								</span>
 							{/if}
-							<label class="flex cursor-pointer items-center space-x-1 text-xs text-slate-300">
+							<label
+								class="touch:min-h-11 touch:space-x-2 flex cursor-pointer items-center space-x-1 text-xs text-slate-300"
+							>
 								<input
 									type="checkbox"
-									class="form-checkbox h-3 w-3 rounded border-slate-500 bg-slate-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-slate-900"
+									class="form-checkbox touch:h-6 touch:w-6 h-3 w-3 shrink-0 rounded border-slate-500 bg-slate-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-slate-900"
 									checked={$selectedPlanet.buildLastStarship}
 									onchange={(e) => {
 										const target = e.target as HTMLInputElement;
