@@ -6,6 +6,7 @@
 	import { Popover } from 'bits-ui';
 	import {
 		GameTools,
+		Planet,
 		PlanetImprovementType,
 		type ClientPlanet,
 		type PlanetData
@@ -46,10 +47,7 @@
 
 	const typeName = $derived(GameTools.planetTypeToFriendlyName(planet.type));
 	const population = $derived(planet.population?.length ?? 0);
-	// Same figure the header has always shown: the improvement slots plus one per colony
-	const maxPopulation = $derived(
-		planet.maxImprovements + (planet.builtImprovements?.[PlanetImprovementType.Colony] ?? 0)
-	);
+	const maxPopulation = $derived(Planet.maxPopulation(planet));
 	const improvements = $derived(builtImprovementSummaries(planet.builtImprovements));
 	const improvementsText = $derived(improvementsLabel(improvements));
 
