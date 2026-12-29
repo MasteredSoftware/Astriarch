@@ -45,7 +45,7 @@ Principle: landscape puts the main interaction on the **right**, and portrait pu
 - **Leftover debug logging.** layoutStore.ts `console.log`s every layout and size change.
 - **Touch bugs on the map** (#135): a tap just off the hex grid misses a nearby planet; panning can stay off after a lost `pointerup`.
 - **Page pinch-zoom is off in a game** (#135): `html[data-in-game] { touch-action: pan-x pan-y }` stops low-vision users from enlarging panel, chat and event log text (WCAG 1.4.4).
-- **Holding an arrow key on an allocation slider** moves one step per server round trip (#135).
+- ~~**Holding an arrow key on an allocation slider** moves one step per server round trip (#135).~~ Not a bug (R9): commands are applied to the client model optimistically.
 - **Chromium only.** No WebKit project, and nothing has been checked on a real iPhone (#135).
 - **Planet header colour bug.** Production is shown in the food colour.
 
@@ -144,7 +144,7 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - [x] R6 hard-coded `max-width` queries to `compact` (2026-12-29)
   - [x] R7 remove `breakpoints` store and layout logging (2026-12-29)
   - [x] R8 layout viewport sizing, page pinch-zoom allowed again (2026-12-29; the iOS cause still to confirm in R11)
-  - [ ] R9 slider pending value for held keys
+  - [x] R9 slider held keys: no change needed, regression test added (2026-12-29)
   - [ ] R10 WebKit project for Scenarios T and R
   - [ ] R11 real-iPhone check (manual)
 
@@ -182,6 +182,11 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, R9: held arrow key on the Research slider):
+  - **Not a bug.** #135 assumed AllocationBar's `value` changes only when the server echoes the command back. In fact `webSocketService.sendCommand` runs the command through the CommandProcessor on the client model first (optimistic execution), so the research percent, and the bar's `value`, are current before the next key repeat.
+  - Shown by a new check in Scenario R: five ArrowRight `keydown`s dispatched in one task (so no echo can arrive between them) send 5, 10, 15, 20 and 25%, with the unchanged component. A version with a local "unconfirmed values" list was built and then reverted, since it changed nothing.
+  - The check stays as a regression guard: if optimistic execution ever stopped covering ADJUST_RESEARCH_PERCENT, it would see the same step sent five times.
 
 - 2026-12-29 (Phase 7, R8: page pinch-zoom):
   - **Layout viewport**: layoutStore reads `document.documentElement.clientWidth/clientHeight` instead of `window.innerWidth/innerHeight`. The inner sizes follow the visual viewport where the browser does that while zoomed (the suspected iOS Safari cause of "page zoom resized the layout"); the client sizes are the box CSS lays out in, and don't move with zoom. The store only publishes a size that changed (a Svelte store counts every object as a change, so the check is explicit).
