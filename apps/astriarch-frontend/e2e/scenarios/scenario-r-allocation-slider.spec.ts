@@ -6,7 +6,7 @@
  *  - a drag along the row sends one command, on release;
  *  - on a phone, a vertical swipe over the row sends nothing (the panel scrolls instead);
  *  - arrow keys, Home and End step the value; the Trading amount steps in whole units and
- *    aria-valuetext reads "<amount> of <max>".
+ *    aria-valuetext reads "<amount> of <max>" (the Sell Ore case has a maximum under 10).
  */
 import {
 	test,
@@ -149,24 +149,46 @@ test.describe('Scenario R — allocation slider (desktop)', () => {
 		await expectPercent(slider, 100);
 	});
 
-	for (const [resource, name] of [
-		['Ore', 'Amount of ore'],
-		['Iridium', 'Amount of iridium']
+	for (const [tradeType, resource, name] of [
+		['Buy', 'Ore', 'Amount of ore'],
+		['Buy', 'Iridium', 'Amount of iridium'],
+		['Sell', 'Ore', 'Amount of ore']
 	] as const) {
-		test(`Trading ${resource}: whole-unit keys and amount text`, async ({ page, context }) => {
+		test(`Trading ${tradeType} ${resource}: whole-unit keys and amount text`, async ({
+			page,
+			context
+		}) => {
 			await startGameFor(page, context);
 			await page.keyboard.press('t');
+			if (tradeType === 'Sell') {
+				const sell = page.getByRole('button', { name: 'Sell', exact: true });
+				await sell.click();
+				await expect(sell).toHaveAttribute('aria-pressed', 'true');
+			}
 			await page.getByText(resource, { exact: true }).first().click();
 			const slider = page.getByRole('slider', { name });
 			await expect(slider).toBeVisible();
-			const maxText = await slider.locator('xpath=following-sibling::div[1]/span[2]').innerText();
-			const max = Number(maxText);
+			const maxNow = async () =>
+				Number(await slider.locator('xpath=following-sibling::div[1]/span[2]').innerText());
+			const max = await maxNow();
 			expect(max).toBeGreaterThan(0);
+			if (tradeType === 'Sell') {
+				// The starting stockpile (2 ore, no miners) keeps the maximum under 10, where the
+				// old percent-based step stuck at 0
+				expect(max, 'Sell Ore max comes from the starting stockpile').toBeGreaterThanOrEqual(2);
+				expect(max, 'Sell Ore max comes from the starting stockpile').toBeLessThan(10);
+			}
 			const unit = Math.max(1, Math.round(max / SEGMENTS));
 			const amountText = (n: number) => `${n} of ${max}`;
+			// The component's own arithmetic, so rounding matches exactly
+			const amountFor = (index: number) =>
+				Math.min(Math.round(((index + 1) / SEGMENTS) * max), max);
 
-			await segment(slider, SEGMENTS - 1).click();
-			await expect(slider).toHaveAttribute('aria-valuetext', amountText(max));
+			for (const index of [0, SEGMENTS / 2, SEGMENTS - 1]) {
+				await segment(slider, index).click();
+				await expect(slider).toHaveAttribute('aria-valuetext', amountText(amountFor(index)));
+				expect(await maxNow()).toBe(max);
+			}
 
 			await slider.focus();
 			await page.keyboard.press('Home');
@@ -176,7 +198,7 @@ test.describe('Scenario R — allocation slider (desktop)', () => {
 			await page.keyboard.press('ArrowRight');
 			await expect(slider).toHaveAttribute('aria-valuetext', amountText(Math.min(2 * unit, max)));
 			await page.keyboard.press('End');
-			await expect(slider).toHaveAttribute('aria-valuetext', amountText(max));
+			await expect(slider).toHaveAttribute('aria-valuetext', amountText(amountFor(SEGMENTS - 1)));
 		});
 	}
 });
@@ -212,11 +234,13 @@ test.describe('Scenario R — allocation slider (phone, compact row)', () => {
 		await expectPercent(slider, 80);
 		expect(sent.count).toBe(expectedCommands);
 
-		// A vertical swipe over the row scrolls the panel and sends nothing
+		// A vertical swipe over the row scrolls the panel
 		const mid = await centre(segment(slider, 8));
 		await swipe(cdp, { x: mid.x, y: mid.y }, { x: mid.x, y: Math.max(10, mid.y - 120) });
-		await page.waitForTimeout(500);
+		// A vertical swipe sends nothing: the next tap is the only new command
+		await segment(slider, 4).tap();
+		expectedCommands++;
+		await expectPercent(slider, 25);
 		expect(sent.count).toBe(expectedCommands);
-		await expectPercent(slider, 80);
 	});
 });
