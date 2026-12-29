@@ -36,7 +36,7 @@
 		...restProps
 	}: Props = $props();
 
-	const cardWidth = $derived(size === 'lg' ? '109px' : '115px');
+	const cardWidth = $derived(size === 'lg' ? '109px' : 'var(--astriarch-card-md-width)');
 	const cardHeight = $derived(size === 'lg' ? '136px' : '76px');
 
 	const cardStyle = $derived(`

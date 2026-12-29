@@ -525,8 +525,8 @@
 					<h4 class="text-astriarch-caption-12-semibold text-astriarch-ui-light-grey mb-1">
 						Buildings
 					</h4>
-					<!-- The cards are a fixed 115px wide: fit as many columns as the panel allows -->
-					<div class="grid grid-cols-[repeat(auto-fill,115px)] gap-2">
+					<!-- Tracks match the md card width: fit as many columns as the panel allows -->
+					<div class="grid grid-cols-[repeat(auto-fill,var(--astriarch-card-md-width))] gap-2">
 						{#each availableBuildings as building (building.type)}
 							{@const availability = buildingAvailability.find((a) => a.type === building.type)}
 							<AvailablePlanetProductionItem
@@ -548,8 +548,8 @@
 					<h4 class="text-astriarch-caption-12-semibold text-astriarch-ui-light-grey mb-1">
 						Starships
 					</h4>
-					<!-- The cards are a fixed 115px wide: fit as many columns as the panel allows -->
-					<div class="grid grid-cols-[repeat(auto-fill,115px)] gap-2">
+					<!-- Tracks match the md card width: fit as many columns as the panel allows -->
+					<div class="grid grid-cols-[repeat(auto-fill,var(--astriarch-card-md-width))] gap-2">
 						{#each availableShips as ship, i (i)}
 							{@const availability = shipAvailability.find(
 								(a) => a.type === ship.type && a.isCustom === ship.isCustom
