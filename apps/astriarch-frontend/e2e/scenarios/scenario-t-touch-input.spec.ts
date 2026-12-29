@@ -317,14 +317,11 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 		const before = await layoutState(page);
 		expect(before.compact, 'phone landscape is compact').toBe(true);
 
-		// Two fingers spread over the view panel (not the map, which handles its own pinch)
+		// Two fingers spread over the view panel (not the map, which handles its own pinch).
+		// Raw touch points, not Input.synthesizePinchGesture: that never zooms in Chromium on
+		// Linux (CI), in headless or headed mode; touch points zoom the page on macOS and Linux.
 		const panel = (await page.getByTestId('planet-header').boundingBox())!;
-		await cdp.send('Input.synthesizePinchGesture', {
-			x: Math.round(panel.x + panel.width / 2),
-			y: Math.round(panel.y + 120),
-			scaleFactor: 2,
-			gestureSourceType: 'touch'
-		});
+		await pinch(cdp, { x: panel.x + panel.width / 2, y: panel.y + 120 }, 40, 240, 30);
 		await expect
 			.poll(() => page.evaluate(() => window.visualViewport!.scale), {
 				message: 'the page zooms'

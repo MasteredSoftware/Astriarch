@@ -185,6 +185,10 @@ Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with
 
 ### Findings log
 
+- 2026-12-29 (Phase 7, PR #136 CI: page pinch-zoom test):
+  - The R8 test failed in CI (Linux) with `visualViewport.scale` at 1, while it passed on macOS. Probed in the `mcr.microsoft.com/playwright:v1.65.1-noble` image on a plain page: `Input.synthesizePinchGesture` never zooms Linux Chromium (headless shell, `channel: 'chromium'`, or headed under xvfb, with or without `--enable-pinch`), while two fingers sent as `Input.dispatchTouchEvent` points do.
+  - The test now spreads two fingers with the file's `pinch` helper (40 to 240px, 30 moves; a quick 40 to 160px spread zoomed only 1.33x). It still fails with the old `pan-x pan-y` lock (scale stays 1).
+
 - 2026-12-29 (Phase 7, R10: WebKit project):
   - First run of T, R and U in WebKit as they were: 7 passed, 4 failed, every failure "CDP session is only available in Chromium". No WebKit layout or input bug showed: the CSS mask icons in the planet header, taps (Playwright's `touchscreen.tap`), the portrait turn played by tap, and the desktop slider tests all pass.
   - Multi-touch isn't faked with synthetic `PointerEvent`s in WebKit: that would only test our own handlers against our own guesses at Safari's events. Instead the tests are split so each multi-touch step is its own test, skipped outside Chromium with the reason stated (shown as skipped, not passed). Scenario T: tap/touch-action vs pan/pinch; the lost-release test split into a swipe half (Chromium) and a mouse-drag half (both). Scenario R phone: taps vs swipe/vertical scroll.
@@ -198,7 +202,7 @@ Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with
 - 2026-12-29 (Phase 7, R8: page pinch-zoom):
   - **Layout viewport**: layoutStore reads `document.documentElement.clientWidth/clientHeight` instead of `window.innerWidth/innerHeight`. The inner sizes follow the visual viewport where the browser does that while zoomed (the suspected iOS Safari cause of "page zoom resized the layout"); the client sizes are the box CSS lays out in, and don't move with zoom. The store only publishes a size that changed (a Svelte store counts every object as a change, so the check is explicit).
   - **touch-action**: `html[data-in-game]` is `manipulation` (was `pan-x pan-y`): scrolling and page pinch-zoom work, double-tap zoom stays off, so quick taps on steppers don't zoom the page. The canvas stays `none`.
-  - **Test**: Scenario T has a new case on the Pixel 7 landscape profile: `Input.synthesizePinchGesture` over the view panel zooms the page (`visualViewport.scale` > 1.5) and the layout (`data-layout`, `data-compact`, `--sidebar-width`, `--header-height`) is unchanged. With the old lock the zoom check fails (scale stays 1).
+  - **Test**: Scenario T has a new case on the Pixel 7 landscape profile: a two-finger spread over the view panel (raw CDP touch points) zooms the page (`visualViewport.scale` > 1.5) and the layout (`data-layout`, `data-compact`, `--sidebar-width`, `--header-height`) is unchanged. With the old lock the zoom check fails (scale stays 1).
   - **What Chromium can't show**: with `innerWidth` put back, the test still passes. Chromium keeps `innerWidth` at the layout viewport while pinch-zoomed, so the original bug can't be reproduced here; Playwright's WebKit has no pinch either. Whether `clientWidth` fixes it on iOS is the R11 check.
   - No baseline changed (`test:mobile` passes): Chromium's scrollbars don't take width here, so `clientWidth` equals `innerWidth`. On a desktop browser with classic scrollbars the layout would now be measured without the scrollbar, which is the space it actually has.
 
