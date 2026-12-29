@@ -8,7 +8,7 @@ Phases 1–6 shipped in #134 (2026-12-28): Astriarch is playable on phones and t
 
 There is **no user-agent detection**. (`navigator.userAgent` is only recorded in perf benchmark results, [perfMonitor.ts](../apps/astriarch-frontend/src/lib/perf/perfMonitor.ts).) Three inputs decide what a client gets:
 
-1. **Viewport size → layout.** [layoutStore.ts](../apps/astriarch-frontend/src/lib/stores/layoutStore.ts) reads `window.innerWidth/innerHeight` (again on `resize`, debounced 100ms, and on `orientationchange`) and passes them to `computeLayout()` in [layoutRules.ts](../apps/astriarch-frontend/src/lib/stores/layoutRules.ts), the one module that decides the layout (unit tested):
+1. **Viewport size → layout.** [layoutStore.ts](../apps/astriarch-frontend/src/lib/stores/layoutStore.ts) reads the layout viewport, `document.documentElement.clientWidth/clientHeight` (again on `resize`, debounced 100ms, and on `orientationchange`; a reading that hasn't changed, such as during page zoom, changes nothing) and passes them to `computeLayout()` in [layoutRules.ts](../apps/astriarch-frontend/src/lib/stores/layoutRules.ts), the one module that decides the layout (unit tested):
 
    | Decision                  | Rule                                                                    |
    | ------------------------- | ----------------------------------------------------------------------- |
@@ -111,7 +111,7 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
 
 - [ ] Tap selects a planet, a pan doesn't; a tap just off the grid selects the nearest planet (R3)
 - [ ] Pinch on the canvas zooms around the fingers; one-finger pan works after a pinch (R4)
-- [ ] Page pinch-zoom enlarges panel and chat text without changing the layout (R8)
+- [ ] Page pinch-zoom enlarges panel and chat text without changing the layout (R8). If the layout still changes while zoomed, `clientWidth` isn't the fix on iOS: fall back to scoping the lock to the game shell
 - [ ] Allocation slider: tap, drag, and vertical swipes still scroll the panel (`touch-pan-y`)
 - [ ] Planets header: planet image, pills and the Demolish popover in portrait and landscape (R1)
 - [ ] Double-tap doesn't zoom the page in a game
@@ -143,7 +143,7 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - [x] R5 fold duplicated compact/touch rules into `touch:` (2026-12-29)
   - [x] R6 hard-coded `max-width` queries to `compact` (2026-12-29)
   - [x] R7 remove `breakpoints` store and layout logging (2026-12-29)
-  - [ ] R8 layout viewport sizing, page pinch-zoom allowed again
+  - [x] R8 layout viewport sizing, page pinch-zoom allowed again (2026-12-29; the iOS cause still to confirm in R11)
   - [ ] R9 slider pending value for held keys
   - [ ] R10 WebKit project for Scenarios T and R
   - [ ] R11 real-iPhone check (manual)
@@ -182,6 +182,13 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, R8: page pinch-zoom):
+  - **Layout viewport**: layoutStore reads `document.documentElement.clientWidth/clientHeight` instead of `window.innerWidth/innerHeight`. The inner sizes follow the visual viewport where the browser does that while zoomed (the suspected iOS Safari cause of "page zoom resized the layout"); the client sizes are the box CSS lays out in, and don't move with zoom. The store only publishes a size that changed (a Svelte store counts every object as a change, so the check is explicit).
+  - **touch-action**: `html[data-in-game]` is `manipulation` (was `pan-x pan-y`): scrolling and page pinch-zoom work, double-tap zoom stays off, so quick taps on steppers don't zoom the page. The canvas stays `none`.
+  - **Test**: Scenario T has a new case on the Pixel 7 landscape profile: `Input.synthesizePinchGesture` over the view panel zooms the page (`visualViewport.scale` > 1.5) and the layout (`data-layout`, `data-compact`, `--sidebar-width`, `--header-height`) is unchanged. With the old lock the zoom check fails (scale stays 1).
+  - **What Chromium can't show**: with `innerWidth` put back, the test still passes. Chromium keeps `innerWidth` at the layout viewport while pinch-zoomed, so the original bug can't be reproduced here; Playwright's WebKit has no pinch either. Whether `clientWidth` fixes it on iOS is the R11 check.
+  - No baseline changed (`test:mobile` passes): Chromium's scrollbars don't take width here, so `clientWidth` equals `innerWidth`. On a desktop browser with classic scrollbars the layout would now be measured without the scrollbar, which is the space it actually has.
 
 - 2026-12-29 (Phase 7, R5–R7: layout rules in one place):
   - **R5**: the rules written twice (under `[data-compact]` and `@media (pointer: coarse)`) are now `touch:` utilities in the markup: IconButton's boxed steppers (`size-5 touch:size-11 touch:text-[18px]`), the dialog close button (on the close in `ui/dialog/dialog-content.svelte`, the only user being `Dialog.svelte`) and the game options checkboxes. For a utility to win, the property it overrides must be a utility too: scoped Svelte CSS is unlayered and beats Tailwind's layers, so the base sizes (IconButton font sizes and stepper size, checkbox size, checkbox-row gap) moved from scoped CSS to utilities as well.

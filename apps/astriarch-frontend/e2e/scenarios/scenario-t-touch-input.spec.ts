@@ -113,6 +113,19 @@ async function pinchWithLostRelease(page: Page, centre: P) {
 	expect(await stageDraggable(page), 'the pinch turned panning off').toBe(false);
 }
 
+/** What the layout rules decided, as +layout.svelte puts it on <html>, plus the store's width. */
+function layoutState(page: Page) {
+	return page.evaluate(() => {
+		const root = document.documentElement;
+		return {
+			layout: root.getAttribute('data-layout'),
+			compact: root.hasAttribute('data-compact'),
+			sidebarWidth: root.style.getPropertyValue('--sidebar-width'),
+			headerHeight: root.style.getPropertyValue('--header-height')
+		};
+	});
+}
+
 function selectedPlanet(page: Page) {
 	return page.evaluate(() => window.__astriarchTest!.selectedPlanetId());
 }
@@ -179,9 +192,9 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 	test('tap selects, pan and pinch move the map without selecting', async ({ page, context }) => {
 		await startTouchGame(page, context, { quickStart: false });
 
-		// Page zoom is off in a game; the map handles its own touches
+		// In a game the page pinch-zooms but doesn't double-tap zoom; the map handles its own touches
 		expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe(
-			'pan-x pan-y'
+			'manipulation'
 		);
 		expect(
 			await page.locator('.galaxy-canvas').evaluate((el) => getComputedStyle(el).touchAction)
@@ -266,6 +279,33 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 		await page.mouse.up();
 		after = await waitForStablePlanetPosition(page, home);
 		expect(Math.abs(after!.x - before!.x), 'a mouse drag pans').toBeGreaterThan(20);
+	});
+	test('pinch-zoom on a panel magnifies the page without changing the layout', async ({
+		page,
+		context
+	}) => {
+		await startTouchGame(page, context, { quickStart: false });
+		const cdp = await context.newCDPSession(page);
+		const before = await layoutState(page);
+		expect(before.compact, 'phone landscape is compact').toBe(true);
+
+		// Two fingers spread over the view panel (not the map, which handles its own pinch)
+		const panel = (await page.getByTestId('planet-header').boundingBox())!;
+		await cdp.send('Input.synthesizePinchGesture', {
+			x: Math.round(panel.x + panel.width / 2),
+			y: Math.round(panel.y + 120),
+			scaleFactor: 2,
+			gestureSourceType: 'touch'
+		});
+		await expect
+			.poll(() => page.evaluate(() => window.visualViewport!.scale), {
+				message: 'the page zooms'
+			})
+			.toBeGreaterThan(1.5);
+
+		// Past the store's resize settling time: the layout is still the one for this screen
+		await page.waitForTimeout(400);
+		expect(await layoutState(page), 'zooming only magnifies').toEqual(before);
 	});
 });
 
