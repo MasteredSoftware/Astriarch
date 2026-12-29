@@ -128,3 +128,20 @@ export function nearestWithin<T extends { point: Point }>(
 	}
 	return best;
 }
+
+/**
+ * The planet a tap selects. A planet in the tapped hex always wins. For a touch or pen (not a
+ * mouse), a tap on an empty hex, or just off the hex grid (`planetAtHex` null), selects the
+ * nearest planet within `radius`: fingertips are wide and edge planets sit at the grid's edge.
+ */
+export function planetForTap<T>(
+	planetAtHex: T | null,
+	pointerType: string,
+	candidates: Iterable<{ planet: T; point: Point }>,
+	at: Point,
+	radius: number
+): T | null {
+	if (planetAtHex) return planetAtHex;
+	if (pointerType === 'mouse') return null;
+	return nearestWithin(candidates, at, radius)?.planet ?? null;
+}

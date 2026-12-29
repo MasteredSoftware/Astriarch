@@ -80,6 +80,39 @@ function stageScale(page: Page) {
 	});
 }
 
+/** Whether the galaxy stage pans (Konva's draggable). */
+function stageDraggable(page: Page) {
+	return page.evaluate(() => {
+		const konva = (window as unknown as { Konva: { stages: { draggable(): boolean }[] } }).Konva;
+		return konva.stages[0]!.draggable();
+	});
+}
+
+/**
+ * Two fingers go down on the map and neither release arrives (a lost pointerup, as when the
+ * browser takes the gesture over), so the pinch that started turned panning off.
+ */
+async function pinchWithLostRelease(page: Page, centre: P) {
+	await page.locator('[aria-label^="Galaxy map"]').evaluate((el, c) => {
+		for (const [pointerId, dx, isPrimary] of [
+			[901, -30, true],
+			[902, 30, false]
+		] as const) {
+			el.dispatchEvent(
+				new PointerEvent('pointerdown', {
+					pointerId,
+					pointerType: 'touch',
+					isPrimary,
+					clientX: c.x + dx,
+					clientY: c.y,
+					bubbles: true
+				})
+			);
+		}
+	}, centre);
+	expect(await stageDraggable(page), 'the pinch turned panning off').toBe(false);
+}
+
 function selectedPlanet(page: Page) {
 	return page.evaluate(() => window.__astriarchTest!.selectedPlanetId());
 }
@@ -206,6 +239,33 @@ test.describe('Scenario T — touch input on the galaxy map', () => {
 
 		await pinch(cdp, centre, 180, 60);
 		expect(await stageScale(page), 'pinching back zooms out').toBeLessThan(scaleAfter);
+	});
+	test('a pinch whose release is lost leaves panning on for the next gesture', async ({
+		page,
+		context
+	}) => {
+		await startTouchGame(page, context, { quickStart: false });
+		const cdp = await context.newCDPSession(page);
+		const home = (await selectedPlanet(page))!;
+		const box = (await page.locator('canvas').first().boundingBox())!;
+		const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+		// --- One finger, right after: the map pans ------------------------------------------
+		await pinchWithLostRelease(page, centre);
+		let before = await waitForStablePlanetPosition(page, home);
+		await swipe(cdp, centre, { x: centre.x - 80, y: centre.y });
+		let after = await waitForStablePlanetPosition(page, home);
+		expect(Math.abs(after!.x - before!.x), 'a one-finger swipe pans').toBeGreaterThan(20);
+
+		// --- A mouse drag, right after: the map pans ----------------------------------------
+		await pinchWithLostRelease(page, centre);
+		before = await waitForStablePlanetPosition(page, home);
+		await page.mouse.move(centre.x, centre.y);
+		await page.mouse.down();
+		await page.mouse.move(centre.x + 80, centre.y, { steps: 10 });
+		await page.mouse.up();
+		after = await waitForStablePlanetPosition(page, home);
+		expect(Math.abs(after!.x - before!.x), 'a mouse drag pans').toBeGreaterThan(20);
 	});
 });
 

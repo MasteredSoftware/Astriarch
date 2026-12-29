@@ -138,8 +138,8 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
 - [ ] Phase 7: Refinement round 1
   - [x] R1 one-row icon header (2026-12-29)
   - [x] R2 planet resources in Workers & Production, production colour (2026-12-29)
-  - [ ] R3 near-miss tap off the grid
-  - [ ] R4 panning after a lost release
+  - [x] R3 near-miss tap off the grid (2026-12-29)
+  - [x] R4 panning after a lost release (2026-12-29)
   - [ ] R5 fold duplicated compact/touch rules into `touch:`
   - [ ] R6 hard-coded `max-width` queries to `compact`
   - [ ] R7 remove `breakpoints` store and layout logging
@@ -182,6 +182,11 @@ Verify: `test:mobile` (lobby, game options and dialog baselines). Desktop baseli
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-29 (Phase 7, R3 and R4: touch input on the map):
+  - **R3**: which planet a tap selects is now a pure function, `planetForTap` in [touchGestures.ts](../apps/astriarch-frontend/src/lib/components/galaxy/touchGestures.ts): the planet in the tapped hex wins; otherwise a touch or pen (never a mouse) gets the nearest planet within 24 screen px, whether the hex was empty or there was no hex at all (just off the grid). GalaxyCanvas used to return early when the click missed the grid. Unit tests cover the off-grid near miss, out of reach, and the mouse cases. There is no e2e test for the off-grid tap: setting one up needs the grid's edge in page coordinates at a zoom where 24px reaches past it.
+  - **R4**: the `isPrimary` reset in `handlePointerDown` also turns panning back on (`stage.draggable(true)`). Scenario T has a new test: two synthetic touch `pointerdown`s with no release (a pinch whose `pointerup` was lost), then a one-finger swipe pans, and the same again with a mouse drag. Without the fix the swipe doesn't pan (checked).
+  - Checked and dropped: moving the `pointerdown` listener to the capture phase (so the reset runs before Konva's handler). The test passes without it, so Konva reads `draggable` after the press.
 
 - 2026-12-29 (Phase 7, R1 and R2: planet header):
   - **[PlanetHeader.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/planet-header/PlanetHeader.svelte)**: planet image (type as alt text and tooltip; the texture comes from `planetImages.ts`, shared with `DrawnPlanet`), the name or the planet dropdown, population `pop/max`, and the Improvements button with its popover. The improvement order, tints and the label text are a pure module, `planetHeader.ts`, with unit tests.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { TapTracker, nearestWithin, pinchView, TAP_SLOP_PX } from './touchGestures';
+import { TapTracker, nearestWithin, pinchView, planetForTap, TAP_SLOP_PX } from './touchGestures';
 
 describe('TapTracker', () => {
 	it('counts a press released where it went down as a tap', () => {
@@ -141,5 +141,37 @@ describe('nearestWithin', () => {
 
 	it('returns null when nothing is close enough', () => {
 		expect(nearestWithin(planets, { x: 15, y: 40 }, 24)).toBeNull();
+	});
+});
+
+describe('planetForTap', () => {
+	// An edge planet at the origin; the grid ends 10 units to its left
+	const edge = { planet: 'edge', point: { x: 0, y: 0 } };
+	const far = { planet: 'far', point: { x: 100, y: 0 } };
+	const candidates = [edge, far];
+
+	it('selects the planet in the tapped hex, for any pointer', () => {
+		for (const pointerType of ['mouse', 'touch', 'pen']) {
+			expect(planetForTap('inHex', pointerType, candidates, { x: 50, y: 0 }, 24)).toBe('inHex');
+		}
+	});
+
+	it('selects the nearest planet for a touch on an empty hex', () => {
+		expect(planetForTap(null, 'touch', candidates, { x: 20, y: 0 }, 24)).toBe('edge');
+	});
+
+	it('selects an edge planet for a touch just off the grid (no hex at all)', () => {
+		// 12 units left of the edge planet: past the grid's edge, within reach
+		expect(planetForTap(null, 'touch', candidates, { x: -12, y: 0 }, 24)).toBe('edge');
+		expect(planetForTap(null, 'pen', candidates, { x: -12, y: 0 }, 24)).toBe('edge');
+	});
+
+	it('selects nothing for a touch out of reach', () => {
+		expect(planetForTap(null, 'touch', candidates, { x: -40, y: 0 }, 24)).toBeNull();
+	});
+
+	it('never reaches for a mouse click: an empty hex or off the grid selects nothing', () => {
+		expect(planetForTap(null, 'mouse', candidates, { x: -12, y: 0 }, 24)).toBeNull();
+		expect(planetForTap(null, 'mouse', candidates, { x: 20, y: 0 }, 24)).toBeNull();
 	});
 });
