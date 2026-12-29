@@ -104,6 +104,10 @@ export interface BuildStatePlanet {
 	addSpacePlatforms?: number;
 	/** Factory count (prerequisite for Destroyers and Space Platforms). */
 	factories?: number;
+	/** Built Farms, Mines and Colonies (for screens that show a planet's improvements). */
+	farms?: number;
+	mines?: number;
+	colonies?: number;
 	/**
 	 * Replaces the queue (no refunds). `remainingCycles` (first item only; the route returns a
 	 * 400 for it on a later item) leaves that many cycles of the planet's production to finish

@@ -71,6 +71,17 @@ describe("setBuildState", () => {
     expect(home.nextShipId).toBe(nextShipId + 2);
   });
 
+  it("sets built improvement counts", () => {
+    const modelData = startingModel();
+    const home = modelData.planets.find((p) => p.id === modelData.players[0]!.homePlanetId)!;
+
+    setBuildState(modelData, { planets: [{ planetId: home.id, farms: 3, mines: 2, colonies: 1 }] });
+
+    expect(home.builtImprovements[engine.PlanetImprovementType.Farm]).toBe(3);
+    expect(home.builtImprovements[engine.PlanetImprovementType.Mine]).toBe(2);
+    expect(home.builtImprovements[engine.PlanetImprovementType.Colony]).toBe(1);
+  });
+
   it("throws for remainingCycles on a queue item after the first", () => {
     const modelData = startingModel();
     const home = modelData.planets.find((p) => p.id === modelData.players[0]!.homePlanetId)!;

@@ -49,7 +49,7 @@
  *   "Build next ship" (buildLastStarship) scenarios. `resources` ({ energy?, ore?, iridium?, food? },
  *   each a finite number >= 0) sets the human's stored totals (on the home planet; zeroed on the
  *   other owned planets). Each `planets` entry ({ planetId, buildLastStarship?, starshipTypeLastBuilt?,
- *   addSpacePlatforms?, factories?, buildQueue?: [{ starshipType, remainingCycles? }] }) edits one
+ *   addSpacePlatforms?, factories?, farms?, mines?, colonies?, buildQueue?: [{ starshipType, remainingCycles? }] }) edits one
  *   planet the human owns; buildQueue replaces the queue without refunds, and `remainingCycles`
  *   (first item only; a 400 on any later item) leaves that many cycles of the planet's production
  *   to finish the item (the planet also gets full production: one Builder, no protest, normal
@@ -257,8 +257,10 @@ export function validateBuildStateBody(body: Record<string, unknown>): string | 
       if (p.addSpacePlatforms !== undefined && !isSmallInt(p.addSpacePlatforms, 10)) {
         return "addSpacePlatforms must be an integer from 0 to 10";
       }
-      if (p.factories !== undefined && !isSmallInt(p.factories, 10)) {
-        return "factories must be an integer from 0 to 10";
+      for (const key of ["factories", "farms", "mines", "colonies"] as const) {
+        if (p[key] !== undefined && !isSmallInt(p[key], 10)) {
+          return `${key} must be an integer from 0 to 10`;
+        }
       }
       if (p.buildQueue !== undefined) {
         if (!Array.isArray(p.buildQueue) || p.buildQueue.length > 10)

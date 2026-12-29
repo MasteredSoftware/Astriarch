@@ -8,9 +8,29 @@
 		selectedPlanetId: number | null;
 		onSelectPlanet: (planetId: number) => void;
 		disabled?: boolean;
+		/**
+		 * header: the planet name is the dropdown, in the headline style. The ← B / N → chips are
+		 * hidden in compact layouts (their B/N hotkeys stay registered) to keep the header one row.
+		 */
+		variant?: 'default' | 'header';
 	}
 
-	let { planets, selectedPlanetId, onSelectPlanet, disabled = false }: Props = $props();
+	let {
+		planets,
+		selectedPlanetId,
+		onSelectPlanet,
+		disabled = false,
+		variant = 'default'
+	}: Props = $props();
+
+	const stepClass = $derived(variant === 'header' ? 'h-8 touch:h-11' : 'h-8');
+	// On the wrapper: ChipButton's scoped display rule would win over a utility on the chip itself
+	const stepWrapperClass = $derived(variant === 'header' ? 'contents compact:hidden' : 'contents');
+	const triggerClass = $derived(
+		variant === 'header'
+			? 'font-orbitron touch:h-11 compact:px-1.5 compact:gap-0.5 compact:[&_svg]:size-3 min-w-[40px] gap-1 border-slate-600/60 bg-slate-800/60 px-2 text-base font-bold text-astriarch-primary hover:bg-slate-700'
+			: 'font-orbitron min-w-[40px] border-slate-600 bg-slate-700 text-xs text-white hover:bg-slate-600'
+	);
 
 	const CONTEXT = 'planet-selector';
 
@@ -46,17 +66,19 @@
 
 <div class="flex items-center gap-2">
 	<!-- Previous Button (B) -->
-	<ChipButton
-		class="h-8"
-		onclick={selectPrevious}
-		hotkey="b"
-		hotkeyContext={CONTEXT}
-		disabled={!canNavigate}
-		title="Previous planet (B)"
-	>
-		<span class="text-cyan-400">←</span>
-		<span class="font-orbitron">B</span>
-	</ChipButton>
+	<span class={stepWrapperClass}>
+		<ChipButton
+			class={stepClass}
+			onclick={selectPrevious}
+			hotkey="b"
+			hotkeyContext={CONTEXT}
+			disabled={!canNavigate}
+			title="Previous planet (B)"
+		>
+			<span class="text-cyan-400">←</span>
+			<span class="font-orbitron">B</span>
+		</ChipButton>
+	</span>
 
 	<!-- Planet Selector Dropdown -->
 	<Select.Root
@@ -69,9 +91,7 @@
 		}}
 		disabled={disabled || planets.length === 0}
 	>
-		<Select.Trigger
-			class="font-orbitron min-w-[40px] border-slate-600 bg-slate-700 text-xs text-white hover:bg-slate-600"
-		>
+		<Select.Trigger class={triggerClass}>
 			{selectedPlanet?.name || 'Select planet'}
 		</Select.Trigger>
 		<Select.Content class="font-orbitron border-slate-600 bg-slate-800">
@@ -87,15 +107,17 @@
 	</Select.Root>
 
 	<!-- Next Button (N) -->
-	<ChipButton
-		class="h-8"
-		onclick={selectNext}
-		hotkey="n"
-		hotkeyContext={CONTEXT}
-		disabled={!canNavigate}
-		title="Next planet (N)"
-	>
-		<span class="font-orbitron">N</span>
-		<span class="text-cyan-400">→</span>
-	</ChipButton>
+	<span class={stepWrapperClass}>
+		<ChipButton
+			class={stepClass}
+			onclick={selectNext}
+			hotkey="n"
+			hotkeyContext={CONTEXT}
+			disabled={!canNavigate}
+			title="Next planet (N)"
+		>
+			<span class="font-orbitron">N</span>
+			<span class="text-cyan-400">→</span>
+		</ChipButton>
+	</span>
 </div>

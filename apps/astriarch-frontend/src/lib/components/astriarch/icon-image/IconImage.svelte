@@ -37,6 +37,7 @@
 	import mineIcon from '#lib/assets/icons/mine.svg';
 	import colonyIcon from '#lib/assets/icons/colony.svg';
 	import factoryIcon from '#lib/assets/icons/factory.svg';
+	import productionIcon from '#lib/assets/icons/production.svg';
 
 	// Map of ship icon components
 	const shipComponentMap = {
@@ -69,7 +70,8 @@
 		farm: farmIcon,
 		mine: mineIcon,
 		colony: colonyIcon,
-		factory: factoryIcon
+		factory: factoryIcon,
+		production: productionIcon
 	};
 
 	$: isShipIcon = type in shipComponentMap;
