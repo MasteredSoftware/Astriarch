@@ -29,7 +29,7 @@ export class BattleSimulator {
   private static STARSHIP_WEAPON_POWER = 2; //defenders have one gun and battleships have 16
   private static STARSHIP_WEAPON_POWER_HALF = 1;
   private static HOME_SYSTEM_ADVANTAGE = 0.05;
-  private static BATTLE_RANDOMNESS_FACTOR = 4.0; //the amount randomness (chance) when determining fleet conflict outcomes, it is the strength multiplyer where the winner is guaranteed to win
+  private static BATTLE_RANDOMNESS_FACTOR = 4.0; //strength ratio at which the estimated win chance reaches its 1% or 99% limit; does not affect battle outcomes
 
   public static simulateFleetBattle(
     f1: FleetData,

@@ -36,7 +36,7 @@ export interface PlanetaryConflictData {
   attackingClientPlayer: ClientPlayer;
   attackingFleet: FleetData;
   attackingFleetResearchBoost: ResearchBoost;
-  attackingFleetChances: number | null;
+  attackingFleetChances: number | null; // Estimated win chance as a percentage (1-100), not a fraction like the research boosts
   winningFleet: FleetData | null; // Fleet remaining after battle
   combatResultDiff: CombatResultDiff | null; // Delta to apply to the winning fleet
   resourcesLooted: PlanetResourceData;

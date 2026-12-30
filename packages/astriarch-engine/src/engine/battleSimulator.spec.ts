@@ -491,7 +491,7 @@ describe('BattleSimulator', () => {
       { attacker: 300, defender: 50, expected: 99, name: 'an attacker over 4 times as strong' },
       { attacker: 50, defender: 300, expected: 1, name: 'a defender over 4 times as strong' },
       { attacker: 10, defender: 0, expected: 100, name: 'an undefended planet' },
-      { attacker: 0, defender: 0, expected: 100, name: 'no strength on either side' },
+      { attacker: 0, defender: 0, expected: 100, name: 'no strength on either side (only guards against NaN)' },
     ])('should be $expected% for $name', ({ attacker, defender, expected }) => {
       expect(BattleSimulator.getAttackingFleetChances(attacker, defender)).toBe(expected);
     });
