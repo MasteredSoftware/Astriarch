@@ -851,15 +851,7 @@ export class CommandProcessor {
     // Store custom ship data if provided (for NEW_SHIP_TYPE_* research)
     // Validate and sanitize the data to prevent cheating or bugs
     if (command.data) {
-      const researchProgress =
-        player.research.researchProgressByType[
-          command.researchType as keyof typeof player.research.researchProgressByType
-        ];
-      if (
-        researchProgress &&
-        command.data.advantageAgainst !== undefined &&
-        command.data.disadvantageAgainst !== undefined
-      ) {
+      if (command.data.advantageAgainst !== undefined && command.data.disadvantageAgainst !== undefined) {
         // Validate that both values are valid StarShipType enum values
         const validShipTypes = Object.values(StarShipType).filter((value) => typeof value === 'number');
         const advantageValid = validShipTypes.includes(command.data.advantageAgainst);
@@ -889,7 +881,7 @@ export class CommandProcessor {
         }
 
         // Only set the specific properties we expect - don't trust client to send clean data
-        researchProgress.data = {
+        requestedProgress.data = {
           advantageAgainst: command.data.advantageAgainst,
           disadvantageAgainst: command.data.disadvantageAgainst,
         };
@@ -912,14 +904,9 @@ export class CommandProcessor {
     // Set research in queue
     player.research.researchTypeInQueue = command.researchType;
 
-    // Get research progress to determine turns remaining
-    const researchProgress =
-      player.research.researchProgressByType[
-        command.researchType as keyof typeof player.research.researchProgressByType
-      ];
-    const turnsRemaining = researchProgress
-      ? Math.ceil((researchProgress.researchPointsBase - researchProgress.researchPointsCompleted) / 10)
-      : 10; // Default estimate
+    const turnsRemaining = Math.ceil(
+      (requestedProgress.researchPointsBase - requestedProgress.researchPointsCompleted) / 10,
+    );
 
     const event: ResearchQueuedEvent = {
       type: ClientEventType.RESEARCH_QUEUED,
