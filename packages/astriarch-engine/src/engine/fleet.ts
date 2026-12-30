@@ -615,6 +615,16 @@ export class Fleet {
   }
 
   /**
+   * Adds experience to a starship. If it levels up, its health rises with its max strength, so the
+   * damage it has taken stays the same and an undamaged ship doesn't become a damaged one.
+   */
+  public static addExperience(ship: StarshipData, experience: number) {
+    const maxStrengthBefore = this.maxStrength(ship);
+    ship.experienceAmount += experience;
+    ship.health += this.maxStrength(ship) - maxStrengthBefore;
+  }
+
+  /**
    * Get a starships's level strength boost
    */
   public static strengthBoostFromLevel(ship: StarshipData, baseStrength: number) {

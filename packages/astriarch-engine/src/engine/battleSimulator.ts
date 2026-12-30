@@ -103,7 +103,7 @@ export class BattleSimulator {
       //assign experience
       (fleet1Wins ? f1 : f2).starships.forEach((s) => {
         if (s.id in experiencedGainedByStarShipId) {
-          s.experienceAmount += experiencedGainedByStarShipId[s.id].damageDealt;
+          Fleet.addExperience(s, experiencedGainedByStarShipId[s.id].damageDealt);
         }
       });
     }
