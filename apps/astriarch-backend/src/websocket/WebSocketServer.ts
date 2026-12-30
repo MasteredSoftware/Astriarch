@@ -6,8 +6,7 @@ import { getBackendConfig } from "../config/environment";
 import { logger } from "../utils/logger";
 import { clockSyncEcho } from "../utils/clockSync";
 import { Session, Game, IGame } from "../models";
-import { ServerGameModel } from "../models/Game";
-import { ChatMessageModel, IChatMessage } from "../models/ChatMessage";
+import { ChatMessageModel } from "../models/ChatMessage";
 import { HighScoreModel } from "../models/HighScore";
 import { GameController, hasDisconnectedHuman } from "../controllers/GameControllerWebSocket";
 import { v4 as uuidv4 } from "uuid";
@@ -17,16 +16,11 @@ import {
   getMessageTypeName,
   ERROR_TYPE,
   type IGameResumedPayload,
-  CHAT_MESSAGE_TYPE,
   type IMessage,
   // Import available type guards
   isCreateGameRequest,
   isJoinGameRequest,
   isStartGameRequest,
-  isListGamesResponse,
-  isGameStateUpdate,
-  isErrorMessage,
-  isGameSpeedAdjustment,
   // Import available payload types
   type ICreateGameRequestPayload,
   type IJoinGameRequestPayload,
@@ -36,9 +30,7 @@ import {
   type IGameSpeedAdjustmentPayload,
   type IPlayerEliminatedPayload,
   constructClientGameModel,
-  advanceGameModelTime,
   GameModel,
-  GameSpeed,
   ModelData,
   type PlayerData,
   Player,
@@ -47,7 +39,6 @@ import {
   GameEndConditions,
   type ClientEvent,
   type ClientNotification,
-  calculateRollingEventChecksum,
   calculateFleetCompositionHash,
   type IPlanetShipsChecksumCheckPayload,
   type SnapshotData,
@@ -281,7 +272,7 @@ export class WebSocketServer {
     }
 
     switch (message.type) {
-      case MESSAGE_TYPE.NOOP:
+      case MESSAGE_TYPE.NOOP: {
         // Echo back with server message (like old app.js)
         const counter =
           typeof message.payload === "object" && message.payload !== null && "counter" in message.payload
@@ -294,6 +285,7 @@ export class WebSocketServer {
         };
         this.sendToClient(clientId, new Message(MESSAGE_TYPE.NOOP, response));
         break;
+      }
 
       case MESSAGE_TYPE.PING:
         // Send back PONG with updated client game model if player is in an active game
@@ -301,7 +293,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.LIST_GAMES:
-        await this.handleListGames(clientId, message);
+        await this.handleListGames(clientId);
         break;
 
       case MESSAGE_TYPE.CREATE_GAME:
@@ -345,7 +337,7 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.SYNC_STATE:
-        await this.handleSyncState(clientId, message);
+        await this.handleSyncState(clientId);
         break;
 
       case MESSAGE_TYPE.GAME_COMMAND:
@@ -365,11 +357,11 @@ export class WebSocketServer {
         break;
 
       case MESSAGE_TYPE.EXIT_RESIGN:
-        await this.handleExitResign(clientId, message);
+        await this.handleExitResign(clientId);
         break;
 
       case MESSAGE_TYPE.LOGOUT:
-        await this.handleLogout(clientId, message);
+        await this.handleLogout();
         break;
 
       default:
@@ -569,7 +561,7 @@ export class WebSocketServer {
   }
 
   // Message handlers - Basic game management
-  private async handleListGames(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleListGames(clientId: string): Promise<void> {
     try {
       const client = this.clients.get(clientId);
       if (!client) return;
@@ -1103,7 +1095,7 @@ export class WebSocketServer {
     }
   }
 
-  private async handleSyncState(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleSyncState(clientId: string): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client) return;
 
@@ -1406,7 +1398,7 @@ export class WebSocketServer {
     }
   }
 
-  private async handleExitResign(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleExitResign(clientId: string): Promise<void> {
     const client = this.clients.get(clientId);
     if (!client || !client.gameId || !client.sessionId) {
       logger.warn(`Exit/Resign attempted by client without active game session`);
@@ -1484,7 +1476,7 @@ export class WebSocketServer {
     }
   }
 
-  private async handleLogout(clientId: string, message: IMessage<unknown>): Promise<void> {
+  private async handleLogout(): Promise<void> {
     // TODO: Implement logout
     logger.warn("handleLogout not yet implemented");
   }

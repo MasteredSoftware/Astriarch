@@ -3,7 +3,7 @@ import { GameEvent } from "../models/GameEvent";
 import { GameCommandLog } from "../models/GameCommandLog";
 import { SequenceCounter } from "../models/SequenceCounter";
 import { logger } from "../utils/logger";
-import type { ClientEvent, GameCommand, CommandResult, DomainEvent, PersistedCommand } from "astriarch-engine";
+import type { ClientEvent, GameCommand, CommandResult, PersistedCommand } from "astriarch-engine";
 
 /**
  * EventPersistenceService

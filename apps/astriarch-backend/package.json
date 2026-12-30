@@ -14,8 +14,8 @@
     "repair:orphaned-game-logs": "node scripts/repair-orphaned-game-logs.js",
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
-    "lint": "eslint src/**/*.ts",
-    "lint:check": "eslint src/**/*.ts",
+    "lint": "eslint \"src/**/*.ts\"",
+    "lint:check": "eslint \"src/**/*.ts\"",
     "type-check": "tsc --noEmit -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -39,6 +39,7 @@
     "ws": "^8.23.0"
   },
   "devDependencies": {
+    "@eslint/js": "^8.57.1",
     "@types/async": "^3.2.24",
     "@types/cookie": "^1.0.0",
     "@types/cookie-parser": "^1.4.6",

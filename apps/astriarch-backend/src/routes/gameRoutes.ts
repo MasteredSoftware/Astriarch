@@ -1,5 +1,4 @@
 import { Router, Request, Response, type Router as ExpressRouter } from "express";
-import { logger } from "../utils/logger";
 import * as engine from "astriarch-engine";
 
 const router: ExpressRouter = Router();
