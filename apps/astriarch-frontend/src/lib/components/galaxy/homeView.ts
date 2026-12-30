@@ -28,8 +28,8 @@ export interface Insets {
 /**
  * Stage edges (CSS px) covered by the panels in CanvasOverlays.svelte. Compact: the event log
  * along the bottom, with the planet chip in the top left corner and a row of task buttons,
- * one per task type, in the top right. Full: the planet card on the left, the tasks along the
- * top and the event log at the bottom, so nothing more is in the corners.
+ * one per task type, in the top right. Full: the planet card on the left, a stack of task
+ * cards, one per task type, at the top and the event log at the bottom.
  */
 export function compactInsets(taskButtons: number): Insets {
 	return {
@@ -43,15 +43,23 @@ export function compactInsets(taskButtons: number): Insets {
 		cornerHeight: 44
 	};
 }
-export const FULL_INSETS: Insets = {
-	top: 72,
-	right: 16,
-	bottom: 72,
-	left: 208,
-	cornerLeft: 0,
-	cornerRight: 0,
-	cornerHeight: 0
-};
+
+/**
+ * The task cards only cover the right, but the whole view starts below them: that keeps the
+ * neighbours in the clear as well as home, and nothing is left in the corners.
+ */
+export function fullInsets(taskCards: number): Insets {
+	return {
+		// Each card is 50px tall, with an 8px gap; the stack starts 16px down
+		top: 14 + taskCards * 58,
+		right: 16,
+		bottom: 72,
+		left: 208,
+		cornerLeft: 0,
+		cornerRight: 0,
+		cornerHeight: 0
+	};
+}
 
 /** How far (galaxy units) a planet's name, rings and strength numbers reach from its centre. */
 export const PLANET_EXTENT = 32;

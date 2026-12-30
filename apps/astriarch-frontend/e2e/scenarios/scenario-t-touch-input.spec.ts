@@ -49,8 +49,8 @@ import {
 import { PLANET_EXTENT } from '../../src/lib/components/galaxy/homeView';
 
 const SEED = 20261125;
-/** Puts the second player's home level with the task buttons, where a second one would cover it. */
-const GUEST_HOME_UNDER_BUTTONS_SEED = 3;
+/** Puts the second player's home by the task buttons or cards, where a second one would cover it. */
+const GUEST_HOME_UNDER_TASKS_SEED = 3;
 const BACKEND_PORT = process.env.TEST_BACKEND_PORT ?? '8002';
 
 /**
@@ -99,6 +99,8 @@ async function startTouchGame(
 const { defaultBrowserType, ...PHONE } = devices['Pixel 7 landscape'];
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { defaultBrowserType: _portraitBrowser, ...PHONE_PORTRAIT } = devices['Pixel 7'];
+/** A laptop browser window: full layout, and short enough for task cards to matter. */
+const DESKTOP_SHORT = { viewport: { width: 1366, height: 650 } };
 
 /**
  * Pans, pinches and the page pinch are sent through the Chrome DevTools Protocol (real touch
@@ -508,54 +510,69 @@ test.describe('Scenario T — a turn played by touch only (portrait phone)', () 
 		expect(await stageScale(page), 'refitted with the full layout insets').toBeCloseTo(full);
 	});
 
-	test('a second task type moves home clear of the buttons', async ({ browser }) => {
-		// The host's home is always top left; the guest's is in the top right of its quadrant
-		const hostContext = await browser.newContext(PHONE_PORTRAIT);
-		const guestContext = await browser.newContext(PHONE_PORTRAIT);
-		await guestContext.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
-		await protestInStateSyncs(guestContext);
-		const page = await guestContext.newPage();
-		await setGalaxySeed(GUEST_HOME_UNDER_BUTTONS_SEED);
-		await startTouchGame(await hostContext.newPage(), hostContext, {
-			quickStart: false,
-			guest: page
+	for (const { name, options, cards } of [
+		{ name: 'buttons (phone)', options: PHONE_PORTRAIT, cards: false },
+		{ name: 'cards (desktop)', options: DESKTOP_SHORT, cards: true }
+	]) {
+		test(`a second task type moves home clear of the ${name}`, async ({ browser }) => {
+			// The host's home is always top left; the guest's is in the top right of its quadrant
+			const hostContext = await browser.newContext(options);
+			const guestContext = await browser.newContext(options);
+			await guestContext.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
+			await protestInStateSyncs(guestContext);
+			const page = await guestContext.newPage();
+			await setGalaxySeed(GUEST_HOME_UNDER_TASKS_SEED);
+			await startTouchGame(await hostContext.newPage(), hostContext, {
+				quickStart: false,
+				guest: page
+			});
+			await setGalaxySeed(SEED);
+			const home = (await selectedPlanet(page))!;
+			const panel = page.getByTestId('task-notification-panel');
+			const tasks = panel.getByTestId('task-group-next');
+			await expect(tasks).toHaveCount(1);
+			const canvas = (await page.locator('canvas').first().boundingBox())!;
+			const homeEdges = async () => {
+				const { x, y } = (await waitForStablePlanetPosition(page, home))!;
+				const extent = PLANET_EXTENT * (await stageScale(page));
+				return { right: canvas.x + x + extent, top: canvas.y + y - extent };
+			};
+			// Otherwise there is nothing to move: a second button (44px, to the left) or card
+			// (50px, below), with its 8px gap, would cover home
+			const first = (await panel.boundingBox())!;
+			const before = await homeEdges();
+			expect(before.right, 'home is under where a second task goes').toBeGreaterThan(
+				cards ? first.x : first.x - 52
+			);
+			expect(before.top, 'home is level with a second task').toBeLessThan(
+				first.y + first.height + (cards ? 58 : 0)
+			);
+
+			// A protesting citizen in the synced state: a second task type on the next tick
+			await page.evaluate(() => window.__astriarchTest!.requestStateSync());
+			await expect(tasks).toHaveCount(2, { timeout: 15_000 });
+
+			const both = (await panel.boundingBox())!;
+			const moved = await homeEdges();
+			if (cards) {
+				expect(moved.top, 'home is below the cards').toBeGreaterThanOrEqual(both.y + both.height);
+			} else {
+				expect(moved.top, 'home is level with the buttons').toBeLessThan(both.y + both.height);
+				expect(moved.right, 'home is left of the buttons').toBeLessThanOrEqual(both.x);
+			}
+			const position = await waitForStablePlanetPosition(page, home);
+
+			// A queued building takes a task away, and the map stays where it is
+			await page.locator('.clickable-card', { hasText: 'Farm' })[cards ? 'click' : 'tap']();
+			await expect(tasks).toHaveCount(1, { timeout: 15_000 });
+			expect(await waitForStablePlanetPosition(page, home), 'the map did not move back').toEqual(
+				position
+			);
+
+			await hostContext.close();
+			await guestContext.close();
 		});
-		await setGalaxySeed(SEED);
-		const home = (await selectedPlanet(page))!;
-		const panel = page.getByTestId('task-notification-panel');
-		const buttons = panel.getByTestId('task-group-next');
-		await expect(buttons).toHaveCount(1);
-		const canvas = (await page.locator('canvas').first().boundingBox())!;
-		const homeEdges = async () => {
-			const { x, y } = (await waitForStablePlanetPosition(page, home))!;
-			const extent = PLANET_EXTENT * (await stageScale(page));
-			return { right: canvas.x + x + extent, top: canvas.y + y - extent };
-		};
-		// Otherwise there is nothing to move: a second button (44px and its 8px gap) would cover home
-		expect((await homeEdges()).right, 'home is under where a second button goes').toBeGreaterThan(
-			(await panel.boundingBox())!.x - 52
-		);
-
-		// A protesting citizen in the synced state: a second task type on the next tick
-		await page.evaluate(() => window.__astriarchTest!.requestStateSync());
-		await expect(buttons).toHaveCount(2, { timeout: 15_000 });
-
-		const row = (await panel.boundingBox())!;
-		const moved = await homeEdges();
-		expect(moved.top, 'home is level with the buttons').toBeLessThan(row.y + row.height);
-		expect(moved.right, 'home is left of the buttons').toBeLessThanOrEqual(row.x);
-		const position = await waitForStablePlanetPosition(page, home);
-
-		// A queued building takes a task away, and the map stays where it is
-		await page.locator('.clickable-card', { hasText: 'Farm' }).tap();
-		await expect(buttons).toHaveCount(1, { timeout: 15_000 });
-		expect(await waitForStablePlanetPosition(page, home), 'the map did not move back').toEqual(
-			position
-		);
-
-		await hostContext.close();
-		await guestContext.close();
-	});
+	}
 
 	for (const move of ['a mouse drag', 'a pinch'] as const) {
 		test(`after ${move}, a resize keeps the player's zoom`, async ({ page, context }) => {

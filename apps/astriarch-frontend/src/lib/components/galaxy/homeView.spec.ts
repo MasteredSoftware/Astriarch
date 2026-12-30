@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { GALAXY_HEIGHT, GALAXY_WIDTH } from 'astriarch-engine';
 import {
-	FULL_INSETS,
 	HOME_VIEW_MAX_SCALE,
 	HOME_VIEW_MIN_SCALE,
 	PLANET_EXTENT,
 	compactInsets,
+	fullInsets,
 	homeView,
 	type Insets
 } from './homeView';
@@ -43,8 +43,8 @@ function viewFor(stage: { width: number; height: number }, insets: Insets, q: nu
 describe('homeView', () => {
 	it.each([0, 1, 2, 3])('shows every planet of quadrant %i clear of the overlays', (q) => {
 		for (const [stage, insets] of [
-			[LAPTOP, FULL_INSETS],
-			[{ width: 1320, height: 1000 }, FULL_INSETS],
+			[LAPTOP, fullInsets(1)],
+			[{ width: 1320, height: 1000 }, fullInsets(1)],
 			[PHONE, compactInsets(1)]
 		] as const) {
 			const { view, onStage } = viewFor(stage, insets, q);
@@ -59,11 +59,11 @@ describe('homeView', () => {
 	});
 
 	it('is about 200% on a laptop', () => {
-		expect(viewFor(LAPTOP, FULL_INSETS, 0).view.scale).toBeCloseTo(912 / W);
+		expect(viewFor(LAPTOP, fullInsets(1), 0).view.scale).toBeCloseTo(912 / W);
 	});
 
 	it('stops zooming in on a very large stage', () => {
-		const { view } = viewFor({ width: 3000, height: 2000 }, FULL_INSETS, 0);
+		const { view } = viewFor({ width: 3000, height: 2000 }, fullInsets(1), 0);
 		expect(view.scale).toBe(HOME_VIEW_MAX_SCALE);
 	});
 
@@ -99,7 +99,22 @@ describe('homeView', () => {
 		expect(homeRight).toBeLessThanOrEqual(rowLeft);
 	});
 
+	it.each([1, 2, 3])('keeps the whole quadrant below a stack of %i task cards', (cards) => {
+		// 1366x650 landscape and 1024x1366 portrait, where the height limits the zoom
+		for (const stage of [
+			{ width: 734, height: 538 },
+			{ width: 992, height: 635 }
+		]) {
+			for (const q of [0, 1, 2, 3]) {
+				const { view, onStage } = viewFor(stage, fullInsets(cards), q);
+				const highest = Math.min(...onStage.map((p) => p.y)) - PLANET_EXTENT * view.scale;
+				// The stack of 50px cards, 8px apart, starts 16px down
+				expect(highest).toBeGreaterThanOrEqual(16 + cards * 58 - 8);
+			}
+		}
+	});
+
 	it('is null when no quadrant holds the home planet', () => {
-		expect(homeView(LAPTOP, FULL_INSETS, QUADRANTS, [], { x: -5, y: 0 })).toBeNull();
+		expect(homeView(LAPTOP, fullInsets(1), QUADRANTS, [], { x: -5, y: 0 })).toBeNull();
 	});
 });
