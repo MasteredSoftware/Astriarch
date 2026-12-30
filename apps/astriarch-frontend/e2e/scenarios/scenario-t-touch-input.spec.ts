@@ -384,4 +384,37 @@ test.describe('Scenario T — a turn played by touch only (portrait phone)', () 
 		const fleets = await page.evaluate(() => window.__astriarchTest!.fleetsInTransit());
 		expect(fleets.map((f) => f.destinationPlanetId)).toEqual([destinationId]);
 	});
+
+	test('opens zoomed in on the home quadrant, and research tiles do not overlap', async ({
+		page,
+		context
+	}) => {
+		await startTouchGame(page, context, { quickStart: false });
+		const home = (await selectedPlanet(page))!;
+
+		// The home planet is in view and stays there: selecting it at the start doesn't pan
+		expect(await stageScale(page), 'planets are a readable size').toBeGreaterThanOrEqual(0.75);
+		const planets = await tappablePlanets(page);
+		expect([...planets.keys()], 'home planet clear of the overlays').toContain(home);
+		expect(planets.size, 'its neighbours are in view too').toBeGreaterThanOrEqual(3);
+
+		await page.getByRole('button', { name: 'Research', exact: true }).first().tap();
+		const tiles = page.locator('.toggle-button.variant-icon');
+		await expect(tiles).toHaveCount(13);
+		await tiles.last().scrollIntoViewIfNeeded();
+		await page.screenshot({ path: test.info().outputPath('research.png') });
+		const boxes = await tiles.evaluateAll((els) =>
+			els.map((el) => {
+				const { left, right, top, bottom } = el.getBoundingClientRect();
+				return { name: el.getAttribute('aria-label'), left, right, top, bottom };
+			})
+		);
+		const overlaps = boxes.flatMap((a, i) =>
+			boxes
+				.slice(i + 1)
+				.filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+				.map((b) => `${a.name} / ${b.name}`)
+		);
+		expect(overlaps).toEqual([]);
+	});
 });

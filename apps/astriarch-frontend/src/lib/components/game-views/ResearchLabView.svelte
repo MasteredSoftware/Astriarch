@@ -389,11 +389,12 @@
 				<h2 class="mb-4 font-['Orbitron'] text-xl font-bold tracking-wider text-white">
 					Research improvements
 				</h2>
-				<div class="flex {$layoutMode === 'landscape' ? 'flex-col' : ''}">
+				<!-- Portrait: the status goes beside the tiles, or below them when there is no room -->
+				<div class="flex {$layoutMode === 'landscape' ? 'flex-col' : 'flex-wrap gap-x-8'}">
 					<!-- Compact: the three tile groups wrap instead of overflowing -->
 					<div class="compact:h-auto compact:flex-wrap compact:gap-x-8 compact:gap-y-4 flex h-55">
 						<!-- Create Ships Column -->
-						<div class="compact:mr-0 mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex shrink-0 flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Create Ships</p>
 
 							<div class="grid grid-cols-2 gap-2">
@@ -429,7 +430,7 @@
 						</div>
 
 						<!-- Ships Column -->
-						<div class="compact:mr-0 mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex shrink-0 flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Ships</p>
 
 							<div class="grid grid-cols-1 gap-2">
@@ -459,7 +460,7 @@
 						</div>
 
 						<!-- Buildings -->
-						<div class="compact:mr-0 mr-16 flex flex-col items-center">
+						<div class="compact:mr-0 mr-16 flex shrink-0 flex-col items-center">
 							<p class="mb-4 font-['Orbitron'] text-sm font-semibold text-white">Buildings</p>
 
 							<div class="grid grid-cols-2 gap-2">
@@ -488,7 +489,11 @@
 							</div>
 						</div>
 					</div>
-					<div class="compact:mt-4 compact:h-auto flex h-40">
+					<div
+						class="compact:mt-4 compact:h-auto flex h-40 {$layoutMode === 'landscape'
+							? ''
+							: 'flex-1 basis-64'}"
+					>
 						<!-- Conditional Right Section -->
 						<div class="flex flex-1 flex-col">
 							{#if selectedCustomShipType && !isCustomShipResearch}
