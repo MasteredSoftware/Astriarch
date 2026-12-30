@@ -1,10 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PlanetById } from '../model/clientModel';
-import { CitizenWorkerType, PlanetData, PlanetType, PlanetProductionItemType } from '../model/planet';
+import {
+  CitizenWorkerType,
+  PlanetData,
+  PlanetImprovementType,
+  PlanetType,
+  PlanetProductionItemType,
+} from '../model/planet';
 import { PlayerData } from '../model/player';
 import { startNewTestGame, TestGameData } from '../test/testUtils';
 import { ClientGameModel } from './clientGameModel';
+import { CommandProcessor } from './CommandProcessor';
+import { DemolishImprovementCommand, GameCommandType, RemoveProductionItemCommand } from './GameCommands';
+import { GameModel } from './gameModel';
 import { Planet } from './planet';
+import { PlanetProductionItem } from './planetProductionItem';
 
 let testGameData: TestGameData;
 let player1: PlayerData;
@@ -624,6 +634,63 @@ describe('Planet', function () {
       expect(result).toBe(true);
       expect(testPlanet.buildQueue.length).toBe(1);
       expect(testPlanet.buildQueue[0]).toBe(originalSecondItem); // Second item should now be first
+    });
+
+    describe('with a demolish order, which costs nothing', () => {
+      beforeEach(() => {
+        testPlanet.buildQueue = [];
+        testPlanet.builtImprovements[PlanetImprovementType.Farm] = 1;
+        Object.assign(testPlanet.resources, { food: 40, energy: 30, ore: 20, iridium: 10 });
+      });
+
+      const queueDemolishFarm = () => {
+        const command: DemolishImprovementCommand = {
+          type: GameCommandType.DEMOLISH_IMPROVEMENT,
+          commandId: 'demolish',
+          playerId: player1.id,
+          timestamp: 0,
+          planetId: testPlanet.id,
+          productionItem: PlanetProductionItem.constructPlanetImprovementToDestroy(PlanetImprovementType.Farm),
+        };
+        const { modelData, grid } = testGameData.gameModel;
+        expect(CommandProcessor.processCommand(modelData, grid, command).success).toBe(true);
+      };
+
+      it('should leave resources unchanged when the order is cancelled', () => {
+        queueDemolishFarm();
+
+        const command: RemoveProductionItemCommand = {
+          type: GameCommandType.REMOVE_PRODUCTION_ITEM,
+          commandId: 'cancel',
+          playerId: player1.id,
+          timestamp: 0,
+          planetId: testPlanet.id,
+          index: 0,
+        };
+        const { modelData, grid } = testGameData.gameModel;
+        expect(CommandProcessor.processCommand(modelData, grid, command).success).toBe(true);
+
+        expect(testPlanet.buildQueue).toHaveLength(0);
+        expect(testPlanet.resources).toMatchObject({ food: 40, energy: 30, ore: 20, iridium: 10 });
+      });
+
+      it('should refund nothing when production was already applied to the order', () => {
+        const item = PlanetProductionItem.constructPlanetImprovementToDestroy(PlanetImprovementType.Farm);
+        item.resourcesSpent = true;
+        item.productionCostComplete = 5;
+
+        expect(Planet.getRefundAmount(item)).toEqual({ energyCost: 0, oreCost: 0, iridiumCost: 0 });
+      });
+
+      it('should leave resources unchanged when the planet is captured with the order queued', () => {
+        queueDemolishFarm();
+        const { modelData } = testGameData.gameModel;
+
+        GameModel.changePlanetOwner(player1, modelData.players[1], testPlanet, modelData.currentCycle);
+
+        expect(testPlanet.buildQueue).toHaveLength(0);
+        expect(testPlanet.resources).toMatchObject({ food: 40, energy: 30, ore: 20, iridium: 10 });
+      });
     });
   });
 });
