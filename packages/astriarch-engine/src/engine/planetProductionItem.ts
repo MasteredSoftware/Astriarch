@@ -29,6 +29,11 @@ export interface CanBuildValidationResult {
   missingPrerequisite?: BuildPrerequisite;
 }
 
+/** The item to queue for a client's request, or why the request is refused */
+export type RequestedItemResult =
+  | { item: PlanetProductionItemData }
+  | { item?: undefined; reason: string; possibleDesync: boolean };
+
 export class PlanetProductionItem {
   private static constructPlanetProductionItem(itemType: PlanetProductionItemType): PlanetProductionItemData {
     return {
@@ -142,6 +147,54 @@ export class PlanetProductionItem {
       base.energyCost = Math.ceil(base.energyCost * costMultiplier);
     }
     return base;
+  }
+
+  /**
+   * Builds a fresh item from the types in a client's request. Costs, progress and everything else on the
+   * requested item are ignored, and a custom ship must match the design the player has researched.
+   */
+  public static constructFromRequest(requested: PlanetProductionItemData, player: PlayerData): RequestedItemResult {
+    const { itemType, improvementData, starshipData } = requested;
+
+    if (
+      itemType === PlanetProductionItemType.PlanetImprovement ||
+      itemType === PlanetProductionItemType.PlanetImprovementToDestroy
+    ) {
+      const type = improvementData?.type;
+      // a numeric enum also maps names to values, so check for a number too
+      if (typeof type !== 'number' || PlanetImprovementType[type] === undefined) {
+        return { reason: 'Invalid improvement type', possibleDesync: false };
+      }
+      return {
+        item:
+          itemType === PlanetProductionItemType.PlanetImprovement
+            ? this.constructPlanetImprovement(type)
+            : this.constructPlanetImprovementToDestroy(type),
+      };
+    }
+
+    if (itemType === PlanetProductionItemType.StarShipInProduction) {
+      const type = starshipData?.type;
+      if (typeof type !== 'number' || StarShipType[type] === undefined) {
+        return { reason: 'Invalid ship type', possibleDesync: false };
+      }
+      const requestedDesign = starshipData?.customShipData;
+      if (!requestedDesign) {
+        return { item: this.constructStarShipInProduction(type) };
+      }
+      const researchedDesign = Research.getResearchedCustomShipData(type, player);
+      if (
+        !researchedDesign ||
+        requestedDesign.advantageAgainst !== researchedDesign.advantageAgainst ||
+        requestedDesign.disadvantageAgainst !== researchedDesign.disadvantageAgainst
+      ) {
+        // A client whose clock is slightly ahead can finish the research before the server does
+        return { reason: 'Custom ship does not match your research', possibleDesync: true };
+      }
+      return { item: this.constructStarShipInProduction(type, researchedDesign) };
+    }
+
+    return { reason: 'Invalid production item type', possibleDesync: false };
   }
 
   public static toString(item: PlanetProductionItemData) {

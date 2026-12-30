@@ -47,6 +47,7 @@ import {
 } from './GameCommands';
 import { Player } from './player';
 import { Research } from './research';
+import { PlanetProductionItem } from './planetProductionItem';
 import { Fleet } from './fleet';
 import { StarShipType } from '../model/fleet';
 import { TradingCenter } from './tradingCenter';
@@ -222,14 +223,24 @@ export class CommandProcessor {
       };
     }
 
-    const productionItem = command.productionItem;
-    if (!productionItem) {
+    if (!command.productionItem) {
       return {
         success: false,
         error: this.createError('Production item not provided', CommandResultErrorCode.INVALID_PARAMETER),
         events: [],
       };
     }
+
+    // Never trust the costs or progress on the client's item
+    const requested = PlanetProductionItem.constructFromRequest(command.productionItem, player);
+    if (!requested.item) {
+      return {
+        success: false,
+        error: this.createError(requested.reason, CommandResultErrorCode.INVALID_PARAMETER, requested.possibleDesync),
+        events: [],
+      };
+    }
+    const productionItem = requested.item;
 
     // Apply drift compensation if client sent their cycle
     let compensationApplied = false;
@@ -409,14 +420,31 @@ export class CommandProcessor {
       };
     }
 
-    const productionItem = command.productionItem;
-    if (!productionItem) {
+    if (!command.productionItem) {
       return {
         success: false,
         error: this.createError('Production item not provided for demolish', CommandResultErrorCode.INVALID_PARAMETER),
         events: [],
       };
     }
+
+    if (command.productionItem.itemType !== PlanetProductionItemType.PlanetImprovementToDestroy) {
+      return {
+        success: false,
+        error: this.createError('Production item is not a demolish order', CommandResultErrorCode.INVALID_PARAMETER),
+        events: [],
+      };
+    }
+
+    const requested = PlanetProductionItem.constructFromRequest(command.productionItem, player);
+    if (!requested.item) {
+      return {
+        success: false,
+        error: this.createError(requested.reason, CommandResultErrorCode.INVALID_PARAMETER, requested.possibleDesync),
+        events: [],
+      };
+    }
+    const productionItem = requested.item;
 
     // Enqueue demolish order using engine method
     const canBuild = Player.enqueueProductionItemAndSpendResourcesIfPossible(

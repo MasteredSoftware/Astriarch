@@ -132,26 +132,49 @@ export class Research {
     return this.getResearchData(player, researchType).chance ?? 0;
   }
 
-  public static getResearchDataByStarshipHullType(hullType: StarShipType, player: PlayerData) {
-    let researchData;
+  /** The research that unlocks the custom design of a hull; undefined for hulls with no custom design */
+  private static getCustomShipResearchType(hullType: StarShipType): ResearchType | undefined {
     switch (hullType) {
       case StarShipType.SystemDefense:
-        researchData = this.getResearchData(player, ResearchType.NEW_SHIP_TYPE_DEFENDER);
-        break;
+        return ResearchType.NEW_SHIP_TYPE_DEFENDER;
       case StarShipType.Scout:
-        researchData = this.getResearchData(player, ResearchType.NEW_SHIP_TYPE_SCOUT);
-        break;
+        return ResearchType.NEW_SHIP_TYPE_SCOUT;
       case StarShipType.Destroyer:
-        researchData = this.getResearchData(player, ResearchType.NEW_SHIP_TYPE_DESTROYER);
-        break;
+        return ResearchType.NEW_SHIP_TYPE_DESTROYER;
       case StarShipType.Cruiser:
-        researchData = this.getResearchData(player, ResearchType.NEW_SHIP_TYPE_CRUISER);
-        break;
+        return ResearchType.NEW_SHIP_TYPE_CRUISER;
       case StarShipType.Battleship:
-        researchData = this.getResearchData(player, ResearchType.NEW_SHIP_TYPE_BATTLESHIP);
-        break;
+        return ResearchType.NEW_SHIP_TYPE_BATTLESHIP;
+      default:
+        return undefined;
     }
-    return researchData ? (researchData as StarshipAdvantageData) : undefined;
+  }
+
+  public static getResearchDataByStarshipHullType(hullType: StarShipType, player: PlayerData) {
+    const researchType = this.getCustomShipResearchType(hullType);
+    return researchType === undefined
+      ? undefined
+      : (this.getResearchData(player, researchType) as StarshipAdvantageData);
+  }
+
+  /**
+   * A copy of the player's custom design for a hull, or undefined until its research is complete
+   * (the design is stored as soon as the research is queued)
+   */
+  public static getResearchedCustomShipData(
+    hullType: StarShipType,
+    player: PlayerData,
+  ): StarshipAdvantageData | undefined {
+    const researchType = this.getCustomShipResearchType(hullType);
+    if (researchType === undefined) {
+      return undefined;
+    }
+    const { currentResearchLevel, data } = player.research.researchProgressByType[researchType];
+    const { advantageAgainst, disadvantageAgainst } = data;
+    if (currentResearchLevel < 0 || advantageAgainst === undefined || disadvantageAgainst === undefined) {
+      return undefined;
+    }
+    return { advantageAgainst, disadvantageAgainst };
   }
 
   public static getCreditAndResearchAmountEarnedPerTurn(researchData: ResearchData, creditAmountAtMaxPercent: number) {
