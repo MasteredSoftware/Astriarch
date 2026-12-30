@@ -2,13 +2,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { browser } from '$app/env';
 	import { keyboardShortcutService } from '#lib/services/keyboardShortcuts.ts';
-	import {
-		clientGameModel,
-		resourceData,
-		population,
-		gameTime,
-		isGameRunning
-	} from '#lib/stores/gameStore.ts';
+	import { clientGameModel, resourceData, population, gameTime } from '#lib/stores/gameStore.ts';
 	import { multiplayerGameStore } from '#lib/stores/multiplayerGameStore.ts';
 	import type { MultiplayerGameState } from '#lib/stores/multiplayerGameStore.ts';
 
@@ -360,7 +354,6 @@
 				resourceData={$resourceData}
 				population={$population}
 				stardate={$gameTime.stardate}
-				isRunning={$isGameRunning}
 				onExitGame={handleExitGame}
 			/>
 		</header>
@@ -386,18 +379,6 @@
 								onExitGame={handleExitGame}
 							/>
 						</div>
-					{/if}
-				</div>
-
-				<div class="flex items-center space-x-4">
-					{#if gameStarted}
-						<Text
-							style="font-size: 12px; color: {$isGameRunning
-								? '#10B981'
-								: '#EF4444'}; margin-left: 8px;"
-						>
-							{$isGameRunning ? '● RUNNING' : '⏸ PAUSED'}
-						</Text>
 					{/if}
 				</div>
 			</div>

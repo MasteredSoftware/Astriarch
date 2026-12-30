@@ -14,11 +14,10 @@
 		resourceData: ResourceData;
 		population: number;
 		stardate: string | number;
-		isRunning: boolean;
 		onExitGame?: () => void;
 	}
 
-	let { resourceData, population, stardate, isRunning, onExitGame }: Props = $props();
+	let { resourceData, population, stardate, onExitGame }: Props = $props();
 
 	type Item = { type: IconImageType; amount: string; perTurn?: number; color?: string };
 
@@ -63,15 +62,6 @@
 			</div>
 		{/each}
 	</div>
-
-	<span
-		class="shrink-0 text-xs {isRunning ? 'text-emerald-500' : 'text-red-500'}"
-		title={isRunning ? 'Running' : 'Paused'}
-		aria-label={isRunning ? 'Game running' : 'Game paused'}
-		role="status"
-	>
-		{isRunning ? '●' : '⏸'}
-	</span>
 
 	<div class="flex shrink-0 items-center">
 		<VolumeButton compact />
