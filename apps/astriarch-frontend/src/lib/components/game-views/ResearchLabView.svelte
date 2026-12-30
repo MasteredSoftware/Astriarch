@@ -220,7 +220,19 @@
 	/** Accessible name of a tile: the level badge is inside the button, so aria-label must include it */
 	function tileLabel(name: string, researchType: ResearchType): string {
 		const level = getResearchLevel(researchType);
-		return level > 0 ? `${name}, level ${level}` : name;
+		const label = level > 0 ? `${name}, level ${level}` : name;
+		return isResearchComplete(researchType) ? `${label}, complete` : label;
+	}
+
+	/** Tooltip of a tile */
+	function tileTitle(name: string, researchType: ResearchType): string {
+		return isResearchComplete(researchType) ? `${name} (complete)` : name;
+	}
+
+	/** Finished research is locked: a custom ship design can't be changed once it is researched */
+	function isResearchComplete(researchType: ResearchType): boolean {
+		const progress = progressData?.[researchType];
+		return progress ? !Research.canResearch(progress) : false;
 	}
 
 	function getResearchLevel(researchType: ResearchType): number {
@@ -404,7 +416,8 @@
 										selected={selectedCustomShipType === ship.researchType ||
 											currentType === ship.researchType}
 										aria-label={tileLabel(ship.name, ship.researchType)}
-										title={ship.name}
+										title={tileTitle(ship.name, ship.researchType)}
+										disabled={isResearchComplete(ship.researchType)}
 										onclick={() => selectCustomShipResearch(ship.researchType)}
 									>
 										<IconImage
@@ -439,7 +452,8 @@
 										variant="icon"
 										selected={currentType === improvement.researchType}
 										aria-label={tileLabel(improvement.name, improvement.researchType)}
-										title={improvement.name}
+										title={tileTitle(improvement.name, improvement.researchType)}
+										disabled={isResearchComplete(improvement.researchType)}
 										onclick={() => submitResearchItem(improvement.researchType)}
 									>
 										<IconImage type={improvement.icon} size={32} />
@@ -469,7 +483,8 @@
 										variant="icon"
 										selected={currentType === infra.researchType}
 										aria-label={tileLabel(infra.name, infra.researchType)}
-										title={infra.name}
+										title={tileTitle(infra.name, infra.researchType)}
+										disabled={isResearchComplete(infra.researchType)}
 										onclick={() => submitResearchItem(infra.researchType)}
 									>
 										<IconImage type={infra.icon} size={32} />

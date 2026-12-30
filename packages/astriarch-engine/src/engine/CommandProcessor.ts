@@ -11,6 +11,7 @@ import type { ClientModelData, ClientPlanet } from '../model/clientModel';
 import type { ModelData } from '../model/model';
 import type { PlanetData } from '../model/planet';
 import type { PlayerData } from '../model/player';
+import { ResearchType } from '../model/research';
 import type { Grid } from './grid';
 import {
   GameCommand,
@@ -45,6 +46,7 @@ import {
   TradeCancelledEvent,
 } from './GameCommands';
 import { Player } from './player';
+import { Research } from './research';
 import { PlanetProductionItem } from './planetProductionItem';
 import { Fleet } from './fleet';
 import { StarShipType } from '../model/fleet';
@@ -824,21 +826,32 @@ export class CommandProcessor {
       };
     }
 
-    // Set research in queue
-    player.research.researchTypeInQueue = command.researchType;
+    // Finished research is locked: a completed custom ship design can't be changed, and a maxed
+    // improvement would sit in the queue without ever completing
+    const requestedProgress = player.research.researchProgressByType[command.researchType as ResearchType];
+    if (command.researchType === ResearchType.UNKNOWN || !requestedProgress) {
+      return {
+        success: false,
+        error: this.createError('Invalid research type', CommandResultErrorCode.INVALID_PARAMETER),
+        events: [],
+      };
+    }
+    if (!Research.canResearch(requestedProgress)) {
+      return {
+        success: false,
+        error: this.createError(
+          'Research is already complete',
+          CommandResultErrorCode.INVALID_OPERATION,
+          true, // Possible desync - the client doesn't offer finished research
+        ),
+        events: [],
+      };
+    }
 
     // Store custom ship data if provided (for NEW_SHIP_TYPE_* research)
     // Validate and sanitize the data to prevent cheating or bugs
     if (command.data) {
-      const researchProgress =
-        player.research.researchProgressByType[
-          command.researchType as keyof typeof player.research.researchProgressByType
-        ];
-      if (
-        researchProgress &&
-        command.data.advantageAgainst !== undefined &&
-        command.data.disadvantageAgainst !== undefined
-      ) {
+      if (command.data.advantageAgainst !== undefined && command.data.disadvantageAgainst !== undefined) {
         // Validate that both values are valid StarShipType enum values
         const validShipTypes = Object.values(StarShipType).filter((value) => typeof value === 'number');
         const advantageValid = validShipTypes.includes(command.data.advantageAgainst);
@@ -868,21 +881,32 @@ export class CommandProcessor {
         }
 
         // Only set the specific properties we expect - don't trust client to send clean data
-        researchProgress.data = {
+        requestedProgress.data = {
           advantageAgainst: command.data.advantageAgainst,
           disadvantageAgainst: command.data.disadvantageAgainst,
         };
       }
     }
 
-    // Get research progress to determine turns remaining
-    const researchProgress =
-      player.research.researchProgressByType[
-        command.researchType as keyof typeof player.research.researchProgressByType
-      ];
-    const turnsRemaining = researchProgress
-      ? Math.ceil((researchProgress.researchPointsBase - researchProgress.researchPointsCompleted) / 10)
-      : 10; // Default estimate
+    // A hull finished without a design would be locked and could never be built
+    const { advantageAgainst, disadvantageAgainst } = requestedProgress.data;
+    if (
+      Research.researchTypeIndex[requestedProgress.type].isCustomShip &&
+      (advantageAgainst === undefined || disadvantageAgainst === undefined)
+    ) {
+      return {
+        success: false,
+        error: this.createError('Custom ship research needs a design', CommandResultErrorCode.INVALID_PARAMETER),
+        events: [],
+      };
+    }
+
+    // Set research in queue
+    player.research.researchTypeInQueue = command.researchType;
+
+    const turnsRemaining = Math.ceil(
+      (requestedProgress.researchPointsBase - requestedProgress.researchPointsCompleted) / 10,
+    );
 
     const event: ResearchQueuedEvent = {
       type: ClientEventType.RESEARCH_QUEUED,
