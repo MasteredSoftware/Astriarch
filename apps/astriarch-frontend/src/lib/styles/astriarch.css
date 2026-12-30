@@ -1,6 +1,9 @@
 /* Astriarch Design System */
 
 :root {
+	/* Component sizes */
+	--astriarch-card-md-width: 115px; /* medium Card; build grids size their tracks from it */
+
 	/* Astriarch Design System Colors */
 
 	/* Primary Color Palette */
