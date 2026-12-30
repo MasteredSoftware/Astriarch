@@ -294,7 +294,9 @@ export class GameController {
         shipsDestroyed.push(shipBefore.id);
       } else {
         // Ship survived - check for damage
-        const damageTaken = shipBefore.health - shipAfter.health;
+        // Measured against max strength, since a ship that levels up gains health along with it
+        const damageTaken =
+          Fleet.maxStrength(shipAfter) - shipAfter.health - (Fleet.maxStrength(shipBefore) - shipBefore.health);
         if (damageTaken > 0) {
           shipsDamaged.push({
             id: shipAfter.id,

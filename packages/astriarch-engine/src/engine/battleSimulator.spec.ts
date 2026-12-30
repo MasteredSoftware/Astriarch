@@ -479,5 +479,44 @@ describe('BattleSimulator', () => {
         );
       }
     });
+
+    it('should concentrate each round of defender fire on one scout until it is destroyed', () => {
+      for (let i = 0; i < 1000; i++) {
+        const scouts = Fleet.generateFleetWithShipCount(0, 2, 0, 0, 0, 0, null);
+        const defenders = Fleet.generateFleetWithShipCount(4, 0, 0, 0, 0, 0, { x: 0, y: 0 });
+
+        // The scouts don't fire back, so three rounds is often enough to destroy one and start on the other
+        for (let round = 0; round < 3; round++) {
+          const pending: FleetDamagePending = {};
+          for (const defender of defenders.starships) {
+            BattleSimulator.starshipFireWeapons(0, 0, defender, scouts.starships, pending);
+          }
+          BattleSimulator.dealDamage(player1, pending, {});
+          Fleet.reduceFleet(scouts);
+
+          const damaged = scouts.starships.filter((s) => s.health < Fleet.maxStrength(s));
+          expect(damaged.length).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+
+    it('should leave at most one of two scouts damaged after they beat four defenders', () => {
+      let battlesBothSurvived = 0;
+
+      for (let i = 0; i < 1000; i++) {
+        const scouts = Fleet.generateFleetWithShipCount(0, 2, 0, 0, 0, 0, null);
+        const defenders = Fleet.generateFleetWithShipCount(4, 0, 0, 0, 0, 0, { x: 0, y: 0 });
+        BattleSimulator.simulateFleetBattle(scouts, player1, defenders, player2);
+
+        // Damage as the player sees it: health against the max strength for the ship's level after the battle
+        const damaged = scouts.starships.filter((s) => s.health < Fleet.maxStrength(s));
+        if (scouts.starships.length === 2) {
+          battlesBothSurvived++;
+          expect(damaged.length).toBeLessThanOrEqual(1);
+        }
+      }
+
+      expect(battlesBothSurvived).toBeGreaterThan(0);
+    });
   });
 });

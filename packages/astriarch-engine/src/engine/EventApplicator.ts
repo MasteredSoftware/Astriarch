@@ -529,13 +529,13 @@ export class EventApplicator {
       }
     }
 
-    // Apply experience gains (future feature)
+    // Apply experience gains, after damage as in the battle (levelling up raises health)
     if (diff.shipsExperienceGained.length > 0) {
       const experienceMap = new Map(diff.shipsExperienceGained.map((e) => [e.id, e.experience]));
       for (const ship of fleet.starships) {
         const experience = experienceMap.get(ship.id);
         if (experience !== undefined) {
-          ship.experienceAmount += experience;
+          Fleet.addExperience(ship, experience);
         }
       }
     }
