@@ -633,7 +633,8 @@ export class GameController {
     ownedPlanets: PlanetById,
     playerWon: boolean,
   ) {
-    let turnsTaken = model.currentCycle;
+    //count at least one turn: the speed factor divides by this, so a game ending sooner would get a huge (or infinite) score
+    let turnsTaken = Math.max(model.currentCycle, 1);
     if (turnsTaken > 1000) {
       //some max, nobody should play this long?
       turnsTaken = 1000;

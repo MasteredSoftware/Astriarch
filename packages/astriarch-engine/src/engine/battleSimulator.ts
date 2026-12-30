@@ -29,7 +29,7 @@ export class BattleSimulator {
   private static STARSHIP_WEAPON_POWER = 2; //defenders have one gun and battleships have 16
   private static STARSHIP_WEAPON_POWER_HALF = 1;
   private static HOME_SYSTEM_ADVANTAGE = 0.05;
-  private static BATTLE_RANDOMNESS_FACTOR: 4.0; //the amount randomness (chance) when determining fleet conflict outcomes, it is the strength multiplyer where the winner is guaranteed to win
+  private static BATTLE_RANDOMNESS_FACTOR = 4.0; //strength ratio at which the estimated win chance reaches its 1% or 99% limit; does not affect battle outcomes
 
   public static simulateFleetBattle(
     f1: FleetData,
@@ -222,12 +222,19 @@ export class BattleSimulator {
     return hits.reduce((accum, curr) => accum + curr.damage, 0);
   }
 
+  /**
+   * The attacking fleet's estimated chance to win, as a whole percentage: 100 against no defenses, otherwise 1 - 99
+   */
   public static getAttackingFleetChances(playerFleetStrength: number, enemyFleetStrength: number): number {
+    if (enemyFleetStrength <= 0) {
+      return 100;
+    }
+
     let attackingFleetChances = 0;
     if (enemyFleetStrength > playerFleetStrength * this.BATTLE_RANDOMNESS_FACTOR) {
       attackingFleetChances = 1;
     } else if (playerFleetStrength > enemyFleetStrength * this.BATTLE_RANDOMNESS_FACTOR) {
-      attackingFleetChances = enemyFleetStrength == 0 ? 100 : 99;
+      attackingFleetChances = 99;
     } else {
       //algorithm for estimated chance: BATTLE_RANDOMNESS_FACTOR here = 4
       // % chance = 50 + LOG base 4(greater fleet strength / lesser fleet strength)
@@ -250,6 +257,6 @@ export class BattleSimulator {
         attackingFleetChances = 100 - randomnessUpperBounds;
       }
     }
-    return attackingFleetChances;
+    return Math.max(1, Math.min(99, attackingFleetChances));
   }
 }

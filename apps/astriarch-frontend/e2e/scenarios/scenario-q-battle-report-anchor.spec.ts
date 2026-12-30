@@ -9,7 +9,7 @@
  * would), and check the report has not moved. The check requires the opened report to be the
  * clicked battle's (its message and a BATTLE REPORT section). Native scroll anchoring
  * (`overflow-anchor`) is turned off on the list during the prepend, so only the app's anchor
- * can hold the report.
+ * can hold the report. It also checks the report's win chance.
  *
  * The rule that drops the anchor when the report is off screen is covered by the
  * `entryIntersectsView` unit tests: pushing a report below the fold is flaky here.
@@ -108,6 +108,8 @@ test.describe('Scenario Q — battle report anchor (#125)', () => {
 			.filter({ hasText: 'BATTLE REPORT' })
 			.filter({ hasText: message });
 		await expect(report).toHaveCount(1);
+		// 744 strength against a home planet's few defenders: over 4 to 1, so the estimate is its 99% cap
+		await expect(report).toContainText('Win Chance: 99%');
 		const reportId = (await report.getAttribute('data-activity-id'))!;
 		await expect.poll(() => reportOffset(page, reportId)).toBeLessThanOrEqual(1);
 		expect(await reportOffset(page, reportId)).toBeGreaterThanOrEqual(-1);
