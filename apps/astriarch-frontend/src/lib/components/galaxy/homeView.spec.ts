@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { GALAXY_HEIGHT, GALAXY_WIDTH } from 'astriarch-engine';
 import {
-	COMPACT_INSETS,
 	FULL_INSETS,
 	HOME_VIEW_MAX_SCALE,
 	HOME_VIEW_MIN_SCALE,
 	PLANET_EXTENT,
+	compactInsets,
 	homeView,
 	type Insets
 } from './homeView';
@@ -45,7 +45,7 @@ describe('homeView', () => {
 		for (const [stage, insets] of [
 			[LAPTOP, FULL_INSETS],
 			[{ width: 1320, height: 1000 }, FULL_INSETS],
-			[PHONE, COMPACT_INSETS]
+			[PHONE, compactInsets(1)]
 		] as const) {
 			const { view, onStage } = viewFor(stage, insets, q);
 			const extent = PLANET_EXTENT * view.scale - 0.001;
@@ -67,20 +67,36 @@ describe('homeView', () => {
 		expect(view.scale).toBe(HOME_VIEW_MAX_SCALE);
 	});
 
-	it.each([0, 1, 2, 3])('keeps home of quadrant %i in the clear on a tiny stage', (q) => {
-		const stage = { width: 288, height: 220 };
-		const { view, onStage } = viewFor(stage, COMPACT_INSETS, q);
-		expect(view.scale).toBe(HOME_VIEW_MIN_SCALE);
-		const home = onStage[0]!;
-		expect(home.y).toBeGreaterThan(COMPACT_INSETS.top);
-		expect(home.y).toBeLessThan(stage.height - COMPACT_INSETS.bottom);
-		// The whole planet is between the two corner panels, or below them
-		const { top, left, right, cornerWidth, cornerHeight } = COMPACT_INSETS;
-		const extent = PLANET_EXTENT * view.scale - 0.001;
-		const belowCorners = home.y - extent >= top + cornerHeight;
-		const betweenCorners =
-			home.x - extent >= left + cornerWidth && home.x + extent <= stage.width - right - cornerWidth;
-		expect(belowCorners || betweenCorners, 'home clear of the corner panels').toBe(true);
+	it.each([1, 2, 3].flatMap((buttons) => [0, 1, 2, 3].map((q) => [q, buttons] as const)))(
+		'keeps home of quadrant %i in the clear on a tiny stage with %i task buttons',
+		(q, buttons) => {
+			const stage = { width: 288, height: 220 };
+			const insets = compactInsets(buttons);
+			const { view, onStage } = viewFor(stage, insets, q);
+			expect(view.scale).toBe(HOME_VIEW_MIN_SCALE);
+			const home = onStage[0]!;
+			expect(home.y).toBeGreaterThan(insets.top);
+			expect(home.y).toBeLessThan(stage.height - insets.bottom);
+			// The whole planet is between the two corner panels, or below them
+			const { top, left, right, cornerLeft, cornerRight, cornerHeight } = insets;
+			const extent = PLANET_EXTENT * view.scale - 0.001;
+			const belowCorners = home.y - extent >= top + cornerHeight;
+			const betweenCorners =
+				home.x - extent >= left + cornerLeft &&
+				home.x + extent <= stage.width - right - cornerRight;
+			expect(belowCorners || betweenCorners, 'home clear of the corner panels').toBe(true);
+		}
+	);
+
+	it.each([1, 2, 3])('keeps a top-right home left of a row of %i task buttons', (buttons) => {
+		const planets = planetsIn(QUADRANTS[0]!);
+		const home = planets[2]!;
+		const insets = compactInsets(buttons);
+		const view = homeView(PHONE, insets, QUADRANTS, ALL_PLANETS, home)!;
+		const homeRight = view.position.x + (home.x + PLANET_EXTENT) * view.scale;
+		// The row of 44px buttons, 8px apart, ends at the right inset
+		const rowLeft = PHONE.width - insets.right - (buttons * 52 - 8);
+		expect(homeRight).toBeLessThanOrEqual(rowLeft);
 	});
 
 	it('is null when no quadrant holds the home planet', () => {

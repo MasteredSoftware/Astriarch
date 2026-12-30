@@ -24,7 +24,8 @@
 		type Point,
 		type StageView
 	} from './touchGestures';
-	import { COMPACT_INSETS, FULL_INSETS, homeView } from './homeView';
+	import { FULL_INSETS, compactInsets, homeView } from './homeView';
+	import { groupTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 	import { perfCount, perfStart, perfEnd, perfRegisterKonvaStage } from '#lib/perf/perfMonitor.ts';
 
 	let canvasContainer: HTMLDivElement;
@@ -83,6 +84,9 @@
 	// True until the player (or an auto-pan) moves the map: while it holds, a resize refits the
 	// opening view, and selecting the home planet doesn't pan away from it.
 	let showingHomeView = true;
+	// The most task buttons the opening view has made room for. It never drops, so the map
+	// doesn't move back and forth as tasks come and go.
+	let taskButtons = 1;
 
 	// The stage is sized to its container as measured (bind:clientWidth/Height, a
 	// ResizeObserver: no polling). The layout estimate only covers the moment before the
@@ -293,7 +297,7 @@
 		if (model && home && $gameGrid) {
 			view = homeView(
 				size,
-				$isCompactLayout ? COMPACT_INSETS : FULL_INSETS,
+				$isCompactLayout ? compactInsets(taskButtons) : FULL_INSETS,
 				$gameGrid.quadrants,
 				model.clientPlanets.map((p) => p.boundingHexMidPoint),
 				home.boundingHexMidPoint
@@ -568,6 +572,14 @@
 
 		if (!$clientGameModel) {
 			return;
+		}
+
+		if (showingHomeView) {
+			const groups = groupTaskNotifications($clientGameModel.taskNotifications).length;
+			if (groups > taskButtons) {
+				taskButtons = groups;
+				applyHomeView();
+			}
 		}
 
 		// Konva redraws a layer automatically when a node attribute changes, and

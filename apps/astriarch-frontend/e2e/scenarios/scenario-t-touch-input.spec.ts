@@ -22,8 +22,19 @@ import {
 	type CDPSession,
 	type Page
 } from '@playwright/test';
-import { openLobby, waitForConnected, createGame } from '../helpers/lobby';
-import { setOpponentSlot, startGame, OpponentType } from '../helpers/gameOptions';
+import {
+	openLobby,
+	waitForConnected,
+	createGame,
+	selectGameByName,
+	joinGame
+} from '../helpers/lobby';
+import {
+	setOpponentSlot,
+	startGame,
+	waitForGameOptions,
+	OpponentType
+} from '../helpers/gameOptions';
 import { waitForGameView } from '../helpers/inGame';
 import { cleanupTestData, testGameName } from '../helpers/cleanup';
 import { setGalaxySeed } from '../helpers/testBackend';
@@ -35,31 +46,51 @@ import {
 	waitForStablePlanetPosition,
 	canvasIsTopmostAt
 } from '../helpers/fleetScenario';
+import { PLANET_EXTENT } from '../../src/lib/components/galaxy/homeView';
 
 const SEED = 20261125;
+/** Puts the second player's home level with the task buttons, where a second one would cover it. */
+const GUEST_HOME_UNDER_BUTTONS_SEED = 3;
+const BACKEND_PORT = process.env.TEST_BACKEND_PORT ?? '8002';
 
-/** Hosts a game against an easy computer and waits for the game view (setup by mouse). */
+/**
+ * Hosts a game against an easy computer and waits for the game view (setup by mouse). With a
+ * `guest` page, that player joins too, in a game of four systems.
+ */
 async function startTouchGame(
 	page: Page,
 	context: BrowserContext,
-	opts: { quickStart: boolean }
+	opts: { quickStart: boolean; guest?: Page }
 ): Promise<void> {
+	const { guest } = opts;
 	await context.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
 	await page.goto('/');
 	await openLobby(page);
 	await waitForConnected(page);
 	await createGame(page, 'Thumbs');
-	await page.locator('[data-testid="game-name-input"]').fill(testGameName('scenarioT'));
+	const gameName = testGameName('scenarioT');
+	await page.locator('[data-testid="game-name-input"]').fill(gameName);
 	await page.locator('[data-testid="game-name-input"]').blur();
 	await selectById(page, 'galaxySize', GAME.galaxySize);
-	await selectById(page, 'systemsToGenerate', GAME.systemsToGenerate);
+	await selectById(page, 'systemsToGenerate', guest ? '4' : GAME.systemsToGenerate);
 	await selectById(page, 'planetsPerSystem', GAME.planetsPerSystem);
 	await setCheckbox(page, 'distributePlanets', GAME.distributePlanetsEvenly);
 	await setCheckbox(page, 'quickStart', opts.quickStart); // quick start: home has a Scout
-	await setOpponentSlot(page, 1, OpponentType.EASY_COMPUTER);
+	await setOpponentSlot(page, 1, guest ? OpponentType.OPEN : OpponentType.EASY_COMPUTER);
+	if (guest) {
+		await setOpponentSlot(page, 2, OpponentType.EASY_COMPUTER);
+		await guest.goto('/');
+		await openLobby(guest);
+		await waitForConnected(guest);
+		await selectGameByName(guest, gameName);
+		await joinGame(guest, 'Guest');
+		await waitForGameOptions(guest);
+	}
 	await startGame(page);
-	await waitForGameView(page);
-	await page.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
+	for (const player of guest ? [page, guest] : [page]) {
+		await waitForGameView(player);
+		await player.waitForFunction(() => !!window.__astriarchTest, undefined, { timeout: 15_000 });
+	}
 }
 
 // defaultBrowserType can't be set inside a describe: the profile's viewport, touch and
@@ -75,6 +106,26 @@ const { defaultBrowserType: _portraitBrowser, ...PHONE_PORTRAIT } = devices['Pix
  * mouse drags and the touch-action values run in both (the webkit project, R10).
  */
 const CDP_ONLY = 'multi-touch is sent through the Chrome DevTools Protocol (Chromium only)';
+
+/**
+ * Makes one citizen on each of the player's planets protest in every state sync from the
+ * server, so the engine raises a Citizens Protesting task that lasts.
+ */
+async function protestInStateSyncs(context: BrowserContext) {
+	// Only the backend's socket (not Vite's HMR socket).
+	await context.routeWebSocket(new RegExp(`:${BACKEND_PORT}(/|$)`), (ws) => {
+		const server = ws.connectToServer();
+		ws.onMessage((message) => server.send(message));
+		server.onMessage((message) => {
+			const msg = JSON.parse(String(message));
+			if (msg.type !== 'GAME_STATE_UPDATE') return ws.send(message);
+			const planets: Record<string, { population: { protestLevel: number }[] }> =
+				msg.payload.clientGameModel.mainPlayerOwnedPlanets;
+			for (const planet of Object.values(planets)) planet.population.at(-1)!.protestLevel = 1;
+			ws.send(JSON.stringify(msg));
+		});
+	});
+}
 
 type P = { x: number; y: number };
 type TouchType = 'touchStart' | 'touchMove' | 'touchEnd';
@@ -455,6 +506,55 @@ test.describe('Scenario T — a turn played by touch only (portrait phone)', () 
 		await resizeAndSettle(page, { width: 1100, height: 1160 });
 		await resizeAndSettle(page, { width: 1100, height: 1200 });
 		expect(await stageScale(page), 'refitted with the full layout insets').toBeCloseTo(full);
+	});
+
+	test('a second task type moves home clear of the buttons', async ({ browser }) => {
+		// The host's home is always top left; the guest's is in the top right of its quadrant
+		const hostContext = await browser.newContext(PHONE_PORTRAIT);
+		const guestContext = await browser.newContext(PHONE_PORTRAIT);
+		await guestContext.addInitScript('window.__ASTRIARCH_TEST__ = true;\n' + PAGE_HELPERS_SCRIPT);
+		await protestInStateSyncs(guestContext);
+		const page = await guestContext.newPage();
+		await setGalaxySeed(GUEST_HOME_UNDER_BUTTONS_SEED);
+		await startTouchGame(await hostContext.newPage(), hostContext, {
+			quickStart: false,
+			guest: page
+		});
+		await setGalaxySeed(SEED);
+		const home = (await selectedPlanet(page))!;
+		const panel = page.getByTestId('task-notification-panel');
+		const buttons = panel.getByTestId('task-group-next');
+		await expect(buttons).toHaveCount(1);
+		const canvas = (await page.locator('canvas').first().boundingBox())!;
+		const homeEdges = async () => {
+			const { x, y } = (await waitForStablePlanetPosition(page, home))!;
+			const extent = PLANET_EXTENT * (await stageScale(page));
+			return { right: canvas.x + x + extent, top: canvas.y + y - extent };
+		};
+		// Otherwise there is nothing to move: a second button (44px and its 8px gap) would cover home
+		expect((await homeEdges()).right, 'home is under where a second button goes').toBeGreaterThan(
+			(await panel.boundingBox())!.x - 52
+		);
+
+		// A protesting citizen in the synced state: a second task type on the next tick
+		await page.evaluate(() => window.__astriarchTest!.requestStateSync());
+		await expect(buttons).toHaveCount(2, { timeout: 15_000 });
+
+		const row = (await panel.boundingBox())!;
+		const moved = await homeEdges();
+		expect(moved.top, 'home is level with the buttons').toBeLessThan(row.y + row.height);
+		expect(moved.right, 'home is left of the buttons').toBeLessThanOrEqual(row.x);
+		const position = await waitForStablePlanetPosition(page, home);
+
+		// A queued building takes a task away, and the map stays where it is
+		await page.locator('.clickable-card', { hasText: 'Farm' }).tap();
+		await expect(buttons).toHaveCount(1, { timeout: 15_000 });
+		expect(await waitForStablePlanetPosition(page, home), 'the map did not move back').toEqual(
+			position
+		);
+
+		await hostContext.close();
+		await guestContext.close();
 	});
 
 	for (const move of ['a mouse drag', 'a pinch'] as const) {

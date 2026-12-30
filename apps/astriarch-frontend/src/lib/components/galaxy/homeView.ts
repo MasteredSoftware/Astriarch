@@ -20,30 +20,36 @@ export interface Insets {
 	bottom: number;
 	left: number;
 	/** The panels in the top corners, measured inside the insets. */
-	cornerWidth: number;
+	cornerLeft: number;
+	cornerRight: number;
 	cornerHeight: number;
 }
 
 /**
  * Stage edges (CSS px) covered by the panels in CanvasOverlays.svelte. Compact: the event log
- * along the bottom, with the planet chip and a task button in the top corners. Full: the
- * planet card on the left, the tasks along the top and the event log at the bottom, so
- * nothing more is in the corners.
+ * along the bottom, with the planet chip in the top left corner and a row of task buttons,
+ * one per task type, in the top right. Full: the planet card on the left, the tasks along the
+ * top and the event log at the bottom, so nothing more is in the corners.
  */
-export const COMPACT_INSETS: Insets = {
-	top: 8,
-	right: 8,
-	bottom: 108,
-	left: 8,
-	cornerWidth: 60,
-	cornerHeight: 44
-};
+export function compactInsets(taskButtons: number): Insets {
+	return {
+		top: 8,
+		right: 8,
+		bottom: 108,
+		left: 8,
+		cornerLeft: 60,
+		// Each button is 44px wide, with an 8px gap
+		cornerRight: taskButtons * 52,
+		cornerHeight: 44
+	};
+}
 export const FULL_INSETS: Insets = {
 	top: 72,
 	right: 16,
 	bottom: 72,
 	left: 208,
-	cornerWidth: 0,
+	cornerLeft: 0,
+	cornerRight: 0,
 	cornerHeight: 0
 };
 
@@ -108,11 +114,11 @@ export function homeView(
 		stage.height - insets.bottom - extent
 	);
 	// Level with the corner panels, home has to sit between them
-	const corner = homeY - extent < insets.top + insets.cornerHeight ? insets.cornerWidth : 0;
+	const level = homeY - extent < insets.top + insets.cornerHeight;
 	const homeX = clamp(
 		x + home.x * scale,
-		insets.left + corner + extent,
-		stage.width - insets.right - corner - extent
+		insets.left + (level ? insets.cornerLeft : 0) + extent,
+		stage.width - insets.right - (level ? insets.cornerRight : 0) - extent
 	);
 	return { scale, position: { x: homeX - home.x * scale, y: homeY - home.y * scale } };
 }
