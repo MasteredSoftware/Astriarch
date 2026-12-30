@@ -74,6 +74,13 @@ describe('homeView', () => {
 		const home = onStage[0]!;
 		expect(home.y).toBeGreaterThan(COMPACT_INSETS.top);
 		expect(home.y).toBeLessThan(stage.height - COMPACT_INSETS.bottom);
+		// The whole planet is between the two corner panels, or below them
+		const { top, left, right, cornerWidth, cornerHeight } = COMPACT_INSETS;
+		const extent = PLANET_EXTENT * view.scale - 0.001;
+		const belowCorners = home.y - extent >= top + cornerHeight;
+		const betweenCorners =
+			home.x - extent >= left + cornerWidth && home.x + extent <= stage.width - right - cornerWidth;
+		expect(belowCorners || betweenCorners, 'home clear of the corner panels').toBe(true);
 	});
 
 	it('is null when no quadrant holds the home planet', () => {

@@ -87,6 +87,26 @@ function stageScale(page: Page) {
 	});
 }
 
+/** The galaxy stage's size, which changes once a resize has reached the map. */
+function stageSize(page: Page) {
+	return page.evaluate(() => {
+		const konva = (
+			window as unknown as { Konva: { stages: { width(): number; height(): number }[] } }
+		).Konva;
+		const stage = konva.stages[0]!;
+		return `${stage.width()}x${stage.height()}`;
+	});
+}
+
+/** Resizes the window and waits for the map and the layout store to catch up. */
+async function resizeAndSettle(page: Page, size: { width: number; height: number }) {
+	const before = await stageSize(page);
+	await page.setViewportSize(size);
+	await expect.poll(() => stageSize(page), 'the resize reached the map').not.toBe(before);
+	// Past the layout store's resize settling time
+	await page.waitForTimeout(400);
+}
+
 /** Whether the galaxy stage pans (Konva's draggable). */
 function stageDraggable(page: Page) {
 	return page.evaluate(() => {
@@ -417,4 +437,43 @@ test.describe('Scenario T — a turn played by touch only (portrait phone)', () 
 		);
 		expect(overlaps).toEqual([]);
 	});
+
+	test('the opening view refits on resize', async ({ page, context }) => {
+		await startTouchGame(page, context, { quickStart: false });
+		const opening = await stageScale(page);
+		const size = page.viewportSize()!;
+
+		await page.setViewportSize({ width: 360, height: 740 });
+		await expect.poll(() => stageScale(page), 'a smaller screen zooms out').toBeLessThan(opening);
+		await page.setViewportSize(size);
+		await expect.poll(() => stageScale(page), 'and back again').toBeCloseTo(opening);
+
+		// Widening past 1024px changes only the compact flag, after the stage has its new size
+		await resizeAndSettle(page, { width: 1000, height: 1200 });
+		await resizeAndSettle(page, { width: 1100, height: 1200 });
+		const full = await stageScale(page);
+		await resizeAndSettle(page, { width: 1100, height: 1160 });
+		await resizeAndSettle(page, { width: 1100, height: 1200 });
+		expect(await stageScale(page), 'refitted with the full layout insets').toBeCloseTo(full);
+	});
+
+	for (const move of ['a mouse drag', 'a pinch'] as const) {
+		test(`after ${move}, a resize keeps the player's zoom`, async ({ page, context }) => {
+			await startTouchGame(page, context, { quickStart: false });
+			const box = (await page.locator('canvas').first().boundingBox())!;
+			const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			if (move === 'a pinch') {
+				await pinchWithLostRelease(page, centre);
+			} else {
+				await page.mouse.move(centre.x, centre.y);
+				await page.mouse.down();
+				await page.mouse.move(centre.x + 80, centre.y, { steps: 10 });
+				await page.mouse.up();
+			}
+			const scale = await stageScale(page);
+
+			await resizeAndSettle(page, { width: 360, height: 740 });
+			expect(await stageScale(page), 'the zoom stays as the player left it').toBe(scale);
+		});
+	}
 });

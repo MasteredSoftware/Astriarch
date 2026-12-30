@@ -19,15 +19,33 @@ export interface Insets {
 	right: number;
 	bottom: number;
 	left: number;
+	/** The panels in the top corners, measured inside the insets. */
+	cornerWidth: number;
+	cornerHeight: number;
 }
 
 /**
  * Stage edges (CSS px) covered by the panels in CanvasOverlays.svelte. Compact: the event log
- * along the bottom (the planet chip and task buttons only take the top corners). Full: the
- * planet card on the left, the tasks along the top and the event log at the bottom.
+ * along the bottom, with the planet chip and a task button in the top corners. Full: the
+ * planet card on the left, the tasks along the top and the event log at the bottom, so
+ * nothing more is in the corners.
  */
-export const COMPACT_INSETS: Insets = { top: 8, right: 8, bottom: 108, left: 8 };
-export const FULL_INSETS: Insets = { top: 72, right: 16, bottom: 72, left: 208 };
+export const COMPACT_INSETS: Insets = {
+	top: 8,
+	right: 8,
+	bottom: 108,
+	left: 8,
+	cornerWidth: 60,
+	cornerHeight: 44
+};
+export const FULL_INSETS: Insets = {
+	top: 72,
+	right: 16,
+	bottom: 72,
+	left: 208,
+	cornerWidth: 0,
+	cornerHeight: 0
+};
 
 /** How far (galaxy units) a planet's name, rings and strength numbers reach from its centre. */
 export const PLANET_EXTENT = 32;
@@ -50,8 +68,8 @@ function clamp(n: number, min: number, max: number): number {
 
 /**
  * The view that fits the quadrant holding `home` on the stage, with that quadrant's planets
- * centred clear of the overlays. If they can't all fit, the home planet still does. Null when
- * no quadrant holds `home`.
+ * centred clear of the overlays. If they can't all fit, the home planet still does, clear of
+ * the corner panels, and its neighbours may be covered. Null when no quadrant holds `home`.
  */
 export function homeView(
 	stage: Size,
@@ -84,15 +102,17 @@ export function homeView(
 	const extent = PLANET_EXTENT * scale;
 	const x = insets.left + clearWidth / 2 - ((left + right) / 2) * scale;
 	const y = insets.top + clearHeight / 2 - ((top + bottom) / 2) * scale;
-	const homeX = clamp(
-		x + home.x * scale,
-		insets.left + extent,
-		stage.width - insets.right - extent
-	);
 	const homeY = clamp(
 		y + home.y * scale,
 		insets.top + extent,
 		stage.height - insets.bottom - extent
+	);
+	// Level with the corner panels, home has to sit between them
+	const corner = homeY - extent < insets.top + insets.cornerHeight ? insets.cornerWidth : 0;
+	const homeX = clamp(
+		x + home.x * scale,
+		insets.left + corner + extent,
+		stage.width - insets.right - corner - extent
 	);
 	return { scale, position: { x: homeX - home.x * scale, y: homeY - home.y * scale } };
 }

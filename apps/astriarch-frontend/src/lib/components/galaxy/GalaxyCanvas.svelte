@@ -102,7 +102,7 @@
 	}
 
 	// React to layout changes
-	$: if (stage && ($layoutMode || canvasWidth || canvasHeight)) {
+	$: if (stage && ($layoutMode || $isCompactLayout || canvasWidth || canvasHeight)) {
 		handleResize();
 	}
 
@@ -993,7 +993,7 @@
 			console.log('Updated planet selection for planet:', selectedId);
 
 			// Auto-pan to planet if requested (for programmatic selections). The opening view
-			// already shows the home planet, which is selected when the game starts.
+			// keeps the home planet clear of the overlays, so there is nothing to pan to.
 			const inHomeView =
 				showingHomeView && selectedId === $clientGameModel?.mainPlayer.homePlanetId;
 			if (shouldZoomTo && !inHomeView) {
