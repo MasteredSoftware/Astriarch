@@ -193,7 +193,7 @@ describe("WebSocketServer resume and resign (#99)", () => {
       roomsAtBroadcast.push([...((server as any).gameRooms.get(GAME_ID) ?? [])]);
     }) as any);
 
-    await (server as any).handleExitResign("c2", { type: MESSAGE_TYPE.EXIT_RESIGN, payload: {} });
+    await (server as any).handleExitResign("c2");
 
     expect(GameController.resignPlayer).toHaveBeenCalledWith("s2", GAME_ID, new Set(["s1", "s2"]));
     expect(sent("c2").map((m) => m.type)).toEqual([MESSAGE_TYPE.GAME_OVER]);
@@ -213,7 +213,7 @@ describe("WebSocketServer resume and resign (#99)", () => {
     vi.spyOn(GameController, "resignPlayer").mockResolvedValue({ success: false, error: "stop here" });
     vi.spyOn(logger, "error").mockImplementation(() => {});
 
-    await (server as any).handleExitResign("c2", { type: MESSAGE_TYPE.EXIT_RESIGN, payload: {} });
+    await (server as any).handleExitResign("c2");
 
     expect(GameController.resignPlayer).toHaveBeenCalledWith("s2", GAME_ID, new Set(["s2"]));
   });
@@ -223,7 +223,7 @@ describe("WebSocketServer resume and resign (#99)", () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     vi.spyOn(GameController, "resignPlayer").mockResolvedValue({ success: false, error: "nope" });
 
-    await (server as any).handleExitResign("c2", { type: MESSAGE_TYPE.EXIT_RESIGN, payload: {} });
+    await (server as any).handleExitResign("c2");
 
     expect(sent("c2").map((m) => m.type)).toEqual([MESSAGE_TYPE.ERROR]);
     expect((server as any).clients.get("c2").gameId).toBe(GAME_ID);
