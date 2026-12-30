@@ -76,9 +76,36 @@ describe('CommandProcessor research', () => {
     expect(submit(attack).success).toBe(false);
   });
 
-  it('rejects an unknown research type', () => {
-    expect(submit(999 as ResearchType).error?.code).toBe(CommandResultErrorCode.INVALID_PARAMETER);
+  it.each([999 as ResearchType, ResearchType.UNKNOWN])('rejects an unknown research type (%s)', (researchType) => {
+    expect(submit(researchType).error?.code).toBe(CommandResultErrorCode.INVALID_PARAMETER);
     expect(player.research.researchTypeInQueue).toBeNull();
+  });
+
+  it('rejects a custom ship without a complete design', () => {
+    submit(ResearchType.PROPULSION_IMPROVEMENT);
+    const partial = { advantageAgainst: StarShipType.Battleship } as StarshipAdvantageData;
+
+    for (const result of [submit(HULL), submit(HULL, partial)]) {
+      expect(result.error?.code).toBe(CommandResultErrorCode.INVALID_PARAMETER);
+      expect(result.events).toEqual([]);
+    }
+    expect(player.research.researchTypeInQueue).toBe(ResearchType.PROPULSION_IMPROVEMENT);
+    expect(player.research.researchProgressByType[HULL].data).toEqual({});
+  });
+
+  it('leaves the queue alone when the design is invalid', () => {
+    submit(ResearchType.PROPULSION_IMPROVEMENT);
+
+    const result = submit(HULL, { ...DESIGN, disadvantageAgainst: DESIGN.advantageAgainst });
+
+    expect(result.error?.code).toBe(CommandResultErrorCode.INVALID_PARAMETER);
+    expect(player.research.researchTypeInQueue).toBe(ResearchType.PROPULSION_IMPROVEMENT);
+  });
+
+  it('keeps the stored design when a hull is submitted again without one', () => {
+    submit(HULL, DESIGN);
+    expect(submit(HULL).success).toBe(true);
+    expect(player.research.researchProgressByType[HULL].data).toEqual(DESIGN);
   });
 
   it('clears finished research stuck in the queue and leaves the research points on the planets', () => {

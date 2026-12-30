@@ -224,6 +224,11 @@
 		return isResearchComplete(researchType) ? `${label}, complete` : label;
 	}
 
+	/** Tooltip of a tile */
+	function tileTitle(name: string, researchType: ResearchType): string {
+		return isResearchComplete(researchType) ? `${name} (complete)` : name;
+	}
+
 	/** Finished research is locked: a custom ship design can't be changed once it is researched */
 	function isResearchComplete(researchType: ResearchType): boolean {
 		const progress = progressData?.[researchType];
@@ -411,9 +416,7 @@
 										selected={selectedCustomShipType === ship.researchType ||
 											currentType === ship.researchType}
 										aria-label={tileLabel(ship.name, ship.researchType)}
-										title={isResearchComplete(ship.researchType)
-											? `${ship.name} (complete)`
-											: ship.name}
+										title={tileTitle(ship.name, ship.researchType)}
 										disabled={isResearchComplete(ship.researchType)}
 										onclick={() => selectCustomShipResearch(ship.researchType)}
 									>
@@ -449,9 +452,7 @@
 										variant="icon"
 										selected={currentType === improvement.researchType}
 										aria-label={tileLabel(improvement.name, improvement.researchType)}
-										title={isResearchComplete(improvement.researchType)
-											? `${improvement.name} (complete)`
-											: improvement.name}
+										title={tileTitle(improvement.name, improvement.researchType)}
 										disabled={isResearchComplete(improvement.researchType)}
 										onclick={() => submitResearchItem(improvement.researchType)}
 									>
@@ -482,9 +483,7 @@
 										variant="icon"
 										selected={currentType === infra.researchType}
 										aria-label={tileLabel(infra.name, infra.researchType)}
-										title={isResearchComplete(infra.researchType)
-											? `${infra.name} (complete)`
-											: infra.name}
+										title={tileTitle(infra.name, infra.researchType)}
 										disabled={isResearchComplete(infra.researchType)}
 										onclick={() => submitResearchItem(infra.researchType)}
 									>
