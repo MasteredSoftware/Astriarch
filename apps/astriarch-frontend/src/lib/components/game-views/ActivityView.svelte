@@ -453,9 +453,7 @@
 																	conflictData.attackingFleet
 																)})
 																{#if conflictData.attackingFleetChances}
-																	- Win Chance: {Math.round(
-																		conflictData.attackingFleetChances * 100
-																	)}%
+																	- Win Chance: {Math.round(conflictData.attackingFleetChances)}%
 																{/if}
 																{formatResearchBonus(conflictData.attackingFleetResearchBoost)}
 															</div>

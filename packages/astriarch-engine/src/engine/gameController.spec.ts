@@ -73,6 +73,19 @@ describe('GameController', () => {
     it('should give less points for an easier game', () => {
       assertPointsBasedOnGameOptions(413, 100, 100, 2, 4, 8, 2, true, PlayerType.Human);
     });
+
+    it.each([0, 0.01, 0.5])('should score a game that ends at cycle %d as if it took one turn', (currentCycle) => {
+      const { modelData } = startNewTestGame().gameModel;
+      const [player] = modelData.players;
+      player.points = 40;
+
+      modelData.currentCycle = 1;
+      const pointsAfterOneTurn = GameController.calculateEndGamePoints(modelData, player, false);
+      modelData.currentCycle = currentCycle;
+
+      expect(pointsAfterOneTurn).toBeGreaterThan(0);
+      expect(GameController.calculateEndGamePoints(modelData, player, false)).toBe(pointsAfterOneTurn);
+    });
   });
 
   describe('game clock time source', () => {

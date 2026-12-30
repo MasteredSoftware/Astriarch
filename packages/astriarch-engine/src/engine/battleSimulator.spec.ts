@@ -480,4 +480,20 @@ describe('BattleSimulator', () => {
       }
     });
   });
+
+  describe('getAttackingFleetChances()', () => {
+    it.each([
+      { attacker: 50, defender: 50, expected: 50, name: 'evenly matched fleets' },
+      { attacker: 100, defender: 50, expected: 75, name: 'an attacker twice as strong' },
+      { attacker: 50, defender: 100, expected: 25, name: 'a defender twice as strong' },
+      { attacker: 200, defender: 50, expected: 99, name: 'an attacker exactly 4 times as strong' },
+      { attacker: 50, defender: 200, expected: 1, name: 'a defender exactly 4 times as strong' },
+      { attacker: 300, defender: 50, expected: 99, name: 'an attacker over 4 times as strong' },
+      { attacker: 50, defender: 300, expected: 1, name: 'a defender over 4 times as strong' },
+      { attacker: 10, defender: 0, expected: 100, name: 'an undefended planet' },
+      { attacker: 0, defender: 0, expected: 100, name: 'no strength on either side' },
+    ])('should be $expected% for $name', ({ attacker, defender, expected }) => {
+      expect(BattleSimulator.getAttackingFleetChances(attacker, defender)).toBe(expected);
+    });
+  });
 });
