@@ -255,9 +255,10 @@ export class Planet {
     let energyCost = 0;
     let oreCost = 0;
     let iridiumCost = 0;
-    if (item.resourcesSpent) {
+    //demolish orders have no production cost (and nothing to refund): dividing by it would refund NaN
+    if (item.resourcesSpent && item.baseProductionCost > 0) {
       //give refund
-      const refundPercent = 1 - item.productionCostComplete / (item.baseProductionCost * 1.0);
+      const refundPercent = 1 - item.productionCostComplete / item.baseProductionCost;
       energyCost = item.energyCost * refundPercent;
       oreCost = item.oreCost * refundPercent;
       iridiumCost = item.iridiumCost * refundPercent;
