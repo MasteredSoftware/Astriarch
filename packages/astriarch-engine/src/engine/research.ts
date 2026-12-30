@@ -227,6 +227,13 @@ export class Research {
     const notifications: ClientNotification[] = [];
     const { mainPlayer, mainPlayerOwnedPlanets } = data.clientModel;
 
+    // Finished research can never gain a level, so it would hold the queue forever. Older games may have some
+    // queued, and battles can finish an improvement while it is queued.
+    const { researchTypeInQueue, researchProgressByType } = mainPlayer.research;
+    if (researchTypeInQueue && !Research.canResearch(researchProgressByType[researchTypeInQueue])) {
+      mainPlayer.research.researchTypeInQueue = null;
+    }
+
     if (mainPlayer.research.researchTypeInQueue) {
       let totalResearch = 0;
       const planetContributions: { planet: PlanetData; contribution: number }[] = [];

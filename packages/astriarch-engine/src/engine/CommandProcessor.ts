@@ -11,6 +11,7 @@ import type { ClientModelData, ClientPlanet } from '../model/clientModel';
 import type { ModelData } from '../model/model';
 import type { PlanetData } from '../model/planet';
 import type { PlayerData } from '../model/player';
+import type { ResearchType } from '../model/research';
 import type { Grid } from './grid';
 import {
   GameCommand,
@@ -45,6 +46,7 @@ import {
   TradeCancelledEvent,
 } from './GameCommands';
 import { Player } from './player';
+import { Research } from './research';
 import { Fleet } from './fleet';
 import { StarShipType } from '../model/fleet';
 import { TradingCenter } from './tradingCenter';
@@ -792,6 +794,28 @@ export class CommandProcessor {
       return {
         success: false,
         error: this.createError('Player not found', CommandResultErrorCode.INVALID_PLAYER),
+        events: [],
+      };
+    }
+
+    // Finished research is locked: a completed custom ship design can't be changed, and a maxed
+    // improvement would sit in the queue without ever completing
+    const requestedProgress = player.research.researchProgressByType[command.researchType as ResearchType];
+    if (!requestedProgress) {
+      return {
+        success: false,
+        error: this.createError('Invalid research type', CommandResultErrorCode.INVALID_PARAMETER),
+        events: [],
+      };
+    }
+    if (!Research.canResearch(requestedProgress)) {
+      return {
+        success: false,
+        error: this.createError(
+          'Research is already complete',
+          CommandResultErrorCode.INVALID_OPERATION,
+          true, // Possible desync - the client doesn't offer finished research
+        ),
         events: [],
       };
     }
