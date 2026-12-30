@@ -36,7 +36,7 @@
     "mongoose": "^8.24.10",
     "morgan": "^1.12.1",
     "uuid": "^14.0.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@eslint/js": "^8.57.1",
