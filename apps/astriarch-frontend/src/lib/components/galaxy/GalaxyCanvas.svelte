@@ -7,7 +7,7 @@
 		selectedPlanetId
 	} from '#lib/stores/gameStore.ts';
 	import { fleetCommandStore } from '#lib/stores/fleetCommandStore.ts';
-	import { layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
+	import { isCompactLayout, layoutMode, layoutDimensions } from '#lib/stores/layoutStore.ts';
 	import { canvasStageSize } from '#lib/stores/layoutRules.ts';
 	import { type ClientModelData, type Grid, GALAXY_WIDTH, GALAXY_HEIGHT } from 'astriarch-engine';
 	import Konva from 'konva';
@@ -24,6 +24,8 @@
 		type Point,
 		type StageView
 	} from './touchGestures';
+	import { compactInsets, fullInsets, homeView } from './homeView';
+	import { groupTaskNotifications } from '#lib/components/astriarch/notification/taskNotificationList.ts';
 	import { perfCount, perfStart, perfEnd, perfRegisterKonvaStage } from '#lib/perf/perfMonitor.ts';
 
 	let canvasContainer: HTMLDivElement;
@@ -79,6 +81,12 @@
 	const MIN_ZOOM = 0.3;
 	const MAX_ZOOM = 3.0;
 	const ZOOM_SPEED = 1.1;
+	// True until the player (or an auto-pan) moves the map: while it holds, a resize refits the
+	// opening view, and selecting the home planet doesn't pan away from it.
+	let showingHomeView = true;
+	// The most task types (a button or card each) the opening view has made room for. It never
+	// drops, so the map doesn't move back and forth as tasks come and go.
+	let taskTypes = 1;
 
 	// The stage is sized to its container as measured (bind:clientWidth/Height, a
 	// ResizeObserver: no polling). The layout estimate only covers the moment before the
@@ -98,7 +106,7 @@
 	}
 
 	// React to layout changes
-	$: if (stage && ($layoutMode || canvasWidth || canvasHeight)) {
+	$: if (stage && ($layoutMode || $isCompactLayout || canvasWidth || canvasHeight)) {
 		handleResize();
 	}
 
@@ -254,18 +262,7 @@
 		// Add space background with proper galaxy bounds
 		createSpaceBackground(galaxyWidth, galaxyHeight);
 
-		// Center the view on the galaxy
-		const scale =
-			Math.min(initialSize.width / galaxyWidth, initialSize.height / galaxyHeight) * 0.8; // Leave some padding
-
-		stage.scale({ x: scale, y: scale });
-		stage.position({
-			x: (initialSize.width - galaxyWidth * scale) / 2,
-			y: (initialSize.height - galaxyHeight * scale) / 2
-		});
-
-		// Initialize zoom state
-		zoomLevel = scale;
+		applyHomeView();
 
 		// Handle window resize
 		window.addEventListener('resize', handleResize);
@@ -274,6 +271,7 @@
 		stage.on('wheel', handleZoom);
 		// A drag or zoom takes over from an in-progress auto-pan
 		stage.on('dragstart wheel', () => {
+			showingHomeView = false;
 			cancelPendingPan();
 			stopPan();
 		});
@@ -288,6 +286,36 @@
 		window.addEventListener('pointercancel', handlePointerEnd);
 
 		console.log('GalaxyCanvas initialization complete');
+	}
+
+	/** Opens on the player's home quadrant, or the whole galaxy when they have no home planet. */
+	function applyHomeView() {
+		const size = { width: stage.width(), height: stage.height() };
+		const model = $clientGameModel;
+		const home = model?.clientPlanets.find((p) => p.id === model.mainPlayer.homePlanetId);
+		let view: StageView | null = null;
+		if (model && home && $gameGrid) {
+			view = homeView(
+				size,
+				$isCompactLayout ? compactInsets(taskTypes) : fullInsets(taskTypes),
+				$gameGrid.quadrants,
+				model.clientPlanets.map((p) => p.boundingHexMidPoint),
+				home.boundingHexMidPoint
+			);
+		}
+		if (!view) {
+			const scale = Math.min(size.width / GALAXY_WIDTH, size.height / GALAXY_HEIGHT) * 0.8;
+			view = {
+				scale,
+				position: {
+					x: (size.width - GALAXY_WIDTH * scale) / 2,
+					y: (size.height - GALAXY_HEIGHT * scale) / 2
+				}
+			};
+		}
+		stage.scale({ x: view.scale, y: view.scale });
+		stage.position(view.position);
+		zoomLevel = view.scale;
 	}
 
 	function createSpaceBackground(galaxyWidth = 1000, galaxyHeight = 800) {
@@ -402,6 +430,11 @@
 			stage.width(newWidth);
 			stage.height(newHeight);
 
+			if (showingHomeView) {
+				applyHomeView();
+				return;
+			}
+
 			// Maintain relative position after resize
 			const pos = stage.position();
 			const widthRatio = newWidth / oldWidth;
@@ -472,6 +505,7 @@
 		if (!first || !second) return;
 		const [idA, a] = first;
 		const [idB, b] = second;
+		showingHomeView = false;
 		stage.stopDrag();
 		stage.draggable(false);
 		cancelPendingPan();
@@ -533,10 +567,19 @@
 		if (grid && currentGrid !== grid) {
 			currentGrid = grid;
 			createSpaceBackground(GALAXY_WIDTH, GALAXY_HEIGHT);
+			if (showingHomeView) applyHomeView();
 		}
 
 		if (!$clientGameModel) {
 			return;
+		}
+
+		if (showingHomeView) {
+			const groups = groupTaskNotifications($clientGameModel.taskNotifications).length;
+			if (groups > taskTypes) {
+				taskTypes = groups;
+				applyHomeView();
+			}
 		}
 
 		// Konva redraws a layer automatically when a node attribute changes, and
@@ -961,8 +1004,11 @@
 			selectedPlanet.setSelected(true);
 			console.log('Updated planet selection for planet:', selectedId);
 
-			// Auto-pan to planet if requested (for programmatic selections)
-			if (shouldZoomTo) {
+			// Auto-pan to planet if requested (for programmatic selections). The opening view
+			// keeps the home planet clear of the overlays, so there is nothing to pan to.
+			const inHomeView =
+				showingHomeView && selectedId === $clientGameModel?.mainPlayer.homePlanetId;
+			if (shouldZoomTo && !inHomeView) {
 				zoomToPlanet(selectedPlanet);
 			}
 		} else {
@@ -1063,6 +1109,7 @@
 	 * thread made the galaxy freeze and then jump partway across the screen.
 	 */
 	function animatePan(from: { x: number; y: number }, to: { x: number; y: number }) {
+		showingHomeView = false;
 		stopPan();
 		let elapsed = 0;
 		const anim = new Konva.Animation((frame) => {
