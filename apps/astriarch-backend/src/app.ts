@@ -101,7 +101,7 @@ app.use("*", (req, res) => {
 });
 
 // Error handler
-app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   logger.error("Express error:", err);
   res.status(500).json({
     error: process.env.NODE_ENV === "production" ? "Internal server error" : err.message,
@@ -121,7 +121,7 @@ async function startServer() {
     const server = http.createServer(app);
 
     // Setup WebSocket server
-    const wss = new WebSocketServer(server);
+    new WebSocketServer(server);
 
     // Initialize game controller cleanup tasks
     GameController.startGameCleanup();

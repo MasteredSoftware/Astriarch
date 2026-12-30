@@ -72,7 +72,6 @@ export class DocumentPersistence {
     id: string,
     update: any,
     mixedFields?: string[],
-    options: any = {},
   ): Promise<T | null> {
     try {
       // First find the document
