@@ -49,6 +49,7 @@ The engine exports game models, controllers, and messaging types that are consum
 - `pnpm --filter astriarch-engine test` - Run engine unit tests
 - `pnpm --filter astriarch-engine lint` - Lint engine code
 - `pnpm --filter astriarch-engine bench` - Run engine micro-benchmarks
+- `pnpm --filter astriarch-engine sim:ore` - Print the ore economy simulation reports (run before and after changing resource rates or ship costs)
 
 ## Key Technical Details
 

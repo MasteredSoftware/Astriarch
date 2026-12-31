@@ -306,11 +306,12 @@ export class Planet {
     };
 
     //this is the initial/base planet resource production
-    //base values by planet type:
+    //base values by planet type (ore is 2x iridium, except dead planets, the ore specialists, at 3x):
+    //compare changes with `pnpm --filter astriarch-engine sim:ore`
     switch (p.type) {
       case PlanetType.AsteroidBelt:
         rpt.baseAmountPerWorkerPerTurn.food = 0.5;
-        rpt.baseAmountPerWorkerPerTurn.ore = 1.75;
+        rpt.baseAmountPerWorkerPerTurn.ore = 2.0;
         rpt.baseAmountPerWorkerPerTurn.iridium = 1.0;
         break;
       case PlanetType.DeadPlanet:
@@ -320,7 +321,7 @@ export class Planet {
         break;
       case PlanetType.PlanetClass1:
         rpt.baseAmountPerWorkerPerTurn.food = 1.5;
-        rpt.baseAmountPerWorkerPerTurn.ore = 0.5;
+        rpt.baseAmountPerWorkerPerTurn.ore = 0.75;
         rpt.baseAmountPerWorkerPerTurn.iridium = 0.375;
         break;
       case PlanetType.PlanetClass2:
