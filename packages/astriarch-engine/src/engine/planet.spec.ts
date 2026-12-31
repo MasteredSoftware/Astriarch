@@ -411,6 +411,22 @@ describe('Planet', function () {
     });
   });
 
+  describe('getPlanetWorkerResourceGeneration()', () => {
+    it.each([
+      { name: 'AsteroidBelt', type: PlanetType.AsteroidBelt, ore: 2.0, iridium: 1.0 },
+      { name: 'DeadPlanet', type: PlanetType.DeadPlanet, ore: 1.5, iridium: 0.5 },
+      { name: 'PlanetClass1', type: PlanetType.PlanetClass1, ore: 0.75, iridium: 0.375 },
+      { name: 'PlanetClass2', type: PlanetType.PlanetClass2, ore: 0.25, iridium: 0.125 },
+    ])('should give each miner on $name $ore ore and $iridium iridium', ({ type, ore, iridium }) => {
+      testPlanet.type = type;
+
+      const { baseAmountPerWorkerPerTurn } = Planet.getPlanetWorkerResourceGeneration(testPlanet, player1);
+
+      expect(baseAmountPerWorkerPerTurn.ore).toBe(ore);
+      expect(baseAmountPerWorkerPerTurn.iridium).toBe(iridium);
+    });
+  });
+
   describe('spendResources()', () => {
     let homePlanet: PlanetData;
     let remotePlanet: PlanetData;

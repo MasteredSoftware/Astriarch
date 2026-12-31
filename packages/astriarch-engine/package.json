@@ -11,6 +11,7 @@
   "scripts": {
     "test": "vitest run",
     "bench": "vitest bench --run",
+    "sim:ore": "vitest run --config vitest.report.config.ts oreEconomy",
     "test:debug": "vitest run --inspect-brk --no-file-parallelism",
     "clean": "rm -rf dist && rm -rf node_modules",
     "build": "tsup",
