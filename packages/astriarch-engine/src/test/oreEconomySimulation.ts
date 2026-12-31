@@ -48,7 +48,6 @@ export interface OreSimulationOptions {
   /** Who mines and farms where; 'even' unless set. See WorkerPlan. */
   workerPlan?: WorkerPlan;
   cycles?: number;
-  msPerTick?: number;
   planetsPerSystem?: PlanetsPerSystemOption;
   /** Hold exactly these planets besides home (at most three), instead of the generated quadrant */
   planetTypes?: PlanetType[];
@@ -65,12 +64,14 @@ export interface OreSimulationResult {
   planetCount: number;
   /** Ships built, by type */
   built: Partial<Record<StarShipType, number>>;
-  /** Defenders built on planets other than the home planet */
-  frontierDefenders: number;
   minedOre: number;
   minedIridium: number;
   spentOre: number;
-  /** Planet-cycles spent with an empty queue, by what the planet was waiting for */
+  /**
+   * Planet-cycles spent with an empty queue, by what the planet was waiting for. A planet short of several resources
+   * counts once, under the first of ore, energy, iridium: ore is therefore an upper bound on the time ore alone held a
+   * planet back, and energy and iridium can read low.
+   */
   idle: { ore: number; energy: number; iridium: number; retry: number };
   /** The part of idle.ore in the first EARLY_CYCLES cycles */
   earlyIdleOre: number;
@@ -114,6 +115,7 @@ export const STAGES: Record<DevelopmentStage, Record<PlanetType, PlanetSetup>> =
 
 const STARTING_STOCK = { energy: 10, ore: 5, iridium: 5 };
 const UNLIMITED_ORE = 1e6;
+const MS_PER_TICK = 1000;
 /** Length of the opening phase reported separately, right after the planets were captured */
 export const EARLY_CYCLES = 10;
 const PLAYER_ID = 'me';
@@ -257,7 +259,7 @@ export function simulateOreEconomy(options: OreSimulationOptions): OreSimulation
 }
 
 function run(options: OreSimulationOptions): OreSimulationResult {
-  const { cycles = 30, msPerTick = 1000, unlimitedOre = false } = options;
+  const { cycles = 30, unlimitedOre = false } = options;
   const { clientModel, grid, player } = setupQuadrant(options);
   const planets = Object.values(clientModel.mainPlayerOwnedPlanets);
   const totals = () => Player.getTotalResourceAmount(player, clientModel.mainPlayerOwnedPlanets);
@@ -265,7 +267,6 @@ function run(options: OreSimulationOptions): OreSimulationResult {
   const result: OreSimulationResult = {
     planetCount: planets.length,
     built: {},
-    frontierDefenders: 0,
     minedOre: 0,
     minedIridium: 0,
     spentOre: 0,
@@ -315,7 +316,7 @@ function run(options: OreSimulationOptions): OreSimulationResult {
   };
 
   const msPerCycle = GameController.GAME_SPEED_MS_PER_CYCLE[clientModel.gameOptions.gameSpeed];
-  const ticksPerCycle = Math.round(msPerCycle / msPerTick);
+  const ticksPerCycle = Math.round(msPerCycle / MS_PER_TICK);
   const startTime = clientModel.lastSnapshotTime;
   if (unlimitedOre) planets[0].resources.ore = UNLIMITED_ORE;
 
@@ -336,10 +337,9 @@ function run(options: OreSimulationOptions): OreSimulationResult {
     let shipFinished = false;
     for (const n of notifications) {
       if (n.type !== ClientNotificationType.SHIP_BUILT) continue;
-      const { planetId, shipType } = n.data as { planetId: number; shipType: StarShipType };
+      const { shipType } = n.data as { shipType: StarShipType };
       shipFinished = true;
       result.built[shipType] = (result.built[shipType] ?? 0) + 1;
-      if (planetId !== player.homePlanetId) result.frontierDefenders++;
     }
     // Finishing any build makes the client look at every planet still waiting for resources
     if (shipFinished) queueLastShips();

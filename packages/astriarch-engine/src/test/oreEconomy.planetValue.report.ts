@@ -13,20 +13,25 @@ import { Fleet } from '../engine/fleet';
 import { StarShipType } from '../model/fleet';
 import { PlanetsPerSystemOption } from '../model/model';
 import { PlanetType } from '../model/planet';
-import { DevelopmentStage, OreSimulationResult, simulateOreEconomy } from './oreEconomySimulation';
+import { DevelopmentStage, engineOreRate, OreSimulationResult, simulateOreEconomy } from './oreEconomySimulation';
 
 const SEEDS = [1, 2, 3, 4];
 const CYCLES = 30;
 const STAGES: DevelopmentStage[] = ['captured', 'midgame', 'developed'];
 const MINER_SHARES = [1 / 3, 2 / 3];
-const { AsteroidBelt: A, DeadPlanet: D, PlanetClass1: C1, PlanetClass2: C2 } = PlanetType;
+const { AsteroidBelt: A, DeadPlanet: D, PlanetClass1: C1 } = PlanetType;
 
-/** Ore per miner: asteroid, dead, class 1. Class 2 stays at 0.25. 'old' is before the rates were rebalanced with this report. */
+const NOW = [A, D, C1].map(engineOreRate);
+
+/**
+ * Ore per miner: asteroid, dead, class 1. 'now' is read from the engine; 'old' is the fixed reference from before the
+ * rates were rebalanced with this report. Class 2 keeps the engine's rate, and nobody mines there in this report.
+ */
 const CANDIDATES: [string, number, number, number][] = [
   ['old: 1.75/1.5/.5', 1.75, 1.5, 0.5],
   ['arid .75', 1.75, 1.5, 0.75],
   ['rocks +.25', 2.0, 1.75, 0.5],
-  ['now: 2/1.5/.75', 2.0, 1.5, 0.75],
+  [`now: ${NOW.join('/')}`, NOW[0], NOW[1], NOW[2]],
   ['dead 1.75, arid .75', 1.75, 1.75, 0.75],
   ['dead 2, arid .75', 1.75, 2.0, 0.75],
   ['rocks +.25, arid .75', 2.0, 1.75, 0.75],
@@ -65,7 +70,7 @@ function simulate(
           workerPlan: 'rocksMine',
           class1Mines,
           homeShip: StarShipType.Destroyer,
-          oreRates: { [A]: asteroid, [D]: dead, [C1]: class1, [C2]: 0.25 },
+          oreRates: { [A]: asteroid, [D]: dead, [C1]: class1 },
         }),
       );
       const avg = (pick: (r: OreSimulationResult) => number) => mean(runs.map(pick));
