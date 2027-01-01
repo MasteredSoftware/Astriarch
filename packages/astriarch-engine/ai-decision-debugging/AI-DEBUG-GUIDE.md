@@ -4,6 +4,22 @@
 
 The AI decision logging system captures detailed information about every decision the AI makes during gameplay. This makes it easy to understand, debug, and visualize AI behavior during tests.
 
+## Who wins? (`sim:ai`)
+
+Use this to find out whether a change makes the AI better, and the decision log below to find out why.
+
+```bash
+pnpm sim:ai                                                  # the ladder: each level against the one below
+AI_BASELINE=master AI_MATCHUPS=expert:expert pnpm sim:ai     # your changes against master's AI
+AI_MATCHUPS=hard:normal AI_DECISIONS=1 pnpm sim:ai           # also log one game's decisions...
+node analyze-ai-decisions.js ai-decision-debugging/data      # ...and analyze them
+```
+
+Games are seeded, each galaxy is played twice with the seats swapped, and the clock is simulated at the server's
+10s tick, so trades execute and the AI acts three times a cycle as in a real game. With the default 40 games a
+result within about 6 wins of even is noise: use `AI_GAMES=200` or more, and another `AI_SEED`, to confirm small
+differences. All options are described in `src/test/aiMatchups.report.ts`.
+
 ## Quick Start
 
 ### 1. Enable Debug Mode in Your Test

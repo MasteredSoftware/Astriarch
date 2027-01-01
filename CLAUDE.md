@@ -50,6 +50,7 @@ The engine exports game models, controllers, and messaging types that are consum
 - `pnpm --filter astriarch-engine lint` - Lint engine code
 - `pnpm --filter astriarch-engine bench` - Run engine micro-benchmarks
 - `pnpm --filter astriarch-engine sim:ore` - Print the ore economy simulation reports (run before and after changing resource rates or ship costs)
+- `pnpm --filter astriarch-engine sim:ai` - Play the computer levels against each other and print who wins (run before and after changing computerPlayer.ts; `AI_BASELINE=master` plays against that version's AI; options in src/test/aiMatchups.report.ts)
 
 ## Key Technical Details
 

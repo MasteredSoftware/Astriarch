@@ -2,15 +2,10 @@ import { describe, it, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { PlanetById } from '../model/clientModel';
 import { PlayerData, PlayerType } from '../model/player';
 import { StarShipType } from '../model/fleet';
-import { PlanetData, PlanetImprovementType, PlanetType } from '../model/planet';
+import { PlanetData, PlanetImprovementType, PlanetProductionItemType, PlanetType } from '../model/planet';
 import { ResearchType } from '../model/research';
-import {
-  startNewTestGame,
-  TestGameData,
-  enableAIDebug,
-  disableAIDebug,
-  exportAIDecisionsJSON,
-} from '../test/testUtils';
+import { startNewTestGame, TestGameData } from '../test/testUtils';
+import { simulateAIMatchup } from '../test/aiSimulation';
 import { ComputerPlayer } from './computerPlayer';
 import { ClientGameModel } from './clientGameModel';
 import { CommandProcessor } from './CommandProcessor';
@@ -19,10 +14,9 @@ import { GameController } from './gameController';
 import { GameCommandType, SendShipsCommand } from './GameCommands';
 import { GameModel } from './gameModel';
 import { Grid } from './grid';
+import { PlanetProductionItem } from './planetProductionItem';
 import { Player } from './player';
-import { Research } from './research';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Utils } from '../utils/utils';
 
 let testGameData: TestGameData;
 let player1: PlayerData;
@@ -41,67 +35,7 @@ function advanceGameCycles(gameModel: any, cycles = 1) {
   return GameController.advanceGameClock(gameModel);
 }
 
-/**
- * Helper to run AI vs AI simulation and return win counts
- */
-function runAIvsAISimulation(
-  player1Type: PlayerType,
-  player2Type: PlayerType,
-  options: {
-    iterations?: number;
-    maxTurns?: number;
-  } = {},
-): { player1: number; player2: number; draws: number } {
-  const { iterations = 5, maxTurns = 500 } = options;
-  const wins = { player1: 0, player2: 0, draws: 0 };
-
-  for (let i = 0; i < iterations; i++) {
-    const gameData = startNewTestGame();
-    gameData.gameModel.modelData.players[0].type = player1Type;
-    gameData.gameModel.modelData.players[1].type = player2Type;
-
-    // Run game for limited turns
-    let winner: PlayerData | null = null;
-    for (let turn = 0; turn < maxTurns; turn++) {
-      advanceGameCycles(gameData.gameModel, 1);
-
-      // Check for winner
-      const activePlayers = gameData.gameModel.modelData.players.filter((p) => !p.destroyed);
-      if (activePlayers.length === 1) {
-        winner = activePlayers[0];
-        break;
-      }
-    }
-
-    if (winner) {
-      if (winner.type === player1Type) wins.player1++;
-      else if (winner.type === player2Type) wins.player2++;
-    } else {
-      wins.draws++;
-    }
-  }
-
-  return wins;
-}
-
 const shouldShowTestDebugOutput = process.env.ASTRIARCH_DEBUG_TESTS === '1';
-
-function getAiDecisionDebugFilePath(fileName: string) {
-  return path.join(__dirname, '../../ai-decision-debugging/data', fileName);
-}
-
-function debugAIvsAIMatchup(fileName: string, label: string, wins: Record<string, number>) {
-  if (!shouldShowTestDebugOutput) {
-    return;
-  }
-
-  console.log(label, wins);
-  const aiDecisionsJSON = exportAIDecisionsJSON();
-  const outputPath = getAiDecisionDebugFilePath(fileName);
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  fs.writeFileSync(outputPath, aiDecisionsJSON);
-  console.log(`\nAI decisions saved to: ${outputPath}\n`);
-}
 
 describe('ComputerPlayer', () => {
   beforeEach(() => {
@@ -185,8 +119,8 @@ describe('ComputerPlayer', () => {
       );
       for (const cmd of expertCmds)
         CommandProcessor.processCommand(expertClientModel, testGameData.gameModel.grid, cmd);
-      expect(expertPlayer.research.researchPercent).toBeGreaterThanOrEqual(0.45);
-      expect(expertPlayer.research.researchPercent).toBeLessThanOrEqual(0.61);
+      expect(expertPlayer.research.researchPercent).toBeGreaterThanOrEqual(0.3);
+      expect(expertPlayer.research.researchPercent).toBeLessThanOrEqual(0.41);
     });
 
     test('should queue appropriate research for early game', () => {
@@ -221,135 +155,157 @@ describe('ComputerPlayer', () => {
     });
   });
 
-  describe('calculateEffectiveFleetStrength', () => {
-    test('should calculate higher effective strength when our fleet has advantages', () => {
-      const ourFleet = Fleet.generateFleetWithShipCount(0, 0, 4, 0, 0, 0, null); // 4 Destroyers
-      const enemyFleet = Fleet.generateFleetWithShipCount(0, 4, 0, 0, 0, 0, null); // 4 Scouts
+  describe('build goals on a full planet', () => {
+    const buildGoalFor = (improvements: Record<PlanetImprovementType, number>, type: PlayerType) => {
+      const { modelData, grid } = testGameData.gameModel;
+      player1.type = type;
+      const secondPlanet = modelData.planets.find(
+        (p) => !player1.ownedPlanetIds.includes(p.id) && !player2.ownedPlanetIds.includes(p.id),
+      )!;
+      GameModel.changePlanetOwner(undefined, player1, secondPlanet, modelData.currentCycle);
+      const home = planetById[player1.homePlanetId!];
+      home.builtImprovements = { ...improvements };
+      const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
+      const sorted = Player.getOwnedPlanetsListSorted(player1, ownedPlanets);
+      const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+      ComputerPlayer.computerSetPlanetBuildGoals(clientModel, grid, player1, ownedPlanets, sorted);
+      return player1.planetBuildGoals[home.id];
+    };
+    const { Farm, Mine, Factory, Colony } = PlanetImprovementType;
 
-      const effectiveStrength = ComputerPlayer.calculateEffectiveFleetStrength(ourFleet, enemyFleet, false, player1);
+    it.each([
+      PlayerType.Computer_Easy,
+      PlayerType.Computer_Normal,
+      PlayerType.Computer_Hard,
+      PlayerType.Computer_Expert,
+    ])('should make room instead of ordering a farm that does not fit (player type %i)', (type) => {
+      // What the home planet has when the second planet makes it want a 4th farm and no mines
+      const goal = buildGoalFor({ [Farm]: 3, [Mine]: 2, [Factory]: 3, [Colony]: 1 }, type);
 
-      const rawStrength = Fleet.determineFleetStrength(ourFleet);
-      // Should be higher due to advantage (Destroyers > Scouts)
-      expect(effectiveStrength).toBeGreaterThan(rawStrength);
+      expect(goal.itemType).toBe(PlanetProductionItemType.PlanetImprovementToDestroy);
+      expect(goal.improvementData?.type).toBe(Mine);
     });
 
-    test('should account for space platform 2x effective strength', () => {
-      const ourFleet = Fleet.generateFleetWithShipCount(0, 0, 0, 0, 2, 0, null); // 2 Battleships (64 strength)
-      const enemyFleet = Fleet.generateFleetWithShipCount(0, 0, 0, 0, 0, 1, null); // 1 Space Platform (64 strength)
+    it('should order the farm once there is room', () => {
+      const goal = buildGoalFor({ [Farm]: 3, [Mine]: 1, [Factory]: 3, [Colony]: 1 }, PlayerType.Computer_Expert);
 
-      const effectiveStrength = ComputerPlayer.calculateEffectiveFleetStrength(ourFleet, enemyFleet, true, player1);
+      expect(goal.itemType).toBe(PlanetProductionItemType.PlanetImprovement);
+      expect(goal.improvementData?.type).toBe(Farm);
+    });
+  });
 
-      // Should be negative or very low since space platform has 2x effective strength
-      expect(effectiveStrength).toBeLessThan(Fleet.determineFleetStrength(ourFleet) * 0.5);
+  it('should not order more in one turn than it can pay for', () => {
+    const { modelData, grid } = testGameData.gameModel;
+    player1.type = PlayerType.Computer_Expert;
+    const secondPlanet = modelData.planets.find((p) => !player1.ownedPlanetIds.includes(p.id))!;
+    GameModel.changePlanetOwner(undefined, player1, secondPlanet, modelData.currentCycle);
+    const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
+    const sorted = Player.getOwnedPlanetsListSorted(player1, ownedPlanets);
+    for (const p of sorted) {
+      p.buildQueue = [];
+      Object.assign(p.resources, { energy: 50, ore: 0, iridium: 5 });
+      player1.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(StarShipType.Scout);
+    }
+    sorted[0].resources.ore = 3; // a scout takes 2
+
+    const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+    const commands = ComputerPlayer.computerBuildImprovementsAndShips(clientModel, grid, player1, ownedPlanets, sorted);
+
+    expect(commands).toHaveLength(1);
+    expect(Object.keys(player1.planetBuildGoals)).toHaveLength(1);
+  });
+
+  describe('offensive planning (Hard and Expert)', () => {
+    /** Player 1 has the given cruisers at home, and has just scouted targets with the given fleets */
+    const planAttacks = (
+      cruisers: number,
+      targets: { defenders?: number; spacePlatforms?: number; owner?: PlayerData; type: PlanetType }[],
+    ) => {
+      const { modelData, grid } = testGameData.gameModel;
+      const home = planetById[player1.homePlanetId!];
+      player1.type = PlayerType.Computer_Expert;
+      // Everything explored just now, and not worth attacking unless it is one of the targets
+      const targetPlanets = modelData.planets.filter((p) => p.id !== home.id).slice(0, targets.length);
+      for (const p of modelData.planets) {
+        if (p.id === home.id) continue;
+        const target = targets[targetPlanets.indexOf(p)];
+        if (target) p.type = target.type;
+        const fleet = target
+          ? Fleet.generateFleetWithShipCount(target.defenders ?? 0, 0, 0, 0, 0, target.spacePlatforms ?? 0, null)
+          : Fleet.generateFleetWithShipCount(0, 0, 0, 0, 0, 50, null);
+        Player.setPlanetExplored(player1, p.id, fleet, modelData.currentCycle, target?.owner?.id);
+      }
+      home.planetaryFleet = Fleet.generateFleetWithShipCount(0, 0, 0, cruisers, 0, 1, home.boundingHexMidPoint, home);
+      const ownedPlanets = { [home.id]: home };
+      const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+      const commands = Utils.withRandomSeed(1, () =>
+        ComputerPlayer.computerSendShips(clientModel, grid, player1, ownedPlanets, [home]),
+      ) as SendShipsCommand[];
+      return commands.map((c) => ({
+        target: targetPlanets.findIndex((p) => p.id === c.toPlanetId),
+        cruisers: c.shipIds.cruisers.length,
+      }));
+    };
+    const { PlanetClass2 } = PlanetType;
+
+    it('should not attack a planet it would lose to', () => {
+      // 64 strength against a space platform's 64, which has the advantage over everything
+      expect(planAttacks(4, [{ spacePlatforms: 1, owner: player2, type: PlanetClass2 }])).toEqual([]);
     });
 
-    test('should factor in research bonuses', () => {
-      // Set up player with combat research
-      Research.setResearchPointsCompleted(
-        player1.research.researchProgressByType[ResearchType.COMBAT_IMPROVEMENT_ATTACK],
-        1000,
-      );
+    it('should attack with everything once it is likely to win against an opponent', () => {
+      expect(planAttacks(20, [{ spacePlatforms: 1, owner: player2, type: PlanetClass2 }])).toEqual([
+        { target: 0, cruisers: 20 },
+      ]);
+    });
 
-      const ourFleet = Fleet.generateFleetWithShipCount(0, 0, 2, 0, 0, 0, null);
-      const enemyFleet = Fleet.generateFleetWithShipCount(0, 0, 2, 0, 0, 0, null);
+    it('should take several unowned planets with one fleet', () => {
+      const attacks = planAttacks(10, [
+        { defenders: 4, type: PlanetClass2 },
+        { defenders: 4, type: PlanetClass2 },
+      ]);
 
-      const effectiveStrength = ComputerPlayer.calculateEffectiveFleetStrength(ourFleet, enemyFleet, false, player1);
+      expect(attacks.map((a) => a.target).sort()).toEqual([0, 1]);
+    });
 
-      const rawStrength = Fleet.determineFleetStrength(ourFleet);
-      // Should be higher due to research bonuses
-      expect(effectiveStrength).toBeGreaterThan(rawStrength);
+    it('should attack an opponent before an unowned planet of the same type', () => {
+      const attacks = planAttacks(5, [
+        { defenders: 8, type: PlanetClass2 },
+        { defenders: 8, type: PlanetClass2, owner: player2 },
+      ]);
+
+      expect(attacks[0].target).toBe(1);
     });
   });
 
   describe('AI vs AI game simulations', () => {
-    test('Easy vs Normal - Normal should not underperform Easy over several runs', () => {
-      if (shouldShowTestDebugOutput) enableAIDebug();
+    // Seeded, so these don't flake. `pnpm --filter astriarch-engine sim:ai` plays many more games
+    const LEVELS = {
+      Easy: PlayerType.Computer_Easy,
+      Normal: PlayerType.Computer_Normal,
+      Hard: PlayerType.Computer_Hard,
+      Expert: PlayerType.Computer_Expert,
+    };
 
-      const wins = runAIvsAISimulation(PlayerType.Computer_Easy, PlayerType.Computer_Normal, {
-        iterations: 5,
-        maxTurns: 150,
-      });
+    test.each([
+      ['Normal', 'Easy'],
+      ['Hard', 'Normal'],
+      ['Expert', 'Hard'],
+    ] as const)('%s should beat %s', { timeout: 60000 }, (stronger, weaker) => {
+      const { wins, unfinished } = simulateAIMatchup(
+        { type: LEVELS[stronger] },
+        { type: LEVELS[weaker] },
+        { games: 10, maxCycles: 150 },
+      );
 
-      debugAIvsAIMatchup('ai-decisions-easy-vs-normal.json', 'Easy vs Normal results:', {
-        easy: wins.player1,
-        normal: wins.player2,
-        draws: wins.draws,
-      });
-      if (shouldShowTestDebugOutput) disableAIDebug();
-
-      expect(wins.player2).toBeGreaterThanOrEqual(wins.player1);
+      // Ahead on planets counts too: the lower levels can take longer than this to finish a game
+      expect(wins[0] + unfinished.ahead[0]).toBeGreaterThanOrEqual(8);
     });
 
-    test('Easy vs Hard - Hard should not underperform Easy over several runs', () => {
-      if (shouldShowTestDebugOutput) enableAIDebug();
+    test.each(Object.entries(LEVELS))('%s should never order something it cannot build', (_name, type) => {
+      const { rejected } = simulateAIMatchup({ type }, { type }, { games: 2, maxCycles: 80 });
 
-      const wins = runAIvsAISimulation(PlayerType.Computer_Easy, PlayerType.Computer_Hard, {
-        iterations: 5,
-        maxTurns: 120,
-      });
-
-      debugAIvsAIMatchup('ai-decisions-easy-vs-hard.json', 'Easy vs Hard results:', {
-        easy: wins.player1,
-        hard: wins.player2,
-        draws: wins.draws,
-      });
-      if (shouldShowTestDebugOutput) disableAIDebug();
-
-      expect(wins.player2).toBeGreaterThanOrEqual(wins.player1);
-    });
-
-    test('Normal vs Hard - Hard should not underperform Normal over several runs', () => {
-      if (shouldShowTestDebugOutput) enableAIDebug();
-
-      const wins = runAIvsAISimulation(PlayerType.Computer_Normal, PlayerType.Computer_Hard, {
-        iterations: 5,
-        maxTurns: 150,
-      });
-
-      debugAIvsAIMatchup('ai-decisions-normal-vs-hard.json', 'Normal vs Hard results:', {
-        normal: wins.player1,
-        hard: wins.player2,
-        draws: wins.draws,
-      });
-      if (shouldShowTestDebugOutput) disableAIDebug();
-
-      expect(wins.player2).toBeGreaterThanOrEqual(wins.player1);
-    });
-
-    test('Easy vs Expert - Expert should not underperform Easy over several runs', () => {
-      if (shouldShowTestDebugOutput) enableAIDebug();
-
-      const wins = runAIvsAISimulation(PlayerType.Computer_Easy, PlayerType.Computer_Expert, {
-        iterations: 5,
-        maxTurns: 120,
-      });
-
-      debugAIvsAIMatchup('ai-decisions-easy-vs-expert.json', 'Easy vs Expert results:', {
-        easy: wins.player1,
-        expert: wins.player2,
-        draws: wins.draws,
-      });
-      if (shouldShowTestDebugOutput) disableAIDebug();
-
-      expect(wins.player2).toBeGreaterThanOrEqual(wins.player1);
-    });
-
-    test('Hard vs Expert - Expert should win at least one game over several runs', () => {
-      if (shouldShowTestDebugOutput) enableAIDebug();
-
-      const wins = runAIvsAISimulation(PlayerType.Computer_Hard, PlayerType.Computer_Expert, {
-        iterations: 7,
-        maxTurns: 150,
-      });
-
-      debugAIvsAIMatchup('ai-decisions-hard-vs-expert.json', 'Hard vs Expert results:', {
-        hard: wins.player1,
-        expert: wins.player2,
-        draws: wins.draws,
-      });
-      if (shouldShowTestDebugOutput) disableAIDebug();
-
-      expect(wins.player2).toBeGreaterThan(0);
+      expect(rejected).toEqual([{}, {}]);
     });
 
     test('Hard AI should not starve', () => {
@@ -1180,7 +1136,7 @@ describe('ComputerPlayer', () => {
       expect(needsRescouting).toBe(actualPriority >= 100);
     });
 
-    it('should use lower threshold for Normal AI (>= 45 priority)', () => {
+    it('should use threshold-based re-scouting for Normal AI (>= 95 priority)', () => {
       const normalPlayer = Player.constructPlayer('normal', PlayerType.Computer_Normal, 'Normal', player1.color);
       normalPlayer.ownedPlanetIds = [player1.ownedPlanetIds[0]];
 
@@ -1188,8 +1144,6 @@ describe('ComputerPlayer', () => {
         normalPlayer.ownedPlanetIds,
         testGameData.gameModel.modelData.planets,
       );
-
-      // Normal has threshold of 45 (more frequent re-scouting than Expert's 100)
 
       const nearbyPlanet = testGameData.gameModel.modelData.planets[1];
       nearbyPlanet.type = PlanetType.PlanetClass2; // +15 points
@@ -1214,7 +1168,7 @@ describe('ComputerPlayer', () => {
         ownedPlanets,
       );
 
-      console.log(`Normal re-scout test: Planet priority = ${actualPriority}, threshold = 45`);
+      console.log(`Normal re-scout test: Planet priority = ${actualPriority}, threshold = 95`);
 
       const needsRescouting = ComputerPlayer.planetNeedsExploration(
         nearbyPlanet,
@@ -1225,11 +1179,7 @@ describe('ComputerPlayer', () => {
       );
 
       // Verify threshold mechanism: result should match priority >= threshold
-      expect(needsRescouting).toBe(actualPriority >= 45);
-
-      // Normal's lower threshold (45) should allow more re-scouting than Expert (100)
-      // This demonstrates the difficulty-based tuning of re-scouting aggressiveness
-      expect(45).toBeLessThan(100); // Normal is more aggressive than Expert
+      expect(needsRescouting).toBe(actualPriority >= 95);
     });
 
     it('should return false when known planet has no intelligence data (priority = 0, below threshold)', () => {
