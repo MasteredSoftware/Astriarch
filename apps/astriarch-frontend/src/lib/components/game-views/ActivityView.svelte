@@ -14,10 +14,11 @@
 	import { tick } from 'svelte';
 	import { gameActions } from '#lib/stores/gameStore.ts';
 	import type { ActivityLogEntry } from '#lib/stores/activityStore.ts';
-	import { Fleet, GameTools } from 'astriarch-engine';
+	import { GameTools } from 'astriarch-engine';
 	import type { StarshipData } from 'astriarch-engine';
 	import { webSocketService } from '#lib/services/websocket.ts';
 	import { scrollTopToPlace, entryIntersectsView } from '#lib/utils/listScroll.ts';
+	import { formatFleetStrength } from '#lib/utils/fleetStrength.ts';
 
 	// State for tab selection and UI
 	let currentTabIndex = $state(0); // Track the current tab index
@@ -261,13 +262,6 @@
 			default:
 				return 'INFO';
 		}
-	}
-
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	function formatFleetStrength(fleet: any): number {
-		if (!fleet) return 0;
-		// Ship health is fractional after battles and repairs; at most 2 decimals, none if whole
-		return Math.round(Fleet.determineFleetStrength(fleet) * 100) / 100;
 	}
 
 	function getShipTypeName(ship: StarshipData): string {

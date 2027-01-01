@@ -66,12 +66,12 @@ Scope: the Planets header, the planet resources, and every item in #135. Item ID
 - **Population** as the `population` icon with `pop/max` (same values as today's "Pop: 2 | Max: 9").
 - **Improvements**: icon + count for each built improvement type, using the existing icons in `src/lib/assets/icons/` (`farm`, `mine`, `factory`, `colony`; `space_platform` is available too). Each icon is tinted by what it produces (farm: food, mine: ore, factory: primary cyan, colony: population), because farm and mine share a house outline and are hard to tell apart at 16–20px. The icons are applied as a CSS mask so they take the tint.
 - **Demolish**: the improvements are **one button** (44px under `touch:`), not one tap target per type: four 44px targets don't fit a 320px panel. Its popover lists each improvement ("Farm ×3") with a 44px Demolish button; Demolish closes the popover. Colony demolition still asks for confirmation when it would cost population.
-- **One design at every size.** Text labels show next to the icons only when `fullHeader` is true (≥ 1280 × 500); otherwise icons and counts only.
+- **One design at every size.** Only the planet type shows as text, and only when `fullHeader` is true (≥ 1280 × 500). Population and improvements are icons and counts at every size.
 - **Build Items** starts directly below the header. In compact, drop the "Build Items" heading (the tab already says Planets). The Buildings / Starships subheadings stay.
 - **Icons:** start with the existing set. Redraw only after seeing them in use (Space Platform is the weakest).
 - The early Figma designs (planet detail modal: avatar, single info strip, icon + count pills) are the inspiration, not the spec: the game has moved on since they were made.
 
-**R2. Planet resources move to Workers & Production** (done with R1, since the header no longer shows them). Build costs are checked against the player's total across all owned planets (`Player.getTotalResourceAmount`), which the top bar already shows, so the planet's own stock is reference information. Show it as an "On planet" row of icon pills (`food`, `production`, `energy`, `ore`, `iridium` icons, replacing the F/P/E/O/I letters), under Worker Assignment and above Resource Production per Turn. Fix the production colour (it uses `text-astriarch-food`).
+**R2. Planet resources move to Workers & Production** (done with R1, since the header no longer shows them). Build costs are checked against the player's total across all owned planets (`Player.getTotalResourceAmount`), which the top bar already shows, so the planet's own stock is reference information. Show it as an "On planet" row of icon pills (`food`, `production`, `energy`, `ore`, `iridium` icons, replacing the F/P/E/O/I letters), under Worker Assignment and above Resource Production per Year. Fix the production colour (it uses `text-astriarch-food`).
 
 Verify: Planets baselines change on every device (deliberate, review each). Re-run `test:audit` and record the Planets canvas/build-card numbers for iPhone 15 landscape in the findings log.
 
@@ -162,7 +162,7 @@ Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with
 ### Decisions log
 
 - 2026-12-29 (Phase 7 scope): one PR covers the Planets header, the planet resources and every item in #135.
-  - The planet header uses the same icon design at every size; text labels appear next to the icons only with the full header.
+  - The planet header uses the same icon design at every size; only the planet type shows as text, with the full header. (#152 changed this: population and improvements had text labels there too.)
   - Planet resources are reference information (costs come from the player's total), so they move under Worker Assignment instead of staying above the fold.
   - Icons: start with the existing set in `src/lib/assets/icons/`; redraw only after seeing them in use. The early Figma designs are inspiration, not a spec.
   - Layout decisions stay viewport-based, with no user-agent detection. Remaining width-only rules (the `breakpoints` store, `max-width` media queries) are removed or moved onto `compact`.
@@ -184,6 +184,11 @@ Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with
   - The full header has `overflow-x: clip`: the bar's button frames reach 1303px, which made the 1280 desktop scroll sideways by 23px. Nothing visible changed (the baselines pass).
 
 ### Findings log
+
+- 2026-12-31 (#152 review: planet header at iPad landscape):
+  - At 1024x768 (480px sidebar, no type text) the longest row (a three-character planet name, 10/18 population, four improvement types) didn't fit: the N button overlapped the population count by 4.7px, 12.7px short of the 8px gap.
+  - Widths without the type text now use tighter spacing (6px gap there, 13.3px free in the longest case) and also 16px icons with a `text-xs` population count (39.2px free). This covers iPad landscape and mouse desktops 1024 to 1279px wide.
+  - Scenario U has a new iPad Mini landscape case: one row (≤ 44px), Improvements at the right edge, and N clear of the population count (also checked on desktop).
 
 - 2026-12-29 (Phase 7, PR #136 CI: page pinch-zoom test):
   - The R8 test failed in CI (Linux) with `visualViewport.scale` at 1, while it passed on macOS. Probed in the `mcr.microsoft.com/playwright:v1.65.1-noble` image on a plain page: `Input.synthesizePinchGesture` never zooms Linux Chromium (headless shell, `channel: 'chromium'`, or headed under xvfb, with or without `--enable-pinch`), while two fingers sent as `Input.dispatchTouchEvent` points do.
@@ -224,7 +229,7 @@ Done: a `webkit` project (Desktop Safari profile) runs Scenarios T, R and U with
 - 2026-12-29 (Phase 7, R1 and R2: planet header):
   - **[PlanetHeader.svelte](../apps/astriarch-frontend/src/lib/components/astriarch/planet-header/PlanetHeader.svelte)**: planet image (type as alt text and tooltip; the texture comes from `planetImages.ts`, shared with `DrawnPlanet`), the name or the planet dropdown, population `pop/max`, and the Improvements button with its popover. The improvement order, tints and the label text are a pure module, `planetHeader.ts`, with unit tests.
   - **PlanetSelector** has a `header` variant: the name is the dropdown in the headline style, and the ← B / N → chips are hidden in compact (their B/N hotkeys stay registered). The chips are hidden through a wrapper: ChipButton's scoped `display` rule beats a utility class on the chip itself.
-  - **Fit**: at iPhone 15 landscape (320px panel) the row first measured ~323px with all four improvement types (296px available). Compact now uses 16px icons, `text-xs` population and tighter gaps, and fits in one 44px row. Very large counts would wrap to a second row, which is the fallback. At desktop 1280 the labelled version wraps to two rows, by choice (there's room).
+  - **Fit**: at iPhone 15 landscape (320px panel) the row first measured ~323px with all four improvement types (296px available). Compact now uses 16px icons, `text-xs` population and tighter gaps, and fits in one 44px row. Very large counts would wrap to a second row, which is the fallback. At desktop 1280 the labelled version wraps to two rows, by choice (there's room). Since #152 the header never wraps outside compact.
   - **Icons as masks**: the url in `mask: url(...)` must be quoted. Vite inlines small SVGs (farm, mine) as `data:` URIs, which break an unquoted `url()`; the box then filled solid with the tint.
   - **On Planet**: the planet's stored resources, as icon pills, under Worker Assignment. `IconImage` gained a `production` icon. Production is blue, matching the per-turn row (it was in the food colour).
   - The "Build Items" heading is `sr-only` in compact.

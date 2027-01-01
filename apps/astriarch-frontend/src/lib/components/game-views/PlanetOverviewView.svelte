@@ -569,7 +569,7 @@
 				</div>
 			</div>
 
-			<!-- Column 2: Resources per Turn & Worker Management -->
+			<!-- Column 2: Workers & Production -->
 			<div
 				class="compact:flex-none compact:overflow-visible compact:rounded compact:border compact:border-cyan-500/20 compact:bg-slate-800/30 flex-1 overflow-y-auto p-3 {$layoutMode ===
 				'landscape'

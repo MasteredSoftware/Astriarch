@@ -4,10 +4,12 @@
  * One row of pictures and counts at every size: the planet image for its type, the planet
  * selector (two planets owned), population, and one Improvements button whose popover lists
  * each built improvement with Demolish. On desktop (full header) and in phone landscape
- * (compact, the layout this was made for):
+ * (compact, the layout this was made for); on iPad landscape (neither: no type text, not compact)
+ * only the one-row and position checks run:
  *  - the header names each improvement and its count (aria-label), and the type (image alt);
  *  - in compact it stays one row (no taller than a 44px tap target plus padding);
- *  - on desktop it also stays one row, with Improvements at the right edge on every planet;
+ *  - on desktop and iPad landscape it also stays one row, with Improvements at the right edge on
+ *    every planet, and the N button clear of the population count;
  *  - Demolish in the popover queues a demolish item and closes the popover;
  *  - the planet's resources are under Worker Assignment ("On Planet"), not in the header.
  *
@@ -23,6 +25,8 @@ import { grantPlanet, setBuildState } from '../helpers/testBackend';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 const { defaultBrowserType, ...PHONE_LANDSCAPE } = devices['iPhone 15 landscape'];
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { defaultBrowserType: _tabletBrowser, ...IPAD_LANDSCAPE } = devices['iPad Mini landscape'];
 
 async function startWithImprovements(page: Page, context: BrowserContext, label: string) {
 	const gameName = testGameName(`scenU_${label}`);
@@ -59,57 +63,82 @@ async function attachScreenshot(page: Page, name: string) {
 	await test.info().attach(name, { path, contentType: 'image/png' });
 }
 
-/** Desktop: one row, Improvements at its right edge, for a planet with four kinds and one with none. */
-async function checkImprovementsPosition(page: Page) {
+/**
+ * Outside compact: one row, Improvements at its right edge, for a planet with four kinds and one
+ * with none. `tablet` is the layout without the type text, with a 44px touch target in the row.
+ */
+async function checkImprovementsPosition(page: Page, layout: 'desktop' | 'tablet') {
 	const header = page.getByTestId('planet-header');
 	const improvements = header.getByTestId('planet-header-improvements');
+	const maxHeight = layout === 'desktop' ? 40 : 44;
 	const measure = () =>
 		header.evaluate((el) => {
 			const row = el.getBoundingClientRect();
-			const button = el
-				.querySelector('[data-testid="planet-header-improvements"]')!
-				.getBoundingClientRect();
-			const type = el.querySelector('.truncate')!;
+			const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+			const button = rect('[data-testid="planet-header-improvements"]');
+			const population = rect('[data-testid="planet-header-population"]');
+			const next = rect('[title="Next planet (N)"]');
+			const type = el.querySelector('.truncate');
 			return {
 				height: row.height,
 				overflow: el.scrollWidth - el.clientWidth,
 				gapRight: row.right - button.right,
-				typeCut: type.scrollWidth - type.clientWidth
+				nextGap: population.left - next.right,
+				freeSpace: button.left - population.right,
+				typeCut: type ? type.scrollWidth - type.clientWidth : null
 			};
 		});
 	const oneRow = (m: Awaited<ReturnType<typeof measure>>) => {
-		expect(m.height, 'desktop header is one row').toBeLessThanOrEqual(40);
-		expect(m.overflow, 'nothing sticks out of the header').toBeLessThanOrEqual(0);
-		expect(Math.abs(m.gapRight), 'Improvements is at the right edge').toBeLessThan(1);
-		expect(m.typeCut, 'the planet type is not cut off').toBeLessThanOrEqual(0);
+		const numbers = `(N to population ${m.nextGap}px, population to Improvements ${m.freeSpace}px)`;
+		expect(m.height, `header is one row ${numbers}`).toBeLessThanOrEqual(maxHeight);
+		expect(m.overflow, `nothing sticks out of the header ${numbers}`).toBeLessThanOrEqual(0);
+		expect(Math.abs(m.gapRight), `Improvements is at the right edge ${numbers}`).toBeLessThan(1);
+		expect(m.nextGap, `N is clear of the population count ${numbers}`).toBeGreaterThan(5);
+		if (layout === 'desktop') {
+			expect(m.typeCut, `the planet type is not cut off ${numbers}`).toBeLessThanOrEqual(0);
+		}
 	};
 	oneRow(await measure());
 
-	// The longest type name and a two-digit population fit as well
-	const swapText = (type: string, population: string) =>
+	// The longest row fits as well: a two-digit population, and the longest type name (desktop) or a
+	// three-character planet name (tablet, which has no type text)
+	const swapText = (first: string, population: string) =>
 		header.evaluate(
-			(el, [t, p]) => {
+			(el, [l, f, p]) => {
+				const textIn = (selector: string) => {
+					const walker = document.createTreeWalker(
+						el.querySelector(selector)!,
+						NodeFilter.SHOW_TEXT
+					);
+					while (walker.nextNode()) {
+						const node = walker.currentNode as Text;
+						if (node.data.trim()) return node;
+					}
+					throw new Error(`No text in ${selector}`);
+				};
 				const nodes = [
-					el.querySelector('.truncate')!.firstChild as Text,
-					el.querySelector('[data-testid="planet-header-population"] span:last-child')!
-						.firstChild as Text
+					textIn(l === 'desktop' ? '.truncate' : '[aria-haspopup="listbox"]'),
+					textIn('[data-testid="planet-header-population"] span:last-child')
 				];
 				const before = nodes.map((n) => n.data);
-				nodes[0]!.data = t!;
+				nodes[0]!.data = f!;
 				nodes[1]!.data = p!;
 				return before;
 			},
-			[type, population]
+			[layout, first, population]
 		);
-	const [type, population] = await swapText('Asteroid Belt', '10/18');
-	await attachScreenshot(page, 'planet-header-desktop-longest');
+	const [first, population] = await swapText(
+		layout === 'desktop' ? 'Asteroid Belt' : 'M16',
+		'10/18'
+	);
+	await attachScreenshot(page, `planet-header-${layout}-longest`);
 	const longest = await measure();
-	await swapText(type!, population!);
+	await swapText(first!, population!);
 	oneRow(longest);
 
 	await page.keyboard.press('n');
 	await expect(improvements).toHaveText('No improvements');
-	await attachScreenshot(page, 'planet-header-desktop-none');
+	await attachScreenshot(page, `planet-header-${layout}-none`);
 	oneRow(await measure());
 
 	await page.keyboard.press('b');
@@ -140,7 +169,7 @@ async function checkHeader(page: Page, homePlanetId: number, opts: { compact: bo
 		).toBeLessThanOrEqual(48);
 	}
 
-	if (!opts.compact) await checkImprovementsPosition(page);
+	if (!opts.compact) await checkImprovementsPosition(page, 'desktop');
 
 	// Resources moved out of the header, under Worker Assignment
 	await expect(header.getByText('Resources:')).toHaveCount(0);
@@ -178,9 +207,28 @@ test.describe('Scenario U — planet header', () => {
 		await cleanupTestData();
 	});
 
-	test('desktop: one row with labels, Demolish from the popover', async ({ page, context }) => {
+	test('desktop: one row, Improvements at the right edge, Demolish from the popover', async ({
+		page,
+		context
+	}) => {
 		const { homePlanetId } = await startWithImprovements(page, context, 'desktop');
 		await checkHeader(page, homePlanetId, { compact: false });
+	});
+
+	test('iPad landscape: one row, Improvements at the right edge', async ({ browser }) => {
+		const context = await browser.newContext(IPAD_LANDSCAPE);
+		const page = await context.newPage();
+		try {
+			await startWithImprovements(page, context, 'tablet');
+			await expect(page.getByTestId('planet-header-improvements')).toHaveAttribute(
+				'aria-label',
+				'Improvements: Farm 3, Mine 2, Factory 1, Colony 1',
+				{ timeout: 10_000 }
+			);
+			await checkImprovementsPosition(page, 'tablet');
+		} finally {
+			await context.close();
+		}
 	});
 
 	test('phone landscape: one compact row, Demolish from the popover', async ({ browser }) => {
