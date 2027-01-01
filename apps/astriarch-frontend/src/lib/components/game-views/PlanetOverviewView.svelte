@@ -683,7 +683,7 @@
 				<!-- Resource Production -->
 				<div class="mb-4">
 					<h4 class="text-astriarch-caption-12-semibold text-astriarch-ui-light-grey mb-1">
-						Resource Production per Turn
+						Resource Production per Year
 					</h4>
 					{#if resourceGeneration}
 						<div class="space-y-2 text-xs">
@@ -741,7 +741,7 @@
 								<div class="flex justify-between rounded bg-slate-800/30 p-2">
 									<span class="text-green-400">Food (per Farmer):</span>
 									<span class="text-white"
-										>+{resourceGeneration.amountPerWorkerPerTurn.food.toFixed(1)} / turn</span
+										>+{resourceGeneration.amountPerWorkerPerTurn.food.toFixed(1)} / year</span
 									>
 								</div>
 							{/if}
@@ -749,13 +749,13 @@
 								<div class="flex justify-between rounded bg-slate-800/30 p-2">
 									<span class="text-orange-400">Ore (per Miner):</span>
 									<span class="text-white"
-										>+{resourceGeneration.amountPerWorkerPerTurn.ore.toFixed(1)} / turn</span
+										>+{resourceGeneration.amountPerWorkerPerTurn.ore.toFixed(1)} / year</span
 									>
 								</div>
 								<div class="flex justify-between rounded bg-slate-800/30 p-2">
 									<span class="text-purple-400">Iridium (per Miner):</span>
 									<span class="text-white"
-										>+{resourceGeneration.amountPerWorkerPerTurn.iridium.toFixed(1)} / turn</span
+										>+{resourceGeneration.amountPerWorkerPerTurn.iridium.toFixed(1)} / year</span
 									>
 								</div>
 							{/if}
@@ -763,7 +763,7 @@
 								<div class="flex justify-between rounded bg-slate-800/30 p-2">
 									<span class="text-blue-400">Production (per Builder):</span>
 									<span class="text-white"
-										>+{resourceGeneration.amountPerWorkerPerTurn.production.toFixed(1)} / turn</span
+										>+{resourceGeneration.amountPerWorkerPerTurn.production.toFixed(1)} / year</span
 									>
 								</div>
 							{/if}

@@ -266,7 +266,8 @@
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	function formatFleetStrength(fleet: any): number {
 		if (!fleet) return 0;
-		return Fleet.determineFleetStrength(fleet);
+		// Ship health is fractional after battles and repairs; at most 2 decimals, none if whole
+		return Math.round(Fleet.determineFleetStrength(fleet) * 100) / 100;
 	}
 
 	function getShipTypeName(ship: StarshipData): string {

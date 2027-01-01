@@ -10,7 +10,7 @@
 
 	interface Props {
 		disabled?: boolean;
-		/** Compact header: 44px button, popup aligned to the button's right edge */
+		/** Compact header: 44px button */
 		compact?: boolean;
 		class?: string;
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,9 +84,9 @@
 		</div>
 	</TopOverviewButton>
 
-	<!-- Speed Control Panel -->
+	<!-- Speed Control Panel: right-aligned, as the button sits near the right edge of the screen -->
 	{#if showSpeedPanel}
-		<div class="absolute z-50 {compact ? 'right-0' : 'left-0'}">
+		<div class="absolute right-0 z-50" data-testid="game-speed-panel">
 			<div class="speed-panel">
 				<div class="speed-panel-content">
 					<label for="speed-slider" class="speed-label">

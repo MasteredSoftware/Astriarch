@@ -252,6 +252,19 @@ vite-plugin-checker-overlay {
 	position: fixed;
 }
 
+/* No text selection: dragging, double-clicking and long-pressing are game input, and selected
+   text got in the way. Text fields opt back in (Safari can't type in them otherwise). */
+html {
+	-webkit-user-select: none;
+	user-select: none;
+}
+input,
+textarea,
+[contenteditable='true'] {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
 /* In a game (set by routes/+page.svelte): scrolling and page pinch-zoom work (so text can be
    enlarged, WCAG 1.4.4), double-tap zoom doesn't (quick taps on steppers and the map zoomed the
    page). Zoom only magnifies: the layout is sized from the layout viewport (layoutStore.ts).

@@ -188,7 +188,11 @@ export class DrawnPlanet {
 					originPoint: clientPlanet.originPoint,
 					boundingHexMidPoint: clientPlanet.boundingHexMidPoint,
 					// Only update type if clientPlanet has a non-null type
-					...(clientPlanet.type && { type: clientPlanet.type })
+					...(clientPlanet.type && { type: clientPlanet.type }),
+					// Owner-only data: after losing the planet, don't keep drawing our old
+					// waypoint line and production dot
+					waypointBoundingHexMidPoint: null,
+					buildQueue: []
 				};
 			}
 		}
