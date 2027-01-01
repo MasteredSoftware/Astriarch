@@ -2,7 +2,12 @@
 	// The Planets view header: one row at every size (docs/plan_mobile_responsive.md, R1).
 	// Pictures and counts instead of text: the planet's image for its type, a population count,
 	// and one Improvements button whose popover lists each built improvement with Demolish.
-	// Text labels show next to the icons only when `showLabels` (the full header) is on.
+	// The planet type shows as text only when `showLabels` (the full header) is on. Population and
+	// improvements are icon and count everywhere (names are in the tooltips and the popover): with
+	// names, the Improvements button was so wide that it wrapped to a second line on some planets.
+	// Outside compact, the row never wraps and Improvements is always at the right edge.
+	// Widths without the type text (`showLabels` off) use tighter spacing, 16px icons and a smaller
+	// population count: on iPad landscape the longest row doesn't fit otherwise.
 	import { Popover } from 'bits-ui';
 	import {
 		GameTools,
@@ -28,7 +33,7 @@
 		planet: PlanetData;
 		planets: (PlanetData | ClientPlanet)[];
 		onSelectPlanet: (planetId: number) => void;
-		/** Text labels next to the icons (the full desktop header). */
+		/** The planet type as text (the full desktop header). */
 		showLabels: boolean;
 		canDemolish: (type: PlanetImprovementType) => boolean;
 		onDemolish: (type: PlanetImprovementType) => void;
@@ -69,15 +74,20 @@
 
 <div
 	id="selected-planet-header"
-	class="compact:gap-x-1.5 flex flex-wrap items-center gap-x-3 gap-y-2"
+	class="compact:gap-x-1.5 compact:flex-wrap flex items-center gap-y-2 {showLabels
+		? 'gap-x-2'
+		: 'gap-x-1.5'}"
 	data-testid="planet-header"
 >
-	<div class="compact:gap-1.5 flex min-w-0 items-center gap-2">
+	<div class="compact:gap-1.5 flex min-w-0 items-center {showLabels ? 'gap-2' : 'gap-1.5'}">
+		<!-- Large enough to tell the types apart. Outside compact, negative margins let it use the
+		     bar's padding (px-3 py-2 in PlanetOverviewView) and the textures' own transparent margin
+		     (5px or more a side at this size), so the bar grows only 8px and the row still fits -->
 		<img
 			src={planetImageUrl(planet.type)}
 			alt="{typeName} planet"
 			title={typeName}
-			class="compact:h-7 compact:w-7 h-8 w-8 shrink-0 rounded-full object-cover"
+			class="compact:m-0 compact:h-7 compact:w-7 -my-2 -mr-1.5 -ml-3 h-14 w-14 shrink-0 rounded-full object-cover"
 			data-testid="planet-header-type"
 		/>
 		{#if planets.length > 1}
@@ -86,37 +96,54 @@
 			<h2 class="text-astriarch-headline-24 text-astriarch-primary leading-none">{planet.name}</h2>
 		{/if}
 		{#if showLabels}
-			<span class="text-astriarch-body-14 text-astriarch-ui-light-grey">{typeName}</span>
+			<!-- The one part that gives way if the row runs out of room -->
+			<span class="text-astriarch-body-14 text-astriarch-ui-light-grey min-w-0 truncate"
+				>{typeName}</span
+			>
 		{/if}
 	</div>
 
 	<div
-		class="text-astriarch-ui-white compact:gap-0.5 compact:text-xs flex items-center gap-1 text-sm whitespace-nowrap"
+		class="text-astriarch-ui-white compact:gap-0.5 compact:text-xs flex shrink-0 items-center whitespace-nowrap {showLabels
+			? 'gap-1 text-sm'
+			: 'gap-0.5 text-xs'}"
 		title="Population {population} of {maxPopulation}"
 		data-testid="planet-header-population"
 	>
-		<img src={populationIcon} alt="" class="compact:h-4 compact:w-4 h-5 w-5" />
+		<img
+			src={populationIcon}
+			alt=""
+			class="compact:h-4 compact:w-4 {showLabels ? 'h-5 w-5' : 'h-4 w-4'}"
+		/>
 		<span class="sr-only">Population</span>
-		{#if showLabels}<span class="text-xs text-slate-400" aria-hidden="true">Pop</span>{/if}
 		<span>{population}/{maxPopulation}</span>
 	</div>
 
 	{#if improvements.length === 0}
-		<span class="text-xs text-slate-500" data-testid="planet-header-improvements"
-			>No improvements</span
+		<span
+			class="compact:ml-0 ml-auto shrink-0 text-xs text-slate-500"
+			data-testid="planet-header-improvements">No improvements</span
 		>
 	{:else}
 		<Popover.Root bind:open={popoverOpen}>
 			<Popover.Trigger
-				class="touch:min-h-11 compact:gap-1.5 compact:px-1.5 flex min-h-8 cursor-pointer items-center gap-2 rounded border border-slate-600/50 bg-slate-800/40 px-2 text-sm text-white hover:border-cyan-500/50 hover:bg-slate-700/50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+				class="touch:min-h-11 compact:gap-1.5 compact:px-1.5 compact:ml-0 ml-auto flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded border border-slate-600/50 bg-slate-800/40 text-sm text-white hover:border-cyan-500/50 hover:bg-slate-700/50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none {showLabels
+					? 'px-2'
+					: 'px-1.5'}"
 				aria-label={improvementsText}
 				title={improvementsText}
 				data-testid="planet-header-improvements"
 			>
 				{#each improvements as improvement (improvement.type)}
-					<span class="compact:gap-0.5 flex items-center gap-1 {improvement.tintClass}">
-						{@render improvementIcon(improvement.icon, 'compact:h-4 compact:w-4 h-5 w-5')}
-						{#if showLabels}<span class="text-xs text-slate-300">{improvement.name}</span>{/if}
+					<span
+						class="compact:gap-0.5 flex items-center {showLabels
+							? 'gap-1'
+							: 'gap-0.5'} {improvement.tintClass}"
+					>
+						{@render improvementIcon(
+							improvement.icon,
+							`compact:h-4 compact:w-4 ${showLabels ? 'h-5 w-5' : 'h-4 w-4'}`
+						)}
 						<span class="text-white">{improvement.count}</span>
 					</span>
 				{/each}
@@ -124,7 +151,7 @@
 			<Popover.Portal>
 				<Popover.Content
 					sideOffset={6}
-					align="start"
+					align="end"
 					collisionPadding={8}
 					class="z-[160] w-64 rounded border border-cyan-500/40 bg-slate-900/95 p-2 shadow-lg shadow-black/50 backdrop-blur-sm"
 					data-testid="planet-header-improvements-popover"

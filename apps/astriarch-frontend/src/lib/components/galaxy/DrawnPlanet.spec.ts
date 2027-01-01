@@ -27,6 +27,8 @@ type Internals = {
 	selectionRingMiddle: FakeNode | null;
 	selectionRingInner: FakeNode | null;
 	planetImage: FakeNode | null;
+	waypointLine: FakeNode | null;
+	statusIndicator: FakeNode | null;
 };
 const internals = (p: InstanceType<typeof DrawnPlanet>) => p as unknown as Internals;
 const groupOf = (p: InstanceType<typeof DrawnPlanet>) => p.group as unknown as FakeNode;
@@ -272,6 +274,42 @@ describe('DrawnPlanet', () => {
 			expect(counts()).toEqual(before);
 			expect(internals(drawn).planetImage).toBeNull();
 		});
+	});
+
+	it('stops drawing the waypoint and production dot once the planet is lost', () => {
+		const p = planet();
+		p.waypointBoundingHexMidPoint = { x: 300, y: 100 };
+		p.buildQueue = [{ turnsToComplete: 3, resourcesSpent: true }] as PlanetData['buildQueue'];
+		const owned = model(p);
+		const drawn = new DrawnPlanet(p, owned);
+		drawn.update(owned);
+		const line = internals(drawn).waypointLine!;
+		expect(line.getAttr('visible')).not.toBe(false);
+		expect(internals(drawn).statusIndicator).not.toBeNull();
+
+		// Another player captured it: known owner, no longer in our owned planets
+		const lost = {
+			...owned,
+			mainPlayer: {
+				...owned.mainPlayer,
+				lastKnownPlanetFleetStrength: { [p.id]: { lastKnownOwnerId: 'p2' } }
+			},
+			mainPlayerOwnedPlanets: {},
+			clientPlanets: [
+				{
+					id: p.id,
+					name: p.name,
+					type: p.type,
+					originPoint: p.originPoint,
+					boundingHexMidPoint: p.boundingHexMidPoint
+				}
+			],
+			clientPlayers: [{ id: 'p2', color: { r: 255, g: 0, b: 0, a: 1 } }]
+		} as unknown as ClientModelData;
+		drawn.update(lost);
+
+		expect(line.getAttr('visible')).toBe(false);
+		expect(internals(drawn).statusIndicator).toBeNull();
 	});
 
 	describe('z-order', () => {

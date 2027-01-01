@@ -50,6 +50,15 @@
 
 	const labelParts = $derived(getLabelParts(name, hotkey));
 
+	// Names too wide for one line of the card ("Space Platform", "Custom Battleship") wrap to two
+	// smaller lines. Those are as tall as a normal name plus its margin (28px), so the costs line
+	// up with the other cards.
+	const nameClass = $derived(
+		name.length > 10
+			? 'text-astriarch-caption-12-semibold !leading-[14px]'
+			: 'text-astriarch-body-14-semibold mb-1'
+	);
+
 	// The rejection label replaces the cost row until its fade-out animation ends.
 	// Counting rejections restarts the fade on each one.
 	let rejection = $state<{ label: string; count: number } | undefined>();
@@ -80,7 +89,7 @@
 		<div class="p-3">
 			<!-- Item name -->
 			<div
-				class="text-astriarch-body-14-semibold text-astriarch-ui-white mb-1
+				class="{nameClass} text-astriarch-ui-white
                   {enabled ? '' : 'text-astriarch-ui-medium-grey'}"
 			>
 				{#if hotkey}
@@ -107,9 +116,9 @@
 					</div>
 				{/key}
 			{:else if displayCosts.length > 0}
-				<div class="flex items-center gap-2">
+				<div class="flex items-center gap-1.5">
 					{#each displayCosts as [resource, amount] (resource)}
-						<div class="flex items-center gap-1">
+						<div class="flex items-center gap-0.5">
 							<!-- Colored resource circle -->
 							<div
 								class="h-2.5 w-2.5 flex-shrink-0 rounded-full
