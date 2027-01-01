@@ -33,11 +33,10 @@ import { PlanetProductionItem } from './planetProductionItem';
 import { PlanetResourcePotentialComparer } from './planetResourcePotentialComparer';
 import { Player } from './player';
 import { Research } from './research';
+import { TradingCenter } from './tradingCenter';
 
 export type PlanetResourcesPerTurn = Record<number, PlanetPerTurnResourceGeneration>;
 
-/** TradingCenterData.transactionFeePercentage, which the client model leaves out */
-const TRADE_FEE = 0.1;
 /** Battles simulated to estimate a win chance */
 const BATTLE_ESTIMATE_RUNS = 10;
 /** Hexes within which an opponent's planet counts as a threat worth a garrison */
@@ -83,7 +82,9 @@ interface AISettings {
   // Fleet management
   enableFleetRepairs: boolean; // Whether to retreat damaged ships to repair-capable planets
   useStrategicTargetPriority: boolean; // Use strategic value for target selection
-  strategicDefense: boolean; // Retain defenders on planets without space platforms and prioritize building them
+  // Build defenders first on planets without space platforms, and keep a minimum strength at home when scouting.
+  // Attacks of the offensive levels are governed by offensive.garrisonShare instead
+  strategicDefense: boolean;
 
   // Fleet composition
   defenderBuildChance: number; // Chance to build system defenders (0-1)
@@ -1132,13 +1133,31 @@ export class ComputerPlayer {
 
     if (buyMineralsWithSpareEnergy) {
       // Keep enough for two rounds of build goals, or for a battleship or so when there are no goals
-      const { oreResource, iridiumResource } = clientModel.clientTradingCenter;
-      let spareEnergy = totalResources.energy - energyDesired * 1.2;
+      // Orders take a few seconds to execute, and the AI can take another turn before they do
+      const { clientTradingCenter } = clientModel;
+      const { oreResource, iridiumResource, mainPlayerTrades } = clientTradingCenter;
+      const pendingBuys = mainPlayerTrades.filter((t) => t.tradeType === TradeType.BUY);
+      const unitCostOf = (market: { currentPrice: number }) =>
+        market.currentPrice * (1 + TradingCenter.TRANSACTION_FEE_PERCENTAGE);
+      const pendingAmount = (type: TradingCenterResourceType) =>
+        pendingBuys.reduce((sum, t) => sum + (t.resourceType === type ? t.amount : 0), 0);
+      // tradesToExecute holds this turn's food order
+      const committedEnergy = [...pendingBuys, ...tradesToExecute.filter((t) => t.tradeType === TradeType.BUY)].reduce(
+        (sum, t) => sum + t.amount * unitCostOf(TradingCenter.getResourceByType(clientTradingCenter, t.resourceType)),
+        0,
+      );
+      let spareEnergy = totalResources.energy - energyDesired * 1.2 - committedEnergy;
       for (const { market, wanted } of [
-        { market: oreResource, wanted: Math.max(oreDesired, 12) * 2 - totalResources.ore },
-        { market: iridiumResource, wanted: Math.max(iridiumDesired, 6) * 2 - totalResources.iridium },
+        {
+          market: oreResource,
+          wanted: Math.max(oreDesired, 12) * 2 - totalResources.ore - pendingAmount(oreResource.type),
+        },
+        {
+          market: iridiumResource,
+          wanted: Math.max(iridiumDesired, 6) * 2 - totalResources.iridium - pendingAmount(iridiumResource.type),
+        },
       ]) {
-        const unitCost = market.currentPrice * (1 + TRADE_FEE);
+        const unitCost = unitCostOf(market);
         const amount = Math.floor(Math.min(wanted, market.tradeAmountMax, market.amount, spareEnergy / unitCost));
         if (amount > 0) {
           tradesToExecute.push({ resourceType: market.type, amount, tradeType: TradeType.BUY });
@@ -1300,7 +1319,8 @@ export class ComputerPlayer {
             strengthToDefend = Math.floor(Math.pow(p.type, 2) * 4); //defense based on planet type
           }
 
-          // Strategic defense: retain a garrison on planets without space platforms
+          // Strategic defense: planets without space platforms need a minimum strength to send scouts.
+          // Attacks of the offensive levels ignore this (see offensive.garrisonShare)
           if (aiSettings.strategicDefense && Planet.getSpacePlatformCount(p, false) === 0) {
             // Minimum defense based on planet type value (higher-value planets get more)
             const minDefense = Math.floor(Math.pow(p.type, 2) * 2);
@@ -1343,7 +1363,8 @@ export class ComputerPlayer {
 
     const planetCandidatesForInboundScouts = [];
     const planetCandidatesForInboundAttackingFleets = [];
-    if (planetCandidatesForSendingShips.length > 0) {
+    // The offensive keeps its own reserve (garrisonShare), so it wants targets even when no planet passed the check
+    if (aiSettings.offensive || planetCandidatesForSendingShips.length > 0) {
       for (const p of clientModel.clientPlanets) {
         if (!(p.id in ownedPlanets) && !Player.planetContainsFriendlyInboundFleet(player, p)) {
           //exploring/attacking inbound fleets to unowned planets should be excluded

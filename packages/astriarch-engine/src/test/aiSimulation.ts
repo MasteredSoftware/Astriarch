@@ -2,8 +2,9 @@
  * Headless computer-vs-computer games, used by the AI specs and by `sim:ai` (aiMatchups.report.ts).
  *
  * Games are seeded and run on a simulated clock at the server's tick (WebSocketServer.GAME_CLOCK_INTERVAL_MS,
- * 10s: three AI turns a cycle at normal speed). The clock matters: trades execute some seconds after they are
- * submitted, so a game fast-forwarded on the real clock never executes one.
+ * 10s: at least three AI turns a cycle at normal speed). The server also advances the game, and so runs every AI
+ * turn, on each human command; `advancesPerTick` imitates that. The clock matters: trades execute some seconds after
+ * they are submitted, so a game fast-forwarded on the real clock never executes one.
  */
 import { ComputerPlayer } from '../engine/computerPlayer';
 import { Fleet } from '../engine/fleet';
@@ -35,6 +36,8 @@ export interface AISimulationOptions {
   systemsToGenerate?: number;
   planetsPerSystem?: PlanetsPerSystemOption;
   galaxySize?: GalaxySizeOption;
+  /** Times the game advances in each server tick, at random moments when more than 1, as human commands make it */
+  advancesPerTick?: number;
   /** Cycles at which to record both sides' empires */
   snapshotCycles?: number[];
 }
@@ -94,6 +97,7 @@ function snapshotEmpire(gameModel: GameModelData, playerId: string): EmpireSnaps
  */
 export function simulateAIMatchup(sideA: AISide, sideB: AISide, options: AISimulationOptions): AISimulationResult {
   const { games, maxCycles = 200, firstSeed = 1, playerCount = 2, snapshotCycles = [] } = options;
+  const { advancesPerTick = 1 } = options;
   const result: AISimulationResult = {
     wins: [0, 0],
     unfinished: { ahead: [0, 0], even: 0 },
@@ -102,6 +106,13 @@ export function simulateAIMatchup(sideA: AISide, sideB: AISide, options: AISimul
     rejected: [{}, {}],
   };
   const sides = [sideA, sideB];
+
+  /** Durations that add up to one server tick. Draws no random numbers for a single advance */
+  const splitTick = () => {
+    const cuts = Array.from({ length: advancesPerTick - 1 }, () => Math.floor(Utils.random() * SERVER_TICK_MS));
+    cuts.sort((a, b) => a - b);
+    return [...cuts, SERVER_TICK_MS].map((end, i) => end - (cuts[i - 1] ?? 0));
+  };
 
   const playGame = (game: number) => {
     const sideOfSeat = (seat: number): 0 | 1 => ((seat + game) % 2) as 0 | 1;
@@ -128,8 +139,10 @@ export function simulateAIMatchup(sideA: AISide, sideB: AISide, options: AISimul
         modelData.players.filter((p) => sideOfPlayer(p.id) === side).reduce((n, p) => n + p.ownedPlanetIds.length, 0);
 
       const pendingSnapshots = [...snapshotCycles];
+      let steps: number[] = [];
       while (modelData.currentCycle < maxCycles) {
-        advanceClock(SERVER_TICK_MS);
+        if (!steps.length) steps = splitTick();
+        advanceClock(steps.shift()!);
         const { aiCommandResults } = GameController.advanceGameClock(gameModel);
         for (const { command, result: commandResult } of aiCommandResults) {
           if (commandResult.success) continue;

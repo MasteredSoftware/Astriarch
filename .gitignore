@@ -48,5 +48,6 @@ dist
 build
 .env
 **/ai-decision-debugging/data/*
+computerPlayer.baseline.*.ts
 apps/astriarch-backend/analysis/*
 .startbuilding/runs/

@@ -9,6 +9,7 @@
  *   AI_SEED      first seed (default 1)
  *   AI_PLAYERS   2 (default) or 4, two for each side
  *   AI_GALAXY    1 (tiny) to 4 (large), default 2
+ *   AI_ADVANCES  times the game advances in each 10s server tick (default 1). More imitates a human giving commands
  *   AI_BASELINE  a git ref, or a path to a saved copy of computerPlayer.ts: the second side of each matchup
  *                plays with that version
  *   AI_DECISIONS 1: also write one game's decisions per matchup to ai-decision-debugging/data, for
@@ -41,6 +42,7 @@ const options: AISimulationOptions = {
   firstSeed: Number(env.AI_SEED ?? 1),
   playerCount: env.AI_PLAYERS === '4' ? 4 : 2,
   galaxySize: Number(env.AI_GALAXY ?? 2),
+  advancesPerTick: Number(env.AI_ADVANCES ?? 1),
   snapshotCycles: SNAPSHOT_CYCLES,
 };
 

@@ -16,9 +16,10 @@ node analyze-ai-decisions.js ai-decision-debugging/data      # ...and analyze th
 ```
 
 Games are seeded, each galaxy is played twice with the seats swapped, and the clock is simulated at the server's
-10s tick, so trades execute and the AI acts three times a cycle as in a real game. With the default 40 games a
-result within about 6 wins of even is noise: use `AI_GAMES=200` or more, and another `AI_SEED`, to confirm small
-differences. All options are described in `src/test/aiMatchups.report.ts`.
+10s tick, so trades execute and the AI acts three times a cycle at normal speed. That is the minimum in a real game:
+the server also advances the game, and runs every AI turn, on each human command (`AI_ADVANCES` imitates this).
+With the default 40 games a result within about 6 wins of even is noise: use `AI_GAMES=200` or more, and another
+`AI_SEED`, to confirm small differences. All options are described in `src/test/aiMatchups.report.ts`.
 
 ## Quick Start
 

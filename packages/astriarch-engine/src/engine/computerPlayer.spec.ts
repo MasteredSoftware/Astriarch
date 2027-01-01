@@ -11,7 +11,7 @@ import { ClientGameModel } from './clientGameModel';
 import { CommandProcessor } from './CommandProcessor';
 import { Fleet } from './fleet';
 import { GameController } from './gameController';
-import { GameCommandType, SendShipsCommand } from './GameCommands';
+import { GameCommandType, SendShipsCommand, SubmitTradeCommand } from './GameCommands';
 import { GameModel } from './gameModel';
 import { Grid } from './grid';
 import { PlanetProductionItem } from './planetProductionItem';
@@ -37,6 +37,13 @@ function advanceGameCycles(gameModel: any, cycles = 1) {
 
 const shouldShowTestDebugOutput = process.env.ASTRIARCH_DEBUG_TESTS === '1';
 
+const startGame = () => {
+  testGameData = startNewTestGame();
+  player1 = testGameData.gameModel.modelData.players[0];
+  player2 = testGameData.gameModel.modelData.players[1];
+  planetById = ClientGameModel.getPlanetByIdIndex(testGameData.gameModel.modelData.planets);
+};
+
 describe('ComputerPlayer', () => {
   beforeEach(() => {
     if (!shouldShowTestDebugOutput) {
@@ -45,10 +52,7 @@ describe('ComputerPlayer', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
     }
 
-    testGameData = startNewTestGame();
-    player1 = testGameData.gameModel.modelData.players[0];
-    player2 = testGameData.gameModel.modelData.players[1];
-    planetById = ClientGameModel.getPlanetByIdIndex(testGameData.gameModel.modelData.planets);
+    startGame();
   });
 
   afterEach(() => {
@@ -215,38 +219,155 @@ describe('ComputerPlayer', () => {
     expect(Object.keys(player1.planetBuildGoals)).toHaveLength(1);
   });
 
+  describe('buying minerals with pending orders (Hard and Expert)', () => {
+    /** An Expert player with no build goals, no ore or iridium, and the given resources at home */
+    const setUp = (resources: { energy: number; food: number }) => {
+      const { modelData } = testGameData.gameModel;
+      player1.type = PlayerType.Computer_Expert;
+      player1.planetBuildGoals = {};
+      const home = planetById[player1.homePlanetId!];
+      Object.assign(home.resources, { ...resources, ore: 0, iridium: 0 });
+      return { modelData, home };
+    };
+
+    /** Takes a trading turn and submits its orders, which stay pending */
+    const takeTradingTurn = () => {
+      const { modelData, grid } = testGameData.gameModel;
+      const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
+      const sorted = Player.getOwnedPlanetsListSorted(player1, ownedPlanets);
+      const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+      const commands = ComputerPlayer.computerSubmitTrades(
+        clientModel,
+        grid,
+        player1,
+        ownedPlanets,
+        sorted,
+      ) as SubmitTradeCommand[];
+      for (const command of commands) {
+        expect(CommandProcessor.processCommand(modelData, grid, command).success).toBe(true);
+      }
+      return commands.map((c) => c.tradeData);
+    };
+    const buy = (resourceType: string, amount: number) => ({ resourceType, amount, action: 'buy' });
+
+    it('should not order minerals again while an order is pending', () => {
+      setUp({ energy: 10000, food: 100 });
+
+      expect(takeTradingTurn()).toEqual([buy('ore', 20), buy('iridium', 10)]);
+      expect(takeTradingTurn()).toEqual([buy('ore', 4), buy('iridium', 2)]);
+      expect(takeTradingTurn()).toEqual([]);
+    });
+
+    it('should not spend energy that a pending order needs', () => {
+      setUp({ energy: 66, food: 100 });
+
+      expect(takeTradingTurn()).not.toEqual([]);
+      expect(takeTradingTurn()).toEqual([]);
+    });
+
+    it("should pay for this turn's food before minerals", () => {
+      const { modelData, home } = setUp({ energy: 66, food: 0 });
+      while (home.population.length < 8) home.population.push({ ...home.population[0] });
+      const market = modelData.tradingCenter;
+      market.foodResource.currentPrice = 10;
+
+      const orders = takeTradingTurn();
+
+      const prices: Record<string, number> = {
+        food: market.foodResource.currentPrice,
+        ore: market.oreResource.currentPrice,
+        iridium: market.iridiumResource.currentPrice,
+      };
+      const cost = orders.reduce((sum, o) => sum + o.amount * prices[o.resourceType] * 1.1, 0);
+      expect(orders.map((o) => o.resourceType)).toContain('food');
+      expect(cost).toBeLessThanOrEqual(66);
+    });
+  });
+
   describe('offensive planning (Hard and Expert)', () => {
-    /** Player 1 has the given cruisers at home, and has just scouted targets with the given fleets */
+    /** Player 1 has the given cruisers at home, and scouted the nearest planets, the targets, with the given fleets */
     const planAttacks = (
       cruisers: number,
       targets: { defenders?: number; spacePlatforms?: number; owner?: PlayerData; type: PlanetType }[],
+      {
+        playerType = PlayerType.Computer_Expert,
+        intelAge = 0,
+        // Adds a second, farther planet, and leaves both planets Class 2 without a space platform
+        secondPlanetCruisers = undefined as number | undefined,
+      } = {},
     ) => {
       const { modelData, grid } = testGameData.gameModel;
       const home = planetById[player1.homePlanetId!];
-      player1.type = PlayerType.Computer_Expert;
-      // Everything explored just now, and not worth attacking unless it is one of the targets
-      const targetPlanets = modelData.planets.filter((p) => p.id !== home.id).slice(0, targets.length);
+      player1.type = playerType;
+      modelData.currentCycle = intelAge;
+      const distanceFromHome = (p: PlanetData) =>
+        Grid.getHexDistanceForMidPoints(grid, p.boundingHexMidPoint, home.boundingHexMidPoint);
+      const targetPlanets = modelData.planets
+        .filter((p) => p.id !== home.id)
+        .sort((a, b) => distanceFromHome(a) - distanceFromHome(b))
+        .slice(0, targets.length);
+      // An opponent this close is a threat worth a garrison
+      for (const p of targetPlanets) expect(distanceFromHome(p)).toBeLessThanOrEqual(6);
+      const owned = [home];
+      if (secondPlanetCruisers !== undefined) {
+        const second = modelData.planets
+          .filter((p) => p.id !== home.id && !targetPlanets.includes(p))
+          .sort((a, b) => distanceFromHome(b) - distanceFromHome(a))[0];
+        GameModel.changePlanetOwner(undefined, player1, second, modelData.currentCycle);
+        owned.push(second);
+      }
+      // Everything explored, and not worth attacking unless it is one of the targets
       for (const p of modelData.planets) {
-        if (p.id === home.id) continue;
+        if (owned.includes(p)) continue;
         const target = targets[targetPlanets.indexOf(p)];
         if (target) p.type = target.type;
         const fleet = target
           ? Fleet.generateFleetWithShipCount(target.defenders ?? 0, 0, 0, 0, 0, target.spacePlatforms ?? 0, null)
           : Fleet.generateFleetWithShipCount(0, 0, 0, 0, 0, 50, null);
-        Player.setPlanetExplored(player1, p.id, fleet, modelData.currentCycle, target?.owner?.id);
+        Player.setPlanetExplored(player1, p.id, fleet, modelData.currentCycle - intelAge, target?.owner?.id);
       }
-      home.planetaryFleet = Fleet.generateFleetWithShipCount(0, 0, 0, cruisers, 0, 1, home.boundingHexMidPoint, home);
-      const ownedPlanets = { [home.id]: home };
+      const platforms = secondPlanetCruisers === undefined ? 1 : 0;
+      owned.forEach((p, i) => {
+        const count = i ? secondPlanetCruisers! : cruisers;
+        if (!platforms) p.type = PlanetType.PlanetClass2;
+        p.planetaryFleet = Fleet.generateFleetWithShipCount(0, 0, 0, count, 0, platforms, p.boundingHexMidPoint, p);
+      });
+      const ownedPlanets = Object.fromEntries(owned.map((p) => [p.id, p]));
       const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
       const commands = Utils.withRandomSeed(1, () =>
-        ComputerPlayer.computerSendShips(clientModel, grid, player1, ownedPlanets, [home]),
+        ComputerPlayer.computerSendShips(clientModel, grid, player1, ownedPlanets, owned),
       ) as SendShipsCommand[];
-      return commands.map((c) => ({
+      const fromHome = commands.filter((c) => c.fromPlanetId === home.id);
+      return fromHome.map((c) => ({
         target: targetPlanets.findIndex((p) => p.id === c.toPlanetId),
         cruisers: c.shipIds.cruisers.length,
       }));
     };
-    const { PlanetClass2 } = PlanetType;
+    const { PlanetClass1, PlanetClass2 } = PlanetType;
+    const hard = PlayerType.Computer_Hard;
+
+    it("should attack from a planet too weak to scout from, whatever the other planets' fleets are", () => {
+      // 16 strength on each, under the 32 that a Class 2 planet without a space platform wants at home
+      const target = [{ type: PlanetClass1 }];
+      const attack = [{ target: 0, cruisers: 1 }];
+
+      expect(planAttacks(1, target, { secondPlanetCruisers: 1 })).toEqual(attack);
+      startGame();
+      expect(planAttacks(1, target, { secondPlanetCruisers: 20 })).toEqual(attack);
+    });
+
+    it('should keep about a quarter of its strength home near an opponent on Hard', () => {
+      const attacks = planAttacks(20, [{ defenders: 4, owner: player2, type: PlanetClass1 }], { playerType: hard });
+
+      expect(attacks).toEqual([{ target: 0, cruisers: 15 }]);
+    });
+
+    it('should assume an opponent has grown since it was last seen', () => {
+      const target = [{ defenders: 8, owner: player2, type: PlanetClass1 }];
+
+      expect(planAttacks(4, target, { playerType: hard })).toEqual([{ target: 0, cruisers: 3 }]);
+      expect(planAttacks(4, target, { playerType: hard, intelAge: 10 })).toEqual([]);
+    });
 
     it('should not attack a planet it would lose to', () => {
       // 64 strength against a space platform's 64, which has the advantage over everything
