@@ -36,6 +36,8 @@ export interface AISimulationOptions {
   systemsToGenerate?: number;
   planetsPerSystem?: PlanetsPerSystemOption;
   galaxySize?: GalaxySizeOption;
+  /** Start with a developed home planet, as the quick start game option does (default false) */
+  quickStart?: boolean;
   /** Times the game advances in each server tick, at random moments when more than 1, as human commands make it */
   advancesPerTick?: number;
   /** Cycles at which to record both sides' empires */
@@ -129,7 +131,7 @@ export function simulateAIMatchup(sideA: AISide, sideB: AISide, options: AISimul
         planetsPerSystem: options.planetsPerSystem ?? PlanetsPerSystemOption.FIVE,
         galaxySize: options.galaxySize ?? GalaxySizeOption.SMALL,
         distributePlanetsEvenly: true,
-        quickStart: false,
+        quickStart: options.quickStart ?? false,
         gameSpeed: GameSpeed.NORMAL,
         version: '2.0',
       });

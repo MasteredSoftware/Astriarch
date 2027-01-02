@@ -167,6 +167,10 @@ describe('ComputerPlayer', () => {
         (p) => !player1.ownedPlanetIds.includes(p.id) && !player2.ownedPlanetIds.includes(p.id),
       )!;
       GameModel.changePlanetOwner(undefined, player1, secondPlanet, modelData.currentCycle);
+      // Nothing left to claim nearby, which Expert would build ships for first
+      for (const p of modelData.planets.filter((p) => !player1.ownedPlanetIds.includes(p.id))) {
+        Player.setPlanetExplored(player1, p.id, p.planetaryFleet, modelData.currentCycle, player2.id);
+      }
       const home = planetById[player1.homePlanetId!];
       home.builtImprovements = { ...improvements };
       const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
@@ -195,6 +199,66 @@ describe('ComputerPlayer', () => {
 
       expect(goal.itemType).toBe(PlanetProductionItemType.PlanetImprovement);
       expect(goal.improvementData?.type).toBe(Farm);
+    });
+  });
+
+  describe('expanding before building space platforms (Expert)', () => {
+    const { Farm, Mine, Factory, Colony } = PlanetImprovementType;
+
+    /** Goal of a fully developed home planet that owns one more planet */
+    const homeGoal = (type: PlayerType, neighborsOwnerId?: string) => {
+      const { modelData, grid } = testGameData.gameModel;
+      player1.type = type;
+      const unowned = () =>
+        modelData.planets.filter(
+          (p) => !player1.ownedPlanetIds.includes(p.id) && !player2.ownedPlanetIds.includes(p.id),
+        );
+      GameModel.changePlanetOwner(undefined, player1, unowned()[0], modelData.currentCycle);
+      for (const p of unowned()) {
+        Player.setPlanetExplored(player1, p.id, p.planetaryFleet, modelData.currentCycle, neighborsOwnerId);
+      }
+      const home = planetById[player1.homePlanetId!];
+      home.builtImprovements = { [Farm]: 4, [Mine]: 0, [Factory]: 4, [Colony]: 1 };
+      const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
+      const sorted = Player.getOwnedPlanetsListSorted(player1, ownedPlanets);
+      const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+      ComputerPlayer.computerSetPlanetBuildGoals(clientModel, grid, player1, ownedPlanets, sorted);
+      return player1.planetBuildGoals[home.id]?.starshipData?.type;
+    };
+
+    it('should not build a space platform while planets nearby are unclaimed', () => {
+      expect(homeGoal(PlayerType.Computer_Expert)).not.toBe(StarShipType.SpacePlatform);
+    });
+
+    it('should build a space platform once opponents own the planets nearby', () => {
+      expect(homeGoal(PlayerType.Computer_Expert, player2.id)).toBe(StarShipType.SpacePlatform);
+    });
+
+    it('should leave the order of the other levels alone', () => {
+      expect(homeGoal(PlayerType.Computer_Hard)).toBe(StarShipType.SpacePlatform);
+    });
+
+    it.each([
+      { unexplored: true, sent: 1 },
+      { unexplored: false, sent: 0 },
+    ])('should scout from a weak home only if planets nearby are unexplored ($unexplored)', ({ unexplored, sent }) => {
+      const { modelData, grid } = testGameData.gameModel;
+      player1.type = PlayerType.Computer_Expert;
+      const home = planetById[player1.homePlanetId!];
+      home.planetaryFleet.starships = [Fleet.generateStarship(StarShipType.Scout, undefined, home)];
+      if (!unexplored) {
+        const tooStrongToAttack = Fleet.generateFleetWithShipCount(0, 0, 0, 0, 5, 0, null);
+        for (const p of modelData.planets) {
+          const distance = Grid.getHexDistanceForMidPoints(grid, p.boundingHexMidPoint, home.boundingHexMidPoint);
+          if (p.id === home.id || distance > 3) continue;
+          Player.setPlanetExplored(player1, p.id, tooStrongToAttack, modelData.currentCycle, undefined);
+        }
+      }
+      const ownedPlanets = ClientGameModel.getOwnedPlanets(player1.ownedPlanetIds, modelData.planets);
+      const clientModel = ClientGameModel.constructClientGameModel(modelData, player1.id);
+      const commands = ComputerPlayer.computerSendShips(clientModel, grid, player1, ownedPlanets, [home]);
+
+      expect(commands).toHaveLength(sent);
     });
   });
 

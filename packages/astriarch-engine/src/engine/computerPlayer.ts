@@ -41,6 +41,10 @@ export type PlanetResourcesPerTurn = Record<number, PlanetPerTurnResourceGenerat
 const BATTLE_ESTIMATE_RUNS = 10;
 /** Hexes within which an opponent's planet counts as a threat worth a garrison */
 const OPPONENT_REACH_DISTANCE = 6;
+/** Hexes within which an unclaimed planet counts as part of a player's own system, for expandFirst */
+const EXPANSION_DISTANCE = 3;
+/** Planets a player needs before expandFirst stops holding back its space platforms and improvements */
+const EXPANSION_PLANET_COUNT = 4;
 
 /**
  * Configuration settings for AI difficulty levels
@@ -85,6 +89,9 @@ interface AISettings {
   // Build defenders first on planets without space platforms, and keep a minimum strength at home when scouting.
   // Attacks of the offensive levels are governed by offensive.garrisonShare instead
   strategicDefense: boolean;
+  // While there are unclaimed planets nearby and few owned ones, build ships to take them before space platforms and
+  // improvements, and scout them without keeping strategicDefense's strength at home (see getExpansionTargets)
+  expandFirst: boolean;
 
   // Fleet composition
   defenderBuildChance: number; // Chance to build system defenders (0-1)
@@ -144,6 +151,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     enableFleetRepairs: false,
     useStrategicTargetPriority: false,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0.5,
     destroyerBuildChance: 0.5,
     spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
@@ -174,6 +182,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     enableFleetRepairs: false,
     useStrategicTargetPriority: false,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0.25,
     destroyerBuildChance: 0.25,
     spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
@@ -204,6 +213,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     enableFleetRepairs: true,
     useStrategicTargetPriority: true,
     strategicDefense: true,
+    expandFirst: false,
     defenderBuildChance: 0.15,
     destroyerBuildChance: 0,
     spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
@@ -234,6 +244,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     enableFleetRepairs: true,
     useStrategicTargetPriority: true,
     strategicDefense: true,
+    expandFirst: true,
     defenderBuildChance: 0.05,
     destroyerBuildChance: 1,
     spacePlatformMinPlanetType: PlanetType.PlanetClass1,
@@ -265,6 +276,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     enableFleetRepairs: true,
     useStrategicTargetPriority: true,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0,
     destroyerBuildChance: 0,
     spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
@@ -823,6 +835,8 @@ export class ComputerPlayer {
 
     const planetCountNeedingExploration = this.countPlanetsNeedingExploration(clientModel, grid, player, ownedPlanets);
 
+    const isExpanding = this.getExpansionTargets(clientModel, grid, player, ownedPlanets).length > 0;
+
     for (const p of ownedPlanetsSorted) {
       //if this planet doesn't already have a build goal in player.planetBuildGoals
       if (!(p.id in player.planetBuildGoals)) {
@@ -831,6 +845,7 @@ export class ComputerPlayer {
         }
         if (p.buildQueue.length <= 1) {
           const canBuildSpacePlatform =
+            !isExpanding &&
             p.type >= this.getAISettings(player).spacePlatformMinPlanetType &&
             Planet.getSpacePlatformCount(p, true) < Research.getMaxSpacePlatformCount(player.research) &&
             p.builtImprovements[PlanetImprovementType.Factory] > 0;
@@ -968,6 +983,7 @@ export class ComputerPlayer {
 
       const mineCount = Planet.builtAndBuildQueueImprovementTypeCount(p, PlanetImprovementType.Mine);
       if (
+        !isExpanding &&
         player.planetBuildGoals[p.id] &&
         (ownedPlanetsSorted.length > 3 || ownedPlanetsSorted.length == 1) &&
         mineCount < origRecommendedMines
@@ -1296,6 +1312,10 @@ export class ComputerPlayer {
     //all but easy computers will also re-scout enemy planets after a time to re-establish intelligence
 
     const aiSettings = ComputerPlayer.getAISettings(player);
+    // No reason to hold scouts back from planets next door
+    const hasUnexploredExpansionTarget = this.getExpansionTargets(clientModel, grid, player, ownedPlanets).some(
+      (p) => !player.knownPlanetIds.includes(p.id),
+    );
     const planetCandidatesForSendingShips = [];
     for (const p of ownedPlanetsSorted) {
       if (Fleet.countMobileStarships(p.planetaryFleet) > 0) {
@@ -1321,7 +1341,11 @@ export class ComputerPlayer {
 
           // Strategic defense: planets without space platforms need a minimum strength to send scouts.
           // Attacks of the offensive levels ignore this (see offensive.garrisonShare)
-          if (aiSettings.strategicDefense && Planet.getSpacePlatformCount(p, false) === 0) {
+          if (
+            aiSettings.strategicDefense &&
+            !hasUnexploredExpansionTarget &&
+            Planet.getSpacePlatformCount(p, false) === 0
+          ) {
             // Minimum defense based on planet type value (higher-value planets get more)
             const minDefense = Math.floor(Math.pow(p.type, 2) * 2);
             strengthToDefend = Math.max(strengthToDefend, minDefense);
@@ -1918,6 +1942,28 @@ export class ComputerPlayer {
       if (BattleSimulator.simulateFleetBattle(attackers, attackingPlayer, defenders, defendingPlayer)) wins++;
     }
     return wins / BATTLE_ESTIMATE_RUNS;
+  }
+
+  /**
+   * Nearby planets that no opponent is known to own, for levels that expand first and still own few planets
+   */
+  private static getExpansionTargets(
+    clientModel: ClientModelData,
+    grid: Grid,
+    player: PlayerData,
+    ownedPlanets: PlanetById,
+  ): ClientPlanet[] {
+    const owned = Object.values(ownedPlanets);
+    if (!this.getAISettings(player).expandFirst || owned.length >= EXPANSION_PLANET_COUNT) return [];
+    return clientModel.clientPlanets.filter(
+      (p) =>
+        !(p.id in ownedPlanets) &&
+        !player.lastKnownPlanetFleetStrength[p.id]?.lastKnownOwnerId &&
+        owned.some(
+          (o) =>
+            Grid.getHexDistanceForMidPoints(grid, p.boundingHexMidPoint, o.boundingHexMidPoint) <= EXPANSION_DISTANCE,
+        ),
+    );
   }
 
   public static countPlanetsNeedingExploration(

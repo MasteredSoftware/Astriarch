@@ -9,6 +9,8 @@
  *   AI_SEED      first seed (default 1)
  *   AI_PLAYERS   2 (default) or 4, two for each side
  *   AI_GALAXY    1 (tiny) to 4 (large), default 2
+ *   AI_PLANETS   planets per system, 4 to 8 (default 5)
+ *   AI_QUICK     1: use the quick start game option
  *   AI_ADVANCES  times the game advances in each 10s server tick (default 1). More imitates a human giving commands
  *   AI_BASELINE  a git ref, or a path to a saved copy of computerPlayer.ts: the second side of each matchup
  *                plays with that version
@@ -30,7 +32,7 @@ const LEVELS: Record<string, PlayerType> = {
   hard: PlayerType.Computer_Hard,
   expert: PlayerType.Computer_Expert,
 };
-const SNAPSHOT_CYCLES = [25, 50, 100, 150];
+const SNAPSHOT_CYCLES = [10, 15, 25, 50, 100, 150];
 
 const env = process.env;
 const matchups = (env.AI_MATCHUPS ?? 'normal:easy,hard:normal,expert:hard,expert:idle')
@@ -42,6 +44,8 @@ const options: AISimulationOptions = {
   firstSeed: Number(env.AI_SEED ?? 1),
   playerCount: env.AI_PLAYERS === '4' ? 4 : 2,
   galaxySize: Number(env.AI_GALAXY ?? 2),
+  planetsPerSystem: Number(env.AI_PLANETS ?? 5),
+  quickStart: env.AI_QUICK === '1',
   advancesPerTick: Number(env.AI_ADVANCES ?? 1),
   snapshotCycles: SNAPSHOT_CYCLES,
 };
