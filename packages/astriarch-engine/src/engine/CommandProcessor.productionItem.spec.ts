@@ -133,6 +133,26 @@ describe('CommandProcessor production items', () => {
     expectRejected(queue({ ...item, ...changes } as PlanetProductionItemData));
   });
 
+  it.each([
+    ['a farm on a full planet', 'No available building slots on this planet'],
+    ['a destroyer without a factory', 'Requires a Factory to build'],
+  ])('says why it rejects %s', (name, message) => {
+    let item = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Farm);
+    if (name.startsWith('a farm')) {
+      home.builtImprovements[PlanetImprovementType.Farm] = home.maxImprovements;
+    } else {
+      home.builtImprovements[PlanetImprovementType.Factory] = 0;
+      item = PlanetProductionItem.constructStarShipInProduction(StarShipType.Destroyer);
+    }
+
+    const result = queue(item);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatchObject({ code: CommandResultErrorCode.INSUFFICIENT_RESOURCES, message });
+    expect(home.buildQueue).toEqual([]);
+    expect(home.resources).toMatchObject({ energy: 100, ore: 100, iridium: 100 });
+  });
+
   describe('demolish', () => {
     it('queues a demolish order, ignoring altered fields', () => {
       const real = PlanetProductionItem.constructPlanetImprovementToDestroy(PlanetImprovementType.Factory);

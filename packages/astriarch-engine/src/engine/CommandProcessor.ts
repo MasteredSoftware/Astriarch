@@ -287,6 +287,14 @@ export class CommandProcessor {
       command.playerId,
     );
 
+    // Not always the resources: the planet can also be full, or lack a factory or space platform
+    const planetsForValidation = this.isClientModel(model)
+      ? model.mainPlayerOwnedPlanets
+      : Object.fromEntries(model.planets.map((p) => [p.id, p]));
+    const reason = canBuild
+      ? undefined
+      : PlanetProductionItem.canBuild(planet, player, planetsForValidation, productionItem).reason;
+
     // Remove temporary compensation after validation
     if (compensationApplied) {
       planet.resources.energy -= compensatedResources.energy;
@@ -297,7 +305,7 @@ export class CommandProcessor {
     if (!canBuild) {
       return {
         success: false,
-        error: this.createError('Not enough resources to build item', CommandResultErrorCode.INSUFFICIENT_RESOURCES),
+        error: this.createError(reason ?? 'Unable to build item', CommandResultErrorCode.INSUFFICIENT_RESOURCES),
         events: [],
       };
     }

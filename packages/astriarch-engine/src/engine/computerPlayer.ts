@@ -1,5 +1,5 @@
-import { ClientModelData, PlanetById, PlanetLocation } from '../model/clientModel';
-import { FleetData, StarShipType } from '../model/fleet';
+import { ClientModelData, ClientPlanet, ClientPlayer, PlanetById, PlanetLocation } from '../model/clientModel';
+import { FleetData, StarshipData, StarShipType } from '../model/fleet';
 import {
   CitizenWorkerType,
   PlanetData,
@@ -10,7 +10,7 @@ import {
   PlanetType,
 } from '../model/planet';
 import { PlayerData, PlayerType } from '../model/player';
-import { ResearchType } from '../model/research';
+import { ResearchData, ResearchType } from '../model/research';
 import { TradeType, TradingCenterResourceType } from '../model/tradingCenter';
 import { Utils } from '../utils/utils';
 import { BattleSimulator } from './battleSimulator';
@@ -33,8 +33,18 @@ import { PlanetProductionItem } from './planetProductionItem';
 import { PlanetResourcePotentialComparer } from './planetResourcePotentialComparer';
 import { Player } from './player';
 import { Research } from './research';
+import { TradingCenter } from './tradingCenter';
 
 export type PlanetResourcesPerTurn = Record<number, PlanetPerTurnResourceGeneration>;
+
+/** Battles simulated to estimate a win chance */
+const BATTLE_ESTIMATE_RUNS = 10;
+/** Hexes within which an opponent's planet counts as a threat worth a garrison */
+const OPPONENT_REACH_DISTANCE = 6;
+/** Hexes within which an unclaimed planet counts as part of a player's own system, for expandFirst */
+const EXPANSION_DISTANCE = 3;
+/** Planets a player needs before expandFirst stops holding back its space platforms and improvements */
+const EXPANSION_PLANET_COUNT = 4;
 
 /**
  * Configuration settings for AI difficulty levels
@@ -55,7 +65,9 @@ interface AISettings {
   mineralOverestimationLow: number; // Multiplier for mineral needs (low end of range)
   mineralOverestimationHigh: number; // Multiplier for mineral needs (high end of range)
 
-  // Combat behavior
+  buyMineralsWithSpareEnergy: boolean; // Stock up on ore and iridium with energy that no build goal needs
+
+  // Combat behavior: how many times the target's strength to attack with (levels without offensive settings)
   additionalStrengthMultiplierNeededToAttackLow: number;
   additionalStrengthMultiplierNeededToAttackHigh: number;
 
@@ -73,20 +85,43 @@ interface AISettings {
 
   // Fleet management
   enableFleetRepairs: boolean; // Whether to retreat damaged ships to repair-capable planets
-  useEffectiveStrengthCalculation: boolean; // Use combat advantage calculations
-  enableMultiPlanetAttacks: boolean; // Coordinate attacks from multiple planets
   useStrategicTargetPriority: boolean; // Use strategic value for target selection
-  strategicDefense: boolean; // Retain defenders on planets without space platforms and prioritize building them
+  // Build defenders first on planets without space platforms, and keep a minimum strength at home when scouting.
+  // Attacks of the offensive levels are governed by offensive.garrisonShare instead
+  strategicDefense: boolean;
+  // While there are unclaimed planets nearby and few owned ones, build ships to take them before space platforms and
+  // improvements, and scout them without keeping strategicDefense's strength at home (see getExpansionTargets)
+  expandFirst: boolean;
 
   // Fleet composition
   defenderBuildChance: number; // Chance to build system defenders (0-1)
   destroyerBuildChance: number; // Chance to build destroyers early (0-1)
-  useBalancedFleetComposition: boolean; // Use 1:1:1 destroyer:cruiser:battleship ratio
+  spacePlatformMinPlanetType: PlanetType; // Smallest planet type that gets space platforms; smaller ones build destroyers
+  warshipWeights: WarshipWeights; // How often to build each warship on planets with a space platform
 
   // Defense strategy
   defenseCalculationStrategy: 'simple' | 'moderate' | 'advanced'; // Consider enemy fleet strength for defense
   usePrioritizedTargetSorting: boolean; // Use complex value/distance/strength sorting
-  enableStrategicReinforcements: boolean; // Send reinforcements to factory planets
+
+  // Settings for computerPlanOffensive, or null to attack with a multiple of the target's strength instead
+  offensive: OffensiveSettings | null;
+}
+
+/**
+ * Relative odds of building each warship. All cost the same resources for their strength, but the bigger the ship the
+ * more production it takes (destroyers 2 per strength, cruisers 2.6, battleships 3.3).
+ */
+interface WarshipWeights {
+  destroyer: number;
+  cruiser: number;
+  battleship: number;
+}
+
+/** How computerPlanOffensive picks its battles */
+interface OffensiveSettings {
+  minWinChance: number; // Estimated chance to win (0-1) needed before attacking
+  enemyGrowthPerCycle: number; // Strength assumed added to an opponent's planet for each cycle since it was last seen
+  garrisonShare: number; // Share of a planet's mobile strength kept home when an opponent's planet is in reach
 }
 
 /**
@@ -102,6 +137,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     energySurplusAdder: 0,
     mineralOverestimationLow: 2.0,
     mineralOverestimationHigh: 4.0,
+    buyMineralsWithSpareEnergy: false,
     additionalStrengthMultiplierNeededToAttackLow: 4.5,
     additionalStrengthMultiplierNeededToAttackHigh: 6.0,
     researchPercentMin: 0.1,
@@ -113,16 +149,16 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     reScoutPriorityThreshold: 30, // Unused since re-scouting is disabled
     quadrantIntelligence: false,
     enableFleetRepairs: false,
-    useEffectiveStrengthCalculation: false,
-    enableMultiPlanetAttacks: false,
     useStrategicTargetPriority: false,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0.5,
     destroyerBuildChance: 0.5,
-    useBalancedFleetComposition: false,
+    spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
+    warshipWeights: { destroyer: 2, cruiser: 1, battleship: 1 },
     defenseCalculationStrategy: 'simple',
     usePrioritizedTargetSorting: false,
-    enableStrategicReinforcements: false,
+    offensive: null,
   },
   [PlayerType.Computer_Normal]: {
     foodSurplusAdjustmentLowMultiplier: -1.5,
@@ -132,6 +168,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     energySurplusAdder: 0,
     mineralOverestimationLow: 1.5,
     mineralOverestimationHigh: 2.5,
+    buyMineralsWithSpareEnergy: false,
     additionalStrengthMultiplierNeededToAttackLow: 3.5,
     additionalStrengthMultiplierNeededToAttackHigh: 4.5,
     researchPercentMin: 0.3,
@@ -140,19 +177,19 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     prioritizeFarmsEarly: false,
     enableReScouting: true,
     scoutPriorityTopPercentage: 0.3,
-    reScoutPriorityThreshold: 45, // Moderate - re-scouts nearby/valuable targets
+    reScoutPriorityThreshold: 95, // Lower values re-scout so often that it uses up the fleet
     quadrantIntelligence: true,
     enableFleetRepairs: false,
-    useEffectiveStrengthCalculation: false,
-    enableMultiPlanetAttacks: false,
     useStrategicTargetPriority: false,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0.25,
     destroyerBuildChance: 0.25,
-    useBalancedFleetComposition: false,
+    spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
+    warshipWeights: { destroyer: 2, cruiser: 1, battleship: 1 },
     defenseCalculationStrategy: 'moderate',
     usePrioritizedTargetSorting: false,
-    enableStrategicReinforcements: false,
+    offensive: null,
   },
   [PlayerType.Computer_Hard]: {
     foodSurplusAdjustmentLowMultiplier: -0.5,
@@ -162,6 +199,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     energySurplusAdder: 0.5, // base + (planets - 1) * 0.5
     mineralOverestimationLow: 1.1,
     mineralOverestimationHigh: 1.5,
+    buyMineralsWithSpareEnergy: true,
     additionalStrengthMultiplierNeededToAttackLow: 2.5,
     additionalStrengthMultiplierNeededToAttackHigh: 3.5,
     researchPercentMin: 0.4,
@@ -173,16 +211,16 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     reScoutPriorityThreshold: 95, // Selective - nearby enemy planets
     quadrantIntelligence: true,
     enableFleetRepairs: true,
-    useEffectiveStrengthCalculation: true,
-    enableMultiPlanetAttacks: false,
     useStrategicTargetPriority: true,
     strategicDefense: true,
+    expandFirst: false,
     defenderBuildChance: 0.15,
     destroyerBuildChance: 0,
-    useBalancedFleetComposition: true,
+    spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
+    warshipWeights: { destroyer: 1, cruiser: 1, battleship: 1 },
     defenseCalculationStrategy: 'advanced',
     usePrioritizedTargetSorting: true,
-    enableStrategicReinforcements: false,
+    offensive: { minWinChance: 0.8, enemyGrowthPerCycle: 4, garrisonShare: 0.25 },
   },
   [PlayerType.Computer_Expert]: {
     foodSurplusAdjustmentLowMultiplier: 0,
@@ -192,10 +230,11 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     energySurplusAdder: 0.25, // base + (planets - 1) * 0.25
     mineralOverestimationLow: 1.0,
     mineralOverestimationHigh: 1.3,
+    buyMineralsWithSpareEnergy: true,
     additionalStrengthMultiplierNeededToAttackLow: 1.5,
     additionalStrengthMultiplierNeededToAttackHigh: 2.5,
-    researchPercentMin: 0.45,
-    researchPercentMax: 0.6,
+    researchPercentMin: 0.3,
+    researchPercentMax: 0.4,
     prioritizeCombatResearch: true,
     prioritizeFarmsEarly: true,
     enableReScouting: true,
@@ -203,16 +242,16 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     reScoutPriorityThreshold: 100, // Very selective - only very close enemy planets get re-scouted
     quadrantIntelligence: true,
     enableFleetRepairs: true,
-    useEffectiveStrengthCalculation: true,
-    enableMultiPlanetAttacks: true,
     useStrategicTargetPriority: true,
     strategicDefense: true,
+    expandFirst: true,
     defenderBuildChance: 0.05,
-    destroyerBuildChance: 0.8,
-    useBalancedFleetComposition: true,
+    destroyerBuildChance: 1,
+    spacePlatformMinPlanetType: PlanetType.PlanetClass1,
+    warshipWeights: { destroyer: 1, cruiser: 1, battleship: 0 },
     defenseCalculationStrategy: 'advanced',
     usePrioritizedTargetSorting: true,
-    enableStrategicReinforcements: true,
+    offensive: { minWinChance: 0.7, enemyGrowthPerCycle: 1, garrisonShare: 0 },
   },
   // Default settings for human players (unused but required for type safety)
   [PlayerType.Human]: {
@@ -223,6 +262,7 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     energySurplusAdder: 0.25,
     mineralOverestimationLow: 1.0,
     mineralOverestimationHigh: 1.0,
+    buyMineralsWithSpareEnergy: false,
     additionalStrengthMultiplierNeededToAttackLow: 1.0,
     additionalStrengthMultiplierNeededToAttackHigh: 1.0,
     researchPercentMin: 0.5,
@@ -234,16 +274,16 @@ const aiSettingsByDifficultyLevel: Record<PlayerType, AISettings> = {
     reScoutPriorityThreshold: 50, // Unused for human players
     quadrantIntelligence: false,
     enableFleetRepairs: true,
-    useEffectiveStrengthCalculation: true,
-    enableMultiPlanetAttacks: true,
     useStrategicTargetPriority: true,
     strategicDefense: false,
+    expandFirst: false,
     defenderBuildChance: 0,
     destroyerBuildChance: 0,
-    useBalancedFleetComposition: true,
+    spacePlatformMinPlanetType: PlanetType.AsteroidBelt,
+    warshipWeights: { destroyer: 1, cruiser: 1, battleship: 1 },
     defenseCalculationStrategy: 'advanced',
     usePrioritizedTargetSorting: true,
-    enableStrategicReinforcements: true,
+    offensive: null,
   },
 };
 
@@ -795,6 +835,8 @@ export class ComputerPlayer {
 
     const planetCountNeedingExploration = this.countPlanetsNeedingExploration(clientModel, grid, player, ownedPlanets);
 
+    const isExpanding = this.getExpansionTargets(clientModel, grid, player, ownedPlanets).length > 0;
+
     for (const p of ownedPlanetsSorted) {
       //if this planet doesn't already have a build goal in player.planetBuildGoals
       if (!(p.id in player.planetBuildGoals)) {
@@ -803,6 +845,8 @@ export class ComputerPlayer {
         }
         if (p.buildQueue.length <= 1) {
           const canBuildSpacePlatform =
+            !isExpanding &&
+            p.type >= this.getAISettings(player).spacePlatformMinPlanetType &&
             Planet.getSpacePlatformCount(p, true) < Research.getMaxSpacePlatformCount(player.research) &&
             p.builtImprovements[PlanetImprovementType.Factory] > 0;
           //even if we have something in queue we might want to set a goal to save up resources?
@@ -876,16 +920,20 @@ export class ComputerPlayer {
       }
       recommendedFactories = p.maxImprovements - recommendedMines - recommendedFarms - recommendedColonies;
 
+      // A full planet can't build what it is still short of: ordering it anyway fails every turn, and the goal
+      // keeps the planet from ever building ships again (e.g. a home planet that wants a 4th farm). Make room
+      // instead, by demolishing something there is too much of.
+      const hasFreeSlot = farmCount + mineCount + factoryCount + colonyCount < p.maxImprovements;
       //make sure farms are built before mines
-      if (farmCount < recommendedFarms) {
+      if (hasFreeSlot && farmCount < recommendedFarms) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Farm);
-      } else if (mineCount < recommendedMines) {
+      } else if (hasFreeSlot && mineCount < recommendedMines) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Mine);
-      } else if (factoryCount == 0 && recommendedFactories > 0) {
+      } else if (hasFreeSlot && factoryCount == 0 && recommendedFactories > 0) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Factory);
-      } else if (colonyCount < recommendedColonies) {
+      } else if (hasFreeSlot && colonyCount < recommendedColonies) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Colony);
-      } else if (factoryCount < recommendedFactories) {
+      } else if (hasFreeSlot && factoryCount < recommendedFactories) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovement(PlanetImprovementType.Factory);
       } else if (farmCount > recommendedFarms) {
         player.planetBuildGoals[p.id] = PlanetProductionItem.constructPlanetImprovementToDestroy(
@@ -935,6 +983,7 @@ export class ComputerPlayer {
 
       const mineCount = Planet.builtAndBuildQueueImprovementTypeCount(p, PlanetImprovementType.Mine);
       if (
+        !isExpanding &&
         player.planetBuildGoals[p.id] &&
         (ownedPlanetsSorted.length > 3 || ownedPlanetsSorted.length == 1) &&
         mineCount < origRecommendedMines
@@ -971,39 +1020,9 @@ export class ComputerPlayer {
       const buildDestroyers = !buildDefenders && Utils.nextRandom(0, 100) / 100 < aiSettings.destroyerBuildChance;
 
       if (Planet.getSpacePlatformCount(p, false) > 0 && !buildDefenders) {
-        // With space platforms, build balanced mixed fleets
-        // Hard/Expert prefer balanced compositions, Normal/Easy more random
-        if (aiSettings.useBalancedFleetComposition) {
-          // Maintain 1:1:1 destroyer:cruiser:battleship ratio with scout support
-          const rand = Utils.nextRandom(3);
-          if (rand == 0) {
-            player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(StarShipType.Destroyer);
-          } else if (rand == 1) {
-            player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(StarShipType.Cruiser);
-          } else {
-            player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(StarShipType.Battleship);
-          }
-        } else {
-          // Normal/Easy: more random distribution
-          const rand = Utils.nextRandom(4);
-          if (rand < 2) {
-            if (rand % 2 == 0)
-              player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(
-                StarShipType.Battleship,
-              );
-            else
-              player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(
-                StarShipType.Destroyer,
-              );
-          } else {
-            if (rand % 2 == 1)
-              player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(StarShipType.Cruiser);
-            else
-              player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(
-                StarShipType.Destroyer,
-              );
-          }
-        }
+        player.planetBuildGoals[p.id] = PlanetProductionItem.constructStarShipInProduction(
+          this.pickByWeight(aiSettings.warshipWeights),
+        );
       } else if (planetCountNeedingExploration != 0) {
         //if there are unexplored planets still, build some scouts
         this.debugLog(player.name, planetCountNeedingExploration, 'Planets needing exploration, building scouts');
@@ -1024,14 +1043,19 @@ export class ComputerPlayer {
           needsExploration: planetCountNeedingExploration > 0,
           buildDefenders,
           buildDestroyers,
-          balancedComposition: aiSettings.useBalancedFleetComposition,
         });
       }
     }
   }
 
+  private static pickByWeight({ destroyer, cruiser, battleship }: WarshipWeights): StarShipType {
+    const roll = Utils.random() * (destroyer + cruiser + battleship);
+    if (roll < destroyer) return StarShipType.Destroyer;
+    return roll < destroyer + cruiser ? StarShipType.Cruiser : StarShipType.Battleship;
+  }
+
   public static computerSubmitTrades(
-    _clientModel: ClientModelData,
+    clientModel: ClientModelData,
     _grid: Grid,
     player: PlayerData,
     ownedPlanets: PlanetById,
@@ -1057,6 +1081,7 @@ export class ComputerPlayer {
       iridiumDesired += ppi.iridiumCost;
     }
     const purchaseMultiplier = 0.25;
+    const { buyMineralsWithSpareEnergy } = this.getAISettings(player);
     const tradesToExecute: {
       resourceType: TradingCenterResourceType;
       amount: number;
@@ -1104,7 +1129,7 @@ export class ComputerPlayer {
         });
       }
 
-      if (totalResources.ore <= oreDesired * 1.2) {
+      if (!buyMineralsWithSpareEnergy && totalResources.ore <= oreDesired * 1.2) {
         const amount = Math.floor(oreDesired * purchaseMultiplier);
         tradesToExecute.push({
           resourceType: TradingCenterResourceType.ORE,
@@ -1112,13 +1137,48 @@ export class ComputerPlayer {
           tradeType: TradeType.BUY,
         });
       }
-      if (totalResources.iridium <= iridiumDesired * 1.2) {
+      if (!buyMineralsWithSpareEnergy && totalResources.iridium <= iridiumDesired * 1.2) {
         const amount = Math.floor(iridiumDesired * purchaseMultiplier);
         tradesToExecute.push({
           resourceType: TradingCenterResourceType.IRIDIUM,
           amount,
           tradeType: TradeType.BUY,
         });
+      }
+    }
+
+    if (buyMineralsWithSpareEnergy) {
+      // Keep enough for two rounds of build goals, or for a battleship or so when there are no goals
+      // Orders take a few seconds to execute, and the AI can take another turn before they do
+      const { clientTradingCenter } = clientModel;
+      const { oreResource, iridiumResource, mainPlayerTrades } = clientTradingCenter;
+      const pendingBuys = mainPlayerTrades.filter((t) => t.tradeType === TradeType.BUY);
+      const unitCostOf = (market: { currentPrice: number }) =>
+        market.currentPrice * (1 + TradingCenter.TRANSACTION_FEE_PERCENTAGE);
+      const pendingAmount = (type: TradingCenterResourceType) =>
+        pendingBuys.reduce((sum, t) => sum + (t.resourceType === type ? t.amount : 0), 0);
+      // tradesToExecute holds this turn's food order
+      const committedEnergy = [...pendingBuys, ...tradesToExecute.filter((t) => t.tradeType === TradeType.BUY)].reduce(
+        (sum, t) => sum + t.amount * unitCostOf(TradingCenter.getResourceByType(clientTradingCenter, t.resourceType)),
+        0,
+      );
+      let spareEnergy = totalResources.energy - energyDesired * 1.2 - committedEnergy;
+      for (const { market, wanted } of [
+        {
+          market: oreResource,
+          wanted: Math.max(oreDesired, 12) * 2 - totalResources.ore - pendingAmount(oreResource.type),
+        },
+        {
+          market: iridiumResource,
+          wanted: Math.max(iridiumDesired, 6) * 2 - totalResources.iridium - pendingAmount(iridiumResource.type),
+        },
+      ]) {
+        const unitCost = unitCostOf(market);
+        const amount = Math.floor(Math.min(wanted, market.tradeAmountMax, market.amount, spareEnergy / unitCost));
+        if (amount > 0) {
+          tradesToExecute.push({ resourceType: market.type, amount, tradeType: TradeType.BUY });
+          spareEnergy -= amount * unitCost;
+        }
       }
     }
 
@@ -1215,13 +1275,12 @@ export class ComputerPlayer {
               energySurplusRequired: energySurplus,
             });
             delete player.planetBuildGoals[p.id];
-          } else {
-            // Can't afford this goal yet - reserve resources by subtracting from total
-            // This prevents lower-priority planets from spending resources needed by higher-priority planets
-            totalResources.energy -= ppi.energyCost;
-            totalResources.ore -= ppi.oreCost;
-            totalResources.iridium -= ppi.iridiumCost;
           }
+          // Either way these resources are gone for the planets after this one: spent once the command is processed,
+          // or reserved so that lower-priority planets don't keep this one from ever affording its goal
+          totalResources.energy -= ppi.energyCost;
+          totalResources.ore -= ppi.oreCost;
+          totalResources.iridium -= ppi.iridiumCost;
         } //could this be a problem?
         else {
           continue;
@@ -1253,6 +1312,10 @@ export class ComputerPlayer {
     //all but easy computers will also re-scout enemy planets after a time to re-establish intelligence
 
     const aiSettings = ComputerPlayer.getAISettings(player);
+    // No reason to hold scouts back from planets next door
+    const hasUnexploredExpansionTarget = this.getExpansionTargets(clientModel, grid, player, ownedPlanets).some(
+      (p) => !player.knownPlanetIds.includes(p.id),
+    );
     const planetCandidatesForSendingShips = [];
     for (const p of ownedPlanetsSorted) {
       if (Fleet.countMobileStarships(p.planetaryFleet) > 0) {
@@ -1276,8 +1339,13 @@ export class ComputerPlayer {
             strengthToDefend = Math.floor(Math.pow(p.type, 2) * 4); //defense based on planet type
           }
 
-          // Strategic defense: retain a garrison on planets without space platforms
-          if (aiSettings.strategicDefense && Planet.getSpacePlatformCount(p, false) === 0) {
+          // Strategic defense: planets without space platforms need a minimum strength to send scouts.
+          // Attacks of the offensive levels ignore this (see offensive.garrisonShare)
+          if (
+            aiSettings.strategicDefense &&
+            !hasUnexploredExpansionTarget &&
+            Planet.getSpacePlatformCount(p, false) === 0
+          ) {
             // Minimum defense based on planet type value (higher-value planets get more)
             const minDefense = Math.floor(Math.pow(p.type, 2) * 2);
             strengthToDefend = Math.max(strengthToDefend, minDefense);
@@ -1295,7 +1363,7 @@ export class ComputerPlayer {
                   player.lastKnownPlanetFleetStrength[closestUnownedPlanetResults.planet.id].fleetData,
                   true,
                 );
-              } else if (closestUnownedPlanetResults.planet.id in player.knownPlanetIds) {
+              } else if (player.knownPlanetIds.includes(closestUnownedPlanetResults.planet.id)) {
                 const closestType = (closestUnownedPlanetResults.planet as { type?: PlanetType | null }).type ?? 0;
                 strengthToDefend += Math.floor(Math.pow(closestType, 2) * 4);
               }
@@ -1319,7 +1387,8 @@ export class ComputerPlayer {
 
     const planetCandidatesForInboundScouts = [];
     const planetCandidatesForInboundAttackingFleets = [];
-    if (planetCandidatesForSendingShips.length > 0) {
+    // The offensive keeps its own reserve (garrisonShare), so it wants targets even when no planet passed the check
+    if (aiSettings.offensive || planetCandidatesForSendingShips.length > 0) {
       for (const p of clientModel.clientPlanets) {
         if (!(p.id in ownedPlanets) && !Player.planetContainsFriendlyInboundFleet(player, p)) {
           //exploring/attacking inbound fleets to unowned planets should be excluded
@@ -1369,15 +1438,6 @@ export class ComputerPlayer {
       }
     }
 
-    const planetCandidatesForInboundReinforcements = [];
-    if (aiSettings.enableStrategicReinforcements) {
-      for (const p of ownedPlanetsSorted) {
-        if (p.builtImprovements[PlanetImprovementType.Factory] > 0) {
-          planetCandidatesForInboundReinforcements.push(p);
-        }
-      }
-    }
-
     this.debugLog(
       player.name,
       'planetCandidatesForSendingShips:',
@@ -1386,8 +1446,6 @@ export class ComputerPlayer {
       planetCandidatesForInboundScouts.length,
       'planetCandidatesForInboundAttackingFleets:',
       planetCandidatesForInboundAttackingFleets.length,
-      'planetCandidatesForInboundReinforcements:',
-      planetCandidatesForInboundReinforcements.length,
     );
 
     if (planetCandidatesForSendingShips.length > 0) {
@@ -1543,8 +1601,8 @@ export class ComputerPlayer {
         })),
       });
 
-      // Sort by strategic value (highest first) - modify array in place
-      targetValues.sort((a, b) => b.value - a.value);
+      // Lowest value first, because the attack loop below starts at the end of the list
+      targetValues.sort((a, b) => a.value - b.value);
 
       // Clear and repopulate based on strategic value
       const highValueTargets = targetValues.filter((tv) => tv.value > 0).map((tv) => tv.planet);
@@ -1560,25 +1618,28 @@ export class ComputerPlayer {
       planetCandidatesForInboundAttackingFleets.push(...highValueTargets);
     }
 
+    if (aiSettings.offensive) {
+      commands.push(
+        ...this.computerPlanOffensive(
+          clientModel,
+          grid,
+          player,
+          ownedPlanets,
+          ownedPlanetsSorted,
+          [...planetCandidatesForInboundAttackingFleets].reverse(),
+          aiSettings.offensive,
+          committedShipIds,
+        ),
+      );
+      return commands;
+    }
+
     //look for closest planet to attack first
     for (let i = planetCandidatesForInboundAttackingFleets.length - 1; i >= 0; i--) {
       const pEnemyInbound = planetCandidatesForInboundAttackingFleets[i];
 
-      if (!aiSettings.usePrioritizedTargetSorting) {
-        const planetDistanceComparer = new PlanetDistanceComparer(grid, pEnemyInbound);
-        planetCandidatesForSendingShips.sort((a, b) => planetDistanceComparer.sortFunction(a, b));
-      } // harder computers should start with planets with more ships and/or reinforce closer planets from further planets with more ships
-      else {
-        const planetValueDistanceStrengthComparer = new PlanetDistanceComparer(
-          grid,
-          pEnemyInbound,
-          player.lastKnownPlanetFleetStrength,
-        );
-        planetCandidatesForSendingShips.sort((a, b) => planetValueDistanceStrengthComparer.sortFunction(a, b));
-        //because the PlanetValueDistanceStrengthComparer prefers weakest planets, we want the opposite in this case
-        //so we want to prefer sending from asteroid belts with high strength value
-        planetCandidatesForSendingShips.reverse();
-      }
+      const planetDistanceComparer = new PlanetDistanceComparer(grid, pEnemyInbound);
+      planetCandidatesForSendingShips.sort((a, b) => planetDistanceComparer.sortFunction(a, b));
 
       //in order to slow the agression of the easier computers we want to only attack when we have a multiple of the enemy fleet
       const additionalStrengthMultiplierNeededToAttack =
@@ -1586,8 +1647,6 @@ export class ComputerPlayer {
           Math.floor(aiSettings.additionalStrengthMultiplierNeededToAttackLow * 10),
           Math.floor(aiSettings.additionalStrengthMultiplierNeededToAttackHigh * 10) + 1,
         ) / 10.0;
-
-      let fleetSent = false;
 
       // Check if target already has friendly inbound fleet before attempting attack
       if (Player.planetContainsFriendlyInboundFleet(player, pEnemyInbound)) {
@@ -1597,10 +1656,13 @@ export class ComputerPlayer {
         continue; // Skip to next target planet
       }
 
-      // Expert AI: Try to coordinate multi-planet attacks for high-value targets
-      if (aiSettings.enableMultiPlanetAttacks && planetCandidatesForSendingShips.length >= 2) {
-        // Check if we can overwhelm this target with multiple fleets
-        let estimatedEnemyStrength = Math.floor(Math.pow((pEnemyInbound.type ?? 0) + 1, 2) * 4);
+      for (let j = planetCandidatesForSendingShips.length - 1; j >= 0; j--) {
+        const pFriendly = planetCandidatesForSendingShips[j]; //Planet
+
+        //send attacking fleet
+
+        //rely only on our last known-information
+        let estimatedEnemyStrength = Math.floor(Math.pow((pEnemyInbound.type ?? 0) + 1, 2) * 4); //estimate required strength based on planet type
         let enemyHasSpacePlatform = false;
 
         const lkpfs = player.lastKnownPlanetFleetStrength[pEnemyInbound.id];
@@ -1609,280 +1671,54 @@ export class ComputerPlayer {
           enemyHasSpacePlatform = Fleet.getStarshipsByType(lkpfs.fleetData)[StarShipType.SpacePlatform].length > 0;
         }
 
-        // Calculate total available strength from multiple planets
-        let totalAvailableStrength = 0;
-        const contributingPlanets: PlanetData[] = [];
+        const starshipCounts = Fleet.countStarshipsByType(pFriendly.planetaryFleet);
 
-        for (const pFriendly of planetCandidatesForSendingShips) {
-          const starshipCounts = Fleet.countStarshipsByType(pFriendly.planetaryFleet);
-          const testFleet = Fleet.generateFleetWithShipCount(
-            0,
-            starshipCounts.scouts,
-            starshipCounts.destroyers,
-            starshipCounts.cruisers,
-            starshipCounts.battleships,
-            0,
-            pFriendly.boundingHexMidPoint,
-          );
-
-          const enemyFleet = lkpfs ? lkpfs.fleetData : Fleet.generateFleetWithShipCount(0, 0, 0, 0, 0, 0, null);
-          const effectiveStrength = this.calculateEffectiveFleetStrength(
-            testFleet,
-            enemyFleet,
-            enemyHasSpacePlatform,
-            player,
-          );
-
-          // Only include planets that can contribute meaningfully (at least 20% of estimated enemy strength)
-          if (effectiveStrength > estimatedEnemyStrength * 0.2) {
-            totalAvailableStrength += effectiveStrength;
-            contributingPlanets.push(pFriendly);
-          }
-
-          // Limit to 3 planets for coordination to avoid excessive complexity
-          if (contributingPlanets.length >= 3) break;
+        // Adjust counts for already-committed ships
+        const committedFromPlanet = pFriendly.planetaryFleet.starships.filter((s) => committedShipIds.has(s.id));
+        for (const s of committedFromPlanet) {
+          if (s.type === StarShipType.Scout) starshipCounts.scouts--;
+          else if (s.type === StarShipType.Destroyer) starshipCounts.destroyers--;
+          else if (s.type === StarShipType.Cruiser) starshipCounts.cruisers--;
+          else if (s.type === StarShipType.Battleship) starshipCounts.battleships--;
         }
 
-        // If we can overwhelm with 1.5x strength using multiple planets, coordinate attack
-        if (contributingPlanets.length >= 2 && totalAvailableStrength > estimatedEnemyStrength * 1.5) {
-          for (const pFriendly of contributingPlanets) {
-            // Filter out already-committed ships
-            const uncommitted = pFriendly.planetaryFleet.starships.filter((s) => !committedShipIds.has(s.id));
-            const shipsByType: Record<number, typeof uncommitted> = {
-              [StarShipType.Scout]: uncommitted.filter((s) => s.type === StarShipType.Scout),
-              [StarShipType.Destroyer]: uncommitted.filter((s) => s.type === StarShipType.Destroyer),
-              [StarShipType.Cruiser]: uncommitted.filter((s) => s.type === StarShipType.Cruiser),
-              [StarShipType.Battleship]: uncommitted.filter((s) => s.type === StarShipType.Battleship),
-            };
-
-            // Resolve ship IDs for SEND_SHIPS command
-            const shipIds = {
-              scouts: shipsByType[StarShipType.Scout].map((s) => s.id),
-              destroyers: shipsByType[StarShipType.Destroyer].map((s) => s.id),
-              cruisers: shipsByType[StarShipType.Cruiser].map((s) => s.id),
-              battleships: shipsByType[StarShipType.Battleship].map((s) => s.id),
-            };
-            // Reserve immediately: several sends are planned before any is processed
-            const fleetId = Fleet.allocateFleetId(player, ownedPlanets);
-            Fleet.reserveFleetId(player, fleetId);
-
-            const sendCmd = this.createAICommand<SendShipsCommand>(player, {
-              type: GameCommandType.SEND_SHIPS,
-              fromPlanetId: pFriendly.id,
-              toPlanetId: pEnemyInbound.id,
-              fleetId,
-              shipIds,
-            });
-            commands.push(sendCmd);
-            for (const ids of Object.values(shipIds)) ids.forEach((id) => committedShipIds.add(id));
-
-            this.logDecision(player, clientModel.currentCycle, 'combat', 'Sent coordinated attack fleet', {
-              fromPlanet: pFriendly.name,
-              toPlanet: pEnemyInbound.name,
-              contributingPlanets: contributingPlanets.length,
-              totalStrength: totalAvailableStrength,
-              enemyStrength: estimatedEnemyStrength,
-              isCoordinated: true,
-              shipTypes: {
-                scouts: shipIds.scouts.length,
-                destroyers: shipIds.destroyers.length,
-                cruisers: shipIds.cruisers.length,
-                battleships: shipIds.battleships.length,
-              },
-            });
-
-            // Remove from candidates
-            const idx = planetCandidatesForSendingShips.indexOf(pFriendly);
-            if (idx >= 0) {
-              planetCandidatesForSendingShips.splice(idx, 1);
-            }
-          }
-
-          fleetSent = true;
+        // Skip if no uncommitted ships
+        if (
+          starshipCounts.scouts + starshipCounts.destroyers + starshipCounts.cruisers + starshipCounts.battleships <=
+          0
+        ) {
+          continue;
         }
-      }
 
-      // Standard single-planet attack logic (if multi-planet coordination didn't happen)
-      if (!fleetSent) {
-        for (let j = planetCandidatesForSendingShips.length - 1; j >= 0; j--) {
-          const pFriendly = planetCandidatesForSendingShips[j]; //Planet
-
-          //send attacking fleet
-
-          //rely only on our last known-information
-          let estimatedEnemyStrength = Math.floor(Math.pow((pEnemyInbound.type ?? 0) + 1, 2) * 4); //estimate required strength based on planet type
-          let enemyHasSpacePlatform = false;
-
-          const lkpfs = player.lastKnownPlanetFleetStrength[pEnemyInbound.id];
-          if (lkpfs) {
-            estimatedEnemyStrength = Fleet.determineFleetStrength(lkpfs.fleetData);
-            enemyHasSpacePlatform = Fleet.getStarshipsByType(lkpfs.fleetData)[StarShipType.SpacePlatform].length > 0;
-          }
-
-          const starshipCounts = Fleet.countStarshipsByType(pFriendly.planetaryFleet);
-
-          // Adjust counts for already-committed ships
-          const committedFromPlanet = pFriendly.planetaryFleet.starships.filter((s) => committedShipIds.has(s.id));
-          for (const s of committedFromPlanet) {
-            if (s.type === StarShipType.Scout) starshipCounts.scouts--;
-            else if (s.type === StarShipType.Destroyer) starshipCounts.destroyers--;
-            else if (s.type === StarShipType.Cruiser) starshipCounts.cruisers--;
-            else if (s.type === StarShipType.Battleship) starshipCounts.battleships--;
-          }
-
-          // Skip if no uncommitted ships
-          if (
-            starshipCounts.scouts + starshipCounts.destroyers + starshipCounts.cruisers + starshipCounts.battleships <=
-            0
-          ) {
-            continue;
-          }
-
-          //generate this fleet just to check effective strength
-          const testFleet = Fleet.generateFleetWithShipCount(
-            0,
-            starshipCounts.scouts,
-            starshipCounts.destroyers,
-            starshipCounts.cruisers,
-            starshipCounts.battleships,
-            0,
-            pFriendly.boundingHexMidPoint,
-          );
-
-          // Use effective strength calculation for Hard/Expert
-          let ourEffectiveStrength = Fleet.determineFleetStrength(testFleet);
-          if (aiSettings.useEffectiveStrengthCalculation) {
-            const enemyFleet = lkpfs ? lkpfs.fleetData : Fleet.generateFleetWithShipCount(0, 0, 0, 0, 0, 0, null);
-            ourEffectiveStrength = this.calculateEffectiveFleetStrength(
-              testFleet,
-              enemyFleet,
-              enemyHasSpacePlatform,
-              player,
-            );
-          }
-
-          // Log attack evaluation to debug why Expert doesn't attack
-          const attackThreshold = estimatedEnemyStrength * additionalStrengthMultiplierNeededToAttack;
-          const willAttack = ourEffectiveStrength > attackThreshold;
-          this.logDecision(player, clientModel.currentCycle, 'combat', 'Attack evaluation', {
-            fromPlanet: pFriendly.name,
-            toPlanet: pEnemyInbound.name,
-            ourStrength: ourEffectiveStrength,
-            enemyStrength: estimatedEnemyStrength,
-            requiredMultiplier: additionalStrengthMultiplierNeededToAttack,
-            attackThreshold: attackThreshold,
-            willAttack: willAttack,
-            hasIntelligence: !!lkpfs,
-            enemyHasSpacePlatform: enemyHasSpacePlatform,
-            shipCounts: starshipCounts,
-          });
-
-          if (ourEffectiveStrength > estimatedEnemyStrength * additionalStrengthMultiplierNeededToAttack) {
-            // Resolve ship IDs for SEND_SHIPS command (excluding committed ships)
-            const uncommitted = pFriendly.planetaryFleet.starships.filter((s) => !committedShipIds.has(s.id));
-            const shipIds = {
-              scouts: uncommitted
-                .filter((s) => s.type === StarShipType.Scout)
-                .slice(0, starshipCounts.scouts)
-                .map((s) => s.id),
-              destroyers: uncommitted
-                .filter((s) => s.type === StarShipType.Destroyer)
-                .slice(0, starshipCounts.destroyers)
-                .map((s) => s.id),
-              cruisers: uncommitted
-                .filter((s) => s.type === StarShipType.Cruiser)
-                .slice(0, starshipCounts.cruisers)
-                .map((s) => s.id),
-              battleships: uncommitted
-                .filter((s) => s.type === StarShipType.Battleship)
-                .slice(0, starshipCounts.battleships)
-                .map((s) => s.id),
-            };
-            // Reserve immediately: several sends are planned before any is processed
-            const fleetId = Fleet.allocateFleetId(player, ownedPlanets);
-            Fleet.reserveFleetId(player, fleetId);
-
-            const sendCmd = this.createAICommand<SendShipsCommand>(player, {
-              type: GameCommandType.SEND_SHIPS,
-              fromPlanetId: pFriendly.id,
-              toPlanetId: pEnemyInbound.id,
-              fleetId,
-              shipIds,
-            });
-            commands.push(sendCmd);
-            for (const ids of Object.values(shipIds)) ids.forEach((id) => committedShipIds.add(id));
-
-            this.logDecision(player, clientModel.currentCycle, 'combat', 'Sent attack fleet', {
-              fromPlanet: pFriendly.name,
-              toPlanet: pEnemyInbound.name,
-              ourStrength: ourEffectiveStrength,
-              enemyStrength: estimatedEnemyStrength,
-              strengthAdvantage:
-                estimatedEnemyStrength > 0 ? (ourEffectiveStrength / estimatedEnemyStrength).toFixed(2) : 'Undefended',
-              requiredAdvantage: additionalStrengthMultiplierNeededToAttack.toFixed(2),
-              shipTypes: starshipCounts,
-              enemyHasSpacePlatform,
-              multiPlanetAttack: false,
-            });
-
-            // Remove from candidates since all mobile ships are now committed
-            planetCandidatesForSendingShips.splice(j, 1);
-
-            fleetSent = true;
-            break;
-          }
-        }
-      }
-
-      if (!fleetSent && planetCandidatesForInboundReinforcements.length > 0) {
-        //here is where we reinforce close planets for expert computers
-
-        //logic:
-        //  find closest planet capable of building better ships (has at least one factory) to enemy planet
-        //  send a detachment from each planetCandidatesForSendingShips other than closest ship builder to reinforce and amass for later
-        const planetDistanceComparer = new PlanetDistanceComparer(grid, pEnemyInbound);
-        planetCandidatesForInboundReinforcements.sort((a, b) => planetDistanceComparer.sortFunction(a, b));
-        const planetToReinforce =
-          planetCandidatesForInboundReinforcements[planetCandidatesForInboundReinforcements.length - 1];
-        const distanceFromPlanetToReinforceToEnemy = Grid.getHexDistanceForMidPoints(
-          grid,
-          pEnemyInbound.boundingHexMidPoint,
-          planetToReinforce.boundingHexMidPoint,
+        //generate this fleet just to check effective strength
+        const testFleet = Fleet.generateFleetWithShipCount(
+          0,
+          starshipCounts.scouts,
+          starshipCounts.destroyers,
+          starshipCounts.cruisers,
+          starshipCounts.battleships,
+          0,
+          pFriendly.boundingHexMidPoint,
         );
 
-        for (let r = planetCandidatesForSendingShips.length - 1; r >= 0; r--) {
-          const pFriendly = planetCandidatesForSendingShips[r];
+        const ourStrength = Fleet.determineFleetStrength(testFleet);
 
-          if (pFriendly.id == planetToReinforce.id)
-            //don't reinforce ourselves
-            break;
+        const attackThreshold = estimatedEnemyStrength * additionalStrengthMultiplierNeededToAttack;
+        const willAttack = ourStrength > attackThreshold;
+        this.logDecision(player, clientModel.currentCycle, 'combat', 'Attack evaluation', {
+          fromPlanet: pFriendly.name,
+          toPlanet: pEnemyInbound.name,
+          ourStrength,
+          enemyStrength: estimatedEnemyStrength,
+          requiredMultiplier: additionalStrengthMultiplierNeededToAttack,
+          attackThreshold: attackThreshold,
+          willAttack: willAttack,
+          hasIntelligence: !!lkpfs,
+          enemyHasSpacePlatform: enemyHasSpacePlatform,
+          shipCounts: starshipCounts,
+        });
 
-          //also make sure the friendly planet is further from our target than the planet to reinforce
-          if (
-            Grid.getHexDistanceForMidPoints(grid, pEnemyInbound.boundingHexMidPoint, pFriendly.boundingHexMidPoint) <
-            distanceFromPlanetToReinforceToEnemy
-          )
-            break;
-
-          const starshipCounts = Fleet.countStarshipsByType(pFriendly.planetaryFleet);
-
-          // Adjust counts for already-committed ships
-          const committedReinf = pFriendly.planetaryFleet.starships.filter((s) => committedShipIds.has(s.id));
-          for (const s of committedReinf) {
-            if (s.type === StarShipType.Scout) starshipCounts.scouts--;
-            else if (s.type === StarShipType.Destroyer) starshipCounts.destroyers--;
-            else if (s.type === StarShipType.Cruiser) starshipCounts.cruisers--;
-            else if (s.type === StarShipType.Battleship) starshipCounts.battleships--;
-          }
-          if (
-            starshipCounts.scouts + starshipCounts.destroyers + starshipCounts.cruisers + starshipCounts.battleships <=
-            0
-          ) {
-            continue;
-          }
-
-          //TODO: for some computer levels below we should also leave a defending detachment based on strength to defend, etc...
-
+        if (ourStrength > estimatedEnemyStrength * additionalStrengthMultiplierNeededToAttack) {
           // Resolve ship IDs for SEND_SHIPS command (excluding committed ships)
           const uncommitted = pFriendly.planetaryFleet.starships.filter((s) => !committedShipIds.has(s.id));
           const shipIds = {
@@ -1910,17 +1746,28 @@ export class ComputerPlayer {
           const sendCmd = this.createAICommand<SendShipsCommand>(player, {
             type: GameCommandType.SEND_SHIPS,
             fromPlanetId: pFriendly.id,
-            toPlanetId: planetToReinforce.id,
+            toPlanetId: pEnemyInbound.id,
             fleetId,
             shipIds,
           });
           commands.push(sendCmd);
           for (const ids of Object.values(shipIds)) ids.forEach((id) => committedShipIds.add(id));
 
-          // Remove from candidates since all mobile ships are now committed
-          planetCandidatesForSendingShips.splice(r, 1);
+          this.logDecision(player, clientModel.currentCycle, 'combat', 'Sent attack fleet', {
+            fromPlanet: pFriendly.name,
+            toPlanet: pEnemyInbound.name,
+            ourStrength,
+            enemyStrength: estimatedEnemyStrength,
+            strengthAdvantage:
+              estimatedEnemyStrength > 0 ? (ourStrength / estimatedEnemyStrength).toFixed(2) : 'Undefended',
+            requiredAdvantage: additionalStrengthMultiplierNeededToAttack.toFixed(2),
+            shipTypes: starshipCounts,
+            enemyHasSpacePlatform,
+          });
 
-          fleetSent = true;
+          // Remove from candidates since all mobile ships are now committed
+          planetCandidatesForSendingShips.splice(j, 1);
+
           break;
         }
       }
@@ -1929,6 +1776,194 @@ export class ComputerPlayer {
     } //end planetCandidatesForInboundAttackingFleets loop
 
     return commands;
+  }
+
+  /**
+   * Plans attacks by predicting each battle with the battle simulator, from what the player knows about the target.
+   *
+   * For each target, most valuable first, the nearest planet that is likely enough to win sends its fleet. Planets
+   * don't attack together, since fleets that arrive at different times fight one after the other. Gathering fleets
+   * at a forward planet first was tried too, and lost more games than it won (sim:ai): it leaves the others open.
+   */
+  private static computerPlanOffensive(
+    clientModel: ClientModelData,
+    grid: Grid,
+    player: PlayerData,
+    ownedPlanets: PlanetById,
+    ownedPlanetsSorted: PlanetData[],
+    targets: ClientPlanet[],
+    settings: OffensiveSettings,
+    committedShipIds: Set<string>,
+  ): GameCommand[] {
+    const commands: GameCommand[] = [];
+    const distance = (a: PlanetLocation, b: PlanetLocation) =>
+      Grid.getHexDistanceForMidPoints(grid, a.boundingHexMidPoint, b.boundingHexMidPoint);
+
+    const opponentPlanets = clientModel.clientPlanets.filter((p) => {
+      const ownerId = player.lastKnownPlanetFleetStrength[p.id]?.lastKnownOwnerId;
+      return !(p.id in ownedPlanets) && ownerId && ownerId !== player.id;
+    });
+
+    // The ships each planet can spare, strongest first
+    const availableShips = new Map<number, StarshipData[]>();
+    for (const p of ownedPlanetsSorted) {
+      const ships = p.planetaryFleet.starships
+        .filter((s) => Fleet.starshipTypeIsMobile(s.type) && !committedShipIds.has(s.id))
+        .sort((a, b) => b.health - a.health);
+      if (opponentPlanets.some((o) => distance(o, p) <= OPPONENT_REACH_DISTANCE)) {
+        let garrison = settings.garrisonShare * ships.reduce((sum, s) => sum + s.health, 0);
+        // the weakest ships stay
+        while (ships.length && garrison >= ships[ships.length - 1].health) garrison -= ships.pop()!.health;
+      }
+      if (ships.length) availableShips.set(p.id, ships);
+    }
+
+    const send = (from: PlanetData, to: ClientPlanet, ships: StarshipData[], details: object) => {
+      const idsOfType = (type: StarShipType) => ships.filter((s) => s.type === type).map((s) => s.id);
+      // Reserve immediately: several sends are planned before any is processed
+      const fleetId = Fleet.allocateFleetId(player, ownedPlanets);
+      Fleet.reserveFleetId(player, fleetId);
+      const shipIds = {
+        scouts: idsOfType(StarShipType.Scout),
+        destroyers: idsOfType(StarShipType.Destroyer),
+        cruisers: idsOfType(StarShipType.Cruiser),
+        battleships: idsOfType(StarShipType.Battleship),
+      };
+      commands.push(
+        this.createAICommand<SendShipsCommand>(player, {
+          type: GameCommandType.SEND_SHIPS,
+          fromPlanetId: from.id,
+          toPlanetId: to.id,
+          fleetId,
+          shipIds,
+        }),
+      );
+      for (const s of ships) committedShipIds.add(s.id);
+      const sent = new Set(ships);
+      const left = (availableShips.get(from.id) ?? []).filter((s) => !sent.has(s));
+      if (left.length) availableShips.set(from.id, left);
+      else availableShips.delete(from.id);
+      this.logDecision(player, clientModel.currentCycle, 'combat', 'Sent attack fleet', {
+        fromPlanet: from.name,
+        toPlanet: to.name,
+        shipCount: ships.length,
+        ourStrength: ships.reduce((sum, s) => sum + s.health, 0),
+        ...details,
+      });
+    };
+
+    for (const target of targets) {
+      if (!availableShips.size) break;
+      if (Player.planetContainsFriendlyInboundFleet(player, target)) continue;
+      const intel = player.lastKnownPlanetFleetStrength[target.id];
+      if (!intel) continue;
+
+      const defender = opponentPlanets.includes(target)
+        ? clientModel.clientPlayers.find((p) => p.id === intel.lastKnownOwnerId)
+        : undefined;
+      const growth = defender ? settings.enemyGrowthPerCycle * (clientModel.currentCycle - intel.cycleLastExplored) : 0;
+      const winChance = (ships: StarshipData[]) =>
+        this.estimateWinChance(player, ships, intel.fleetData, defender, growth);
+
+      const sources = ownedPlanetsSorted
+        .filter((p) => availableShips.has(p.id))
+        .sort((a, b) => distance(a, target) - distance(b, target));
+      for (const source of sources) {
+        const ships = availableShips.get(source.id)!;
+        let chance = winChance(ships);
+        if (chance < settings.minWinChance) continue;
+
+        // Against an opponent send everything: what is left over holds the planet. Otherwise only what it takes,
+        // so that one fleet can take several planets
+        let force = ships;
+        if (!defender) {
+          for (let count = 1; count < ships.length; count = Math.ceil(count * 1.5)) {
+            const smallerChance = winChance(ships.slice(-count));
+            if (smallerChance >= Math.max(settings.minWinChance, 0.9)) {
+              force = ships.slice(-count);
+              chance = smallerChance;
+              break;
+            }
+          }
+        }
+        const enemyStrength = Fleet.determineFleetStrength(intel.fleetData) + growth;
+        send(source, target, force, {
+          enemyStrength,
+          winChance: chance,
+          strengthAdvantage: enemyStrength
+            ? (force.reduce((sum, s) => sum + s.health, 0) / enemyStrength).toFixed(2)
+            : 'Undefended',
+        });
+        break;
+      }
+    }
+
+    return commands;
+  }
+
+  /**
+   * Estimated chance (0-1) that ships win against a planet's last known fleet, by simulating the battle.
+   * growth is strength added to the defenders, for what an opponent may have built since.
+   */
+  private static estimateWinChance(
+    player: PlayerData,
+    ships: StarshipData[],
+    defendingFleet: FleetData,
+    defender: ClientPlayer | undefined,
+    growth: number,
+  ): number {
+    const attackStrength = ships.reduce((sum, s) => sum + s.health, 0);
+    const defenseStrength = Fleet.determineFleetStrength(defendingFleet) + growth;
+    if (defenseStrength <= 0) return 1;
+    // Not worth simulating: no advantage or research makes up for this much
+    if (attackStrength < defenseStrength * 0.5) return 0;
+    if (attackStrength > defenseStrength * 8) return 1;
+
+    // Battles award points to their players, so they are fought by stand-ins with the same research
+    const standIn = (research: ResearchData, type: PlayerType) => {
+      const p = Player.constructPlayer('', type, '', player.color);
+      p.research = research;
+      return p;
+    };
+    const attackingPlayer = standIn(player.research, player.type);
+    const defendingPlayer = defender && standIn(defender.research, defender.type);
+    const cruiserStrength = Fleet.getStarshipTypeBaseStrength(StarShipType.Cruiser);
+    const reinforcementCount = Math.round(growth / cruiserStrength);
+    const reinforcements = Array.from({ length: reinforcementCount }, (_, i) =>
+      Fleet.generateStarship(StarShipType.Cruiser, undefined, undefined, `growth_${i}`),
+    );
+
+    let wins = 0;
+    for (let i = 0; i < BATTLE_ESTIMATE_RUNS; i++) {
+      const attackers = Fleet.generateFleet([], null, undefined, 0);
+      attackers.starships = ships.map((s) => Fleet.cloneStarship(s));
+      const defenders = Fleet.cloneFleet(defendingFleet);
+      defenders.starships.push(...reinforcements.map((s) => Fleet.cloneStarship(s)));
+      if (BattleSimulator.simulateFleetBattle(attackers, attackingPlayer, defenders, defendingPlayer)) wins++;
+    }
+    return wins / BATTLE_ESTIMATE_RUNS;
+  }
+
+  /**
+   * Nearby planets that no opponent is known to own, for levels that expand first and still own few planets
+   */
+  private static getExpansionTargets(
+    clientModel: ClientModelData,
+    grid: Grid,
+    player: PlayerData,
+    ownedPlanets: PlanetById,
+  ): ClientPlanet[] {
+    const owned = Object.values(ownedPlanets);
+    if (!this.getAISettings(player).expandFirst || owned.length >= EXPANSION_PLANET_COUNT) return [];
+    return clientModel.clientPlanets.filter(
+      (p) =>
+        !(p.id in ownedPlanets) &&
+        !player.lastKnownPlanetFleetStrength[p.id]?.lastKnownOwnerId &&
+        owned.some(
+          (o) =>
+            Grid.getHexDistanceForMidPoints(grid, p.boundingHexMidPoint, o.boundingHexMidPoint) <= EXPANSION_DISTANCE,
+        ),
+    );
   }
 
   public static countPlanetsNeedingExploration(
@@ -2229,6 +2264,9 @@ export class ComputerPlayer {
     else if (targetType === PlanetType.DeadPlanet) value += 10;
     else if (targetType === PlanetType.AsteroidBelt) value += 5;
 
+    // Taking an opponent's planet weakens them as well
+    if (lastKnownInfo.lastKnownOwnerId) value += 40;
+
     // Weak defenses make it more valuable
     const defenseStrength = Fleet.determineFleetStrength(lastKnownInfo.fleetData);
     if (defenseStrength < 10) value += 25;
@@ -2398,79 +2436,6 @@ export class ComputerPlayer {
     }
 
     return commands;
-  }
-
-  /**
-   * Calculates effective fleet strength considering ship type advantages/disadvantages and space platforms
-   */
-  public static calculateEffectiveFleetStrength(
-    ourFleet: FleetData,
-    enemyFleet: FleetData,
-    enemyHasSpacePlatform: boolean,
-    ourPlayer: PlayerData,
-  ): number {
-    let effectiveStrength = 0;
-    const ourShipsByType = Fleet.getStarshipsByType(ourFleet);
-    const enemyShipsByType = Fleet.getStarshipsByType(enemyFleet);
-
-    // Space platforms have 2x effective strength since they have advantage over all ships
-    if (enemyHasSpacePlatform) {
-      const spacePlatformStrength = Fleet.determineFleetStrength({
-        starships: enemyShipsByType[StarShipType.SpacePlatform],
-      } as FleetData);
-      // Need 2x strength to overcome space platform advantage
-      effectiveStrength -= spacePlatformStrength * 2;
-    }
-
-    // Calculate effective strength for each of our ship types against enemy composition
-    for (const ourShipType of [
-      StarShipType.Scout,
-      StarShipType.Destroyer,
-      StarShipType.Cruiser,
-      StarShipType.Battleship,
-      StarShipType.SystemDefense,
-    ]) {
-      const ourShips = ourShipsByType[ourShipType];
-      if (ourShips.length === 0) continue;
-
-      const baseStrength = Fleet.determineFleetStrength({ starships: ourShips } as FleetData);
-      let strengthMultiplier = 1.0;
-
-      // Check advantages/disadvantages against enemy composition
-      for (const enemyShipType of [
-        StarShipType.Scout,
-        StarShipType.Destroyer,
-        StarShipType.Cruiser,
-        StarShipType.Battleship,
-        StarShipType.SystemDefense,
-      ]) {
-        const enemyShips = enemyShipsByType[enemyShipType];
-        if (enemyShips.length === 0) continue;
-
-        const sampleOurShip = ourShips[0];
-        const sampleEnemyShip = enemyShips[0];
-
-        // Use existing advantage checking from BattleSimulator
-        if (BattleSimulator.starshipHasAdvantage(sampleOurShip, sampleEnemyShip)) {
-          strengthMultiplier += 0.25; // Advantage gives ~50% more damage, so +25% effective strength
-        } else if (BattleSimulator.starshipHasDisadvantage(sampleOurShip, sampleEnemyShip)) {
-          strengthMultiplier -= 0.25; // Disadvantage
-        }
-      }
-
-      effectiveStrength += baseStrength * strengthMultiplier;
-    }
-
-    // Factor in research bonuses (small adjustment)
-    const attackBonus =
-      ourPlayer.research.researchProgressByType[ResearchType.COMBAT_IMPROVEMENT_ATTACK].data.chance || 0;
-    const defenseBonus =
-      ourPlayer.research.researchProgressByType[ResearchType.COMBAT_IMPROVEMENT_DEFENSE].data.chance || 0;
-    const researchMultiplier = 1.0 + (attackBonus + defenseBonus) / 2;
-
-    effectiveStrength *= researchMultiplier;
-
-    return Math.max(0, effectiveStrength);
   }
 
   /**

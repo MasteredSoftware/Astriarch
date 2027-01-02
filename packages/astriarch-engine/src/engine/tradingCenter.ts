@@ -26,6 +26,8 @@ export interface ExecuteTradeResults {
 }
 
 export class TradingCenter {
+  public static readonly TRANSACTION_FEE_PERCENTAGE = 0.1;
+
   public static constructData(playerCount: number): TradingCenterData {
     const energyAmount = playerCount ? playerCount * 5 : 10;
     const foodResource = TradingCenter.constructResource(
@@ -58,7 +60,7 @@ export class TradingCenter {
       oreResource,
       iridiumResource,
       currentTrades: [],
-      transactionFeePercentage: 0.1,
+      transactionFeePercentage: TradingCenter.TRANSACTION_FEE_PERCENTAGE,
       interestPercentage: 0.01,
     };
   }
